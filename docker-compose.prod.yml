@@ -1,0 +1,29 @@
+# Isolated deployment (own network + volumes). Needs a .env next to it: DB_PASSWORD, JWT_SECRET, optional BIND/ALLOW_REGISTER/PORT.
+name: comsflow
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: comsflow
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_DB: comsflow
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U comsflow -d comsflow"]
+      interval: 5s
+      retries: 20
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://comsflow:${DB_PASSWORD}@db:5432/comsflow
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      ALLOW_REGISTER: ${ALLOW_REGISTER:-false}
+    volumes: [uploads:/app/backend/uploads]
+    ports: ["${BIND:-127.0.0.1}:${PORT:-8100}:8000"]
+volumes:
+  pgdata:
+  uploads:

@@ -1,0 +1,11 @@
+node_modules
+.venv
+.git
+**/__pycache__
+backend/.pgdata
+backend/uploads
+frontend/dist
+_spec_src
+.claude
+*.log
+.env
