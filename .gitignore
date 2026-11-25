@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+.env
+backend/uploads/
+_spec_src/
+.DS_Store
+
+backend/.pgdata/
+*.log
+.claude/settings.local.json
+frontend/.vite/

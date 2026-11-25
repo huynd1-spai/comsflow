@@ -1,0 +1,183 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import Layout from './components/Layout'
+import { Spinner } from './components/ui'
+import { AuthProvider, useAuth } from './context/AuthContext'
+import { PeriodProvider } from './context/PeriodContext'
+import Home from './pages/Home'
+import Login from './pages/Login'
+import Overview from './pages/finance/Overview'
+import Retail from './pages/finance/Retail'
+import Costs from './pages/finance/Costs'
+import Expenses from './pages/finance/Expenses'
+import Settings from './pages/finance/Settings'
+import Imports from './pages/finance/Imports'
+import Tiktok from './pages/finance/Tiktok'
+import Shopee from './pages/finance/Shopee'
+import Reports from './pages/finance/Reports'
+import Cashbook from './pages/finance/Cashbook'
+import Reconcile from './pages/finance/Reconcile'
+import Alerts from './pages/finance/Alerts'
+import Products from './pages/master/Products'
+import Shops from './pages/master/Shops'
+import Warehouses from './pages/master/Warehouses'
+import Partners from './pages/master/Partners'
+import Accounts from './pages/master/Accounts'
+import MasterConfig from './pages/master/Config'
+import OrdersOverview from './pages/orders/OrdersOverview'
+import OrdersList from './pages/orders/OrdersList'
+import SalesOrders from './pages/orders/SalesOrders'
+import WmsScan from './pages/wms/Scan'
+import WmsShipments from './pages/wms/Shipments'
+import WmsReconcile from './pages/wms/Reconcile'
+import WmsHandovers from './pages/wms/Handovers'
+import WmsReports from './pages/wms/Reports'
+import WmsStaff from './pages/wms/Staff'
+import WmsDataTasks from './pages/wms/DataTasks'
+import MarketingOverview from './pages/marketing/Overview'
+import MarketingKocs from './pages/marketing/Kocs'
+import MarketingAgencies from './pages/marketing/Agencies'
+import MarketingCampaigns from './pages/marketing/Campaigns'
+import MarketingSamples from './pages/marketing/Samples'
+import MarketingContent from './pages/marketing/Content'
+import MarketingDataCenter from './pages/marketing/DataCenter'
+import MarketingPayments from './pages/marketing/Payments'
+import MarketingBudget from './pages/marketing/Budget'
+import ReturnsOverview from './pages/returns/Overview'
+import ReturnsImportData from './pages/returns/ImportData'
+import ReturnsReceiving from './pages/returns/Receiving'
+import ReturnsInspection from './pages/returns/Inspection'
+import ReturnsReconcile from './pages/returns/Reconcile'
+import ReturnsAftercare from './pages/returns/Aftercare'
+import ReturnsConfig from './pages/returns/Config'
+import ProductionForecast from './pages/production/Forecast'
+import ProductionOrders from './pages/production/Orders'
+import ProductionReceipts from './pages/production/Receipts'
+import ProductionAutoReorder from './pages/production/AutoReorder'
+import ProductionHistory from './pages/production/History'
+import ProductionAnalysis from './pages/production/Analysis'
+import ProductionStock from './pages/production/Stock'
+import ProductionConfig from './pages/production/Config'
+import BiDashboard from './pages/bi/Dashboard'
+import BiKpi from './pages/bi/Kpi'
+import BiAlerts from './pages/bi/Alerts'
+import BiAudit from './pages/bi/Audit'
+import BiDataTools from './pages/bi/DataTools'
+import BiApiAccess from './pages/bi/ApiAccess'
+
+const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15_000 } } })
+
+function Gate() {
+  const { me, loading, workspace } = useAuth()
+  if (loading) return <div className="p-8"><Spinner label="Đang xác thực…" /></div>
+  if (!me) return <Login />
+  const finance = workspace?.finance_access
+  const can = workspace?.can
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Home />} />
+        {finance ? (
+          <>
+            <Route path="finance" element={<Overview />} />
+            <Route path="finance/tiktok" element={<Tiktok />} />
+            <Route path="finance/shopee" element={<Shopee />} />
+            <Route path="finance/retail" element={<Retail />} />
+            <Route path="finance/imports" element={<Imports />} />
+            <Route path="finance/costs" element={<Costs />} />
+            <Route path="finance/expenses" element={<Expenses />} />
+            <Route path="finance/reports" element={<Reports />} />
+            <Route path="finance/cashbook" element={<Cashbook />} />
+            <Route path="finance/reconcile" element={<Reconcile />} />
+            <Route path="finance/alerts" element={<Alerts />} />
+            <Route path="finance/settings" element={<Settings />} />
+          </>
+        ) : null}
+        <Route path="master" element={<Navigate to="/master/products" replace />} />
+        <Route path="master/products" element={<Products />} />
+        <Route path="master/shops" element={<Shops />} />
+        <Route path="master/warehouses" element={<Warehouses />} />
+        <Route path="master/partners" element={<Partners />} />
+        <Route path="master/accounts" element={<Accounts />} />
+        <Route path="master/config" element={<MasterConfig />} />
+        {workspace?.can.orders_read ? (
+          <>
+            <Route path="orders" element={<OrdersOverview />} />
+            <Route path="orders/list" element={<OrdersList />} />
+            <Route path="orders/sales" element={<SalesOrders />} />
+          </>
+        ) : null}
+        {can?.modules?.wms?.read ? (
+          <>
+            <Route path="wms" element={<WmsScan />} />
+            <Route path="wms/shipments" element={<WmsShipments />} />
+            <Route path="wms/reconcile" element={<WmsReconcile />} />
+            <Route path="wms/handovers" element={<WmsHandovers />} />
+            <Route path="wms/reports" element={<WmsReports />} />
+            <Route path="wms/staff" element={<WmsStaff />} />
+            <Route path="wms/data" element={<WmsDataTasks />} />
+          </>
+        ) : null}
+        {can?.modules?.marketing?.read ? (
+          <>
+            <Route path="marketing" element={<MarketingOverview />} />
+            <Route path="marketing/kocs" element={<MarketingKocs />} />
+            <Route path="marketing/agencies" element={<MarketingAgencies />} />
+            <Route path="marketing/campaigns" element={<MarketingCampaigns />} />
+            <Route path="marketing/samples" element={<MarketingSamples />} />
+            <Route path="marketing/content" element={<MarketingContent />} />
+            <Route path="marketing/datacenter" element={<MarketingDataCenter />} />
+            <Route path="marketing/payments" element={<MarketingPayments />} />
+            <Route path="marketing/budget" element={<MarketingBudget />} />
+          </>
+        ) : null}
+        {can?.modules?.returns?.read ? (
+          <>
+            <Route path="returns" element={<ReturnsOverview />} />
+            <Route path="returns/import" element={<ReturnsImportData />} />
+            <Route path="returns/receiving" element={<ReturnsReceiving />} />
+            <Route path="returns/inspection" element={<ReturnsInspection />} />
+            <Route path="returns/reconcile" element={<ReturnsReconcile />} />
+            <Route path="returns/aftercare" element={<ReturnsAftercare />} />
+            <Route path="returns/config" element={<ReturnsConfig />} />
+          </>
+        ) : null}
+        {can?.modules?.production?.read ? (
+          <>
+            <Route path="production" element={<ProductionForecast />} />
+            <Route path="production/orders" element={<ProductionOrders />} />
+            <Route path="production/receipts" element={<ProductionReceipts />} />
+            <Route path="production/auto" element={<ProductionAutoReorder />} />
+            <Route path="production/history" element={<ProductionHistory />} />
+            <Route path="production/analysis" element={<ProductionAnalysis />} />
+            <Route path="production/stock" element={<ProductionStock />} />
+            <Route path="production/config" element={<ProductionConfig />} />
+          </>
+        ) : null}
+        {can?.modules?.bi?.read ? (
+          <>
+            <Route path="bi" element={<BiDashboard />} />
+            <Route path="bi/kpi" element={<BiKpi />} />
+            <Route path="bi/alerts" element={<BiAlerts />} />
+            <Route path="bi/audit" element={<BiAudit />} />
+            <Route path="bi/data" element={<BiDataTools />} />
+            <Route path="bi/api" element={<BiApiAccess />} />
+          </>
+        ) : null}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={qc}>
+      <AuthProvider>
+        <PeriodProvider>
+          <BrowserRouter><Gate /></BrowserRouter>
+        </PeriodProvider>
+      </AuthProvider>
+    </QueryClientProvider>
+  )
+}

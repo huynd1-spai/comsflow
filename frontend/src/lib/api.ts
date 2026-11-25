@@ -1,0 +1,68 @@
+const TOKEN_KEY = 'comsflow.token'
+const WS_KEY = 'comsflow.workspace'
+
+export const session = {
+  get token() { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } },
+  set token(v: string | null) { try { v ? localStorage.setItem(TOKEN_KEY, v) : localStorage.removeItem(TOKEN_KEY) } catch { /* private mode */ } },
+  get workspace() { try { return localStorage.getItem(WS_KEY) } catch { return null } },
+  set workspace(v: string | null) { try { v ? localStorage.setItem(WS_KEY, v) : localStorage.removeItem(WS_KEY) } catch { /* private mode */ } },
+}
+
+export class ApiError extends Error {
+  status: number
+  detail: unknown
+  constructor(status: number, message: string, detail: unknown) {
+    super(message)
+    this.status = status
+    this.detail = detail
+  }
+  /** Validation errors list from the backend ({message, errors: []}) if present. */
+  get errors(): string[] {
+    const d = this.detail as { errors?: string[] } | null
+    return d && Array.isArray(d.errors) ? d.errors : []
+  }
+}
+
+function messageOf(detail: unknown, status: number): string {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) return detail.map((e) => (e as { msg?: string }).msg ?? JSON.stringify(e)).join('; ')
+  if (detail && typeof detail === 'object' && 'message' in detail) return String((detail as { message: unknown }).message)
+  return `Lỗi ${status}`
+}
+
+type Query = Record<string, string | number | boolean | null | undefined>
+
+export async function api<T = unknown>(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  opts: { body?: unknown; query?: Query; form?: FormData } = {},
+): Promise<T> {
+  const url = new URL(`/api${path}`, window.location.origin)
+  for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
+  const headers: Record<string, string> = {}
+  if (session.token) headers.Authorization = `Bearer ${session.token}`
+  if (session.workspace) headers['X-Workspace-Id'] = session.workspace
+  let body: BodyInit | undefined
+  if (opts.form) body = opts.form
+  else if (opts.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(opts.body)
+  }
+  const res = await fetch(url, { method, headers, body })
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  let data: unknown = null
+  try { data = text ? JSON.parse(text) : null } catch { data = text }
+  if (!res.ok) {
+    const detail = data && typeof data === 'object' && 'detail' in data ? (data as { detail: unknown }).detail : data
+    if (res.status === 401) { session.token = null; window.dispatchEvent(new Event('comsflow:unauthorized')) }
+    throw new ApiError(res.status, messageOf(detail, res.status), detail)
+  }
+  return data as T
+}
+
+export const get = <T,>(path: string, query?: Query) => api<T>('GET', path, { query })
+export const post = <T,>(path: string, body?: unknown, query?: Query) => api<T>('POST', path, { body, query })
+export const put = <T,>(path: string, body?: unknown) => api<T>('PUT', path, { body })
+export const del = <T,>(path: string, query?: Query) => api<T>('DELETE', path, { query })
+export const upload = <T,>(path: string, form: FormData) => api<T>('POST', path, { form })
