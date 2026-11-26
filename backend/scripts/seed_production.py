@@ -2,22 +2,67 @@
 
     uv run python scripts/seed_production.py [--api http://127.0.0.1:8000] [--email demo@example.com] [--password demo-pass-123]
 
-Needs `scripts/seed_demo.py` to have run first (products, warehouse HN, supplier NCC-XUONG1). Idempotent: settings are only written when a
-product has none, opening stock and orders only when the workspace has none yet. All numbers are fictional.
+Meant to run after `scripts/seed_demo.py` (same demo workspace). Idempotent: SKUs, sales, stock and orders are only
+created when the workspace has none of them yet. All numbers, workshops and order ids are fictional.
 """
 import argparse
+import io
 import sys
-from datetime import date, timedelta
+import uuid
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
+from openpyxl import Workbook
 
-SETTINGS = {  # code: (lead, safety, cover, moq, batch, supplier code, planned cost, auto)
-    "MIU88": (12, 30, 30, 100, 50, "NCC-XUONG1", 32400, True),
-    "MIU86": (10, 20, 25, 100, 50, "NCC-XUONG1", 28080, True),
-    "MIU99": (14, 15, 30, 50, 25, "NCC-XUONG2", 30240, False),
-    "MIU25": (21, 10, 30, 30, 10, "NCC-XUONG2", 115000, False),
-    "MIU68": (14, 10, 30, 50, 10, "NCC-XUONG1", 34000, True),
+VN = timezone(timedelta(hours=7))
+CATALOGUE = {  # code: (name, colours, sizes, goods type)
+    "MIU88": ("Áo thun MIU88", ["Đen", "Trắng"], ["S", "M", "L", "XL"], "Trơn"),
+    "MIU66": ("Áo phối MIU66", ["Trắng (phối tay đen)", "Xám (phối tay xanh than)"], ["S", "M", "L"], "In"),
+    "MIU37": ("Áo MIU37", ["Đen (phối hồng)", "Ghi tây (phối nâu)"], ["M", "L", "XL"], "In"),
 }
+SALES_HEAD = ["Order ID", "Order Status", "Cancelation/Return Type", "SKU ID", "Seller SKU", "Product Name", "Variation", "Quantity",
+              "Sku Quantity of return", "Created Time"]
+SELLING = [  # (code, variation as TikTok writes it, units per day)
+    ("MIU88", "Đen, M", 9), ("MIU88", "Đen, L", 6), ("MIU88", "Trắng, M", 4), ("MIU66", "Trắng phối đen, S", 3),
+    ("MIU66", "Trắng phối đen, M", 7), ("MIU66", "Xám đậm phối xanh than, L", 2), ("MIU37", "Đen, M", 5), ("MIU37", "Ghi tây, L", 2),
+]
+
+
+def sales_file(today: date) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "OrderSKUList"
+    ws.append(SALES_HEAD)
+    n = 0
+    for back in range(10, 0, -1):
+        day = today - timedelta(days=back)
+        for code, variation, units in SELLING:
+            n += 1
+            qty = units + (2 if back <= 2 else 0)
+            ws.append([f"DEMO{day:%Y%m%d}{n:04d}", "Đã hoàn tất", "", f"SKU{n:05d}", code, f"Áo {code} demo", variation, str(qty), "0",
+                       day.strftime("%d/%m/%Y 10:00:00")])
+    ws.append(["DEMO-COMBO", "Đã hoàn tất", "", "SKU-C", "MIU88", "Áo MIU88 demo", "Combo 3 áo, M", "4", "0",
+               (today - timedelta(days=2)).strftime("%d/%m/%Y 11:00:00")])
+    ws.append(["DEMO-CANCEL", "Đã hủy", "", "SKU-H", "MIU88", "Áo MIU88 demo", "Đen, M", "3", "0",
+               (today - timedelta(days=2)).strftime("%d/%m/%Y 11:00:00")])
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def stock_file(today: date, skus: list[dict]) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Mã sản phẩm", "Màu", "Ngày kiểm", "S", "M", "L", "XL"])
+    groups: dict[tuple, dict] = {}
+    for v in skus:
+        groups.setdefault((v["product_code"], v["color"]), {})[v["size"]] = v
+    for n, ((code, color), sizes) in enumerate(sorted(groups.items())):
+        ws.append([code, color, (today - timedelta(days=1)).strftime("%d/%m/%Y"),
+                   *[(12 + 7 * ((n + i) % 4)) if s in sizes else "" for i, s in enumerate(["S", "M", "L", "XL"])]])
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
 
 
 def main() -> int:
@@ -32,69 +77,78 @@ def main() -> int:
         r = c.post("/auth/register", json={"email": a.email, "password": a.password, "full_name": "Demo Owner", "workspace_name": "ComsFlow Demo"})
     r.raise_for_status()
     h = {"Authorization": f"Bearer {r.json()['token']}", "X-Workspace-Id": r.json()["me"]["workspaces"][0]["id"]}
-    ok = lambda resp: (resp.raise_for_status(), resp)[1]  # noqa: E731
-    today = date.today()
-    d = lambda n: (today + timedelta(days=n)).isoformat()  # noqa: E731
 
-    # master data this module needs (does nothing when seed_demo.py already created it)
-    partners = {p["code"]: p for p in c.get("/master/partners", headers=h).json()}
-    for code, name in (("NCC-XUONG1", "Xưởng may Phú Thọ"), ("NCC-XUONG2", "Xưởng may Bình Dương")):
-        if code not in partners:
-            partners[code] = ok(c.post("/master/partners", headers=h, json={"type": "supplier", "code": code, "name": name})).json()
-    wh = {w["code"]: w for w in c.get("/master/warehouses", headers=h).json()}
-    if "HN" not in wh:
-        wh["HN"] = ok(c.post("/master/warehouses", headers=h, json={"code": "HN", "name": "Kho Hà Nội"})).json()
-    have = {p["code"] for p in c.get("/master/products", headers=h).json()}
-    for code in SETTINGS:
-        if code not in have:
-            ok(c.post("/master/products", headers=h, json={"code": code, "name": f"Sản phẩm {code}", "category": "Thời trang"}))
+    def call(method: str, url: str, **kw):
+        res = c.request(method, "/production" + url, headers={**h, **kw.pop("extra_headers", {})}, **kw)
+        if res.status_code >= 400:
+            raise SystemExit(f"{method} {url} -> {res.status_code}: {res.text}")
+        return res.json() if res.content else None
 
-    # product settings
-    cur = {x["product_code"]: x for x in c.get(f"/production/settings", headers=h).json()["items"]}
-    for code, (lead, safety, cover, moq, batch, sup, cost, auto) in SETTINGS.items():
-        if cur.get(code, {}).get("configured"):
-            continue
-        ok(c.put(f"/production/settings/{code}", headers=h, json={
-            "lead_time_days": lead, "safety_stock_units": safety, "target_cover_days": cover, "moq": moq, "batch_size": batch,
-            "default_supplier_partner_id": partners[sup]["id"], "planned_unit_cost": cost, "auto_enabled": auto}))
-    print("settings ready")
+    now = datetime.now(VN)
+    today = now.date()
 
-    # opening stock (once) and sales outflow for the last 35 days (idempotent per day)
-    mv = c.get("/inventory/movements", headers=h, params={"reason": "adjust", "limit": 1000}).json()
-    if not any("Seed sản xuất" in x["note"] for x in mv):
-        for code, qty in (("MIU88", 65), ("MIU86", 20), ("MIU99", 50), ("MIU25", 25), ("MIU68", 20)):
-            ok(c.post("/inventory/adjust", headers=h, json={"product_code": code, "qty": qty, "warehouse_id": wh["HN"]["id"], "note": "Seed sản xuất: tồn đầu kỳ"}))
-    ok(c.post("/inventory/sync-sales", headers=h, json={"date_from": d(-35), "date_to": d(0)}))
+    items = call("GET", "/forecast")["items"]
+    if not items:
+        for code, (name, colors, sizes, goods) in CATALOGUE.items():
+            call("POST", "/catalogue", json={"mode": "new", "product_code": code, "name": name, "colors": colors, "sizes": sizes, "goods_type": goods})
+        pv = call("POST", "/sales/preview", data={"period_start": (today - timedelta(days=10)).isoformat(), "period_end": (today - timedelta(days=1)).isoformat(),
+                                                  "exported_at": f"{today.isoformat()}T00:05:00+07:00", "mode": "replace"},
+                  files={"file": ("demo-orders.xlsx", sales_file(today))})
+        call("POST", f"/sales/{pv['id']}/confirm")
+        call("POST", "/sales/sync", json={"mode": "2"})
+        skus = call("GET", "/forecast")["items"]
+        st = call("POST", "/stock/preview", data={"blank_as_zero": "true"}, files={"file": ("demo-ton-kho.xlsx", stock_file(today, skus))})
+        call("POST", f"/stock/{st['id']}/confirm")
+        for code in ("MIU88", "MIU66"):
+            call("POST", "/variants/bulk-stage", json={"product_code": code, "health": "Tăng trưởng"})
+        for v in call("GET", "/forecast")["items"]:
+            if v["product_code"] == "MIU37" and v["size"] == "XL":
+                call("PUT", f"/variants/{v['id']}", json={"version": v["version"], "pilot_qty": 20})
+        print("catalogue, sales and stock ready")
+    skus = {(v["product_code"], v["color"], v["size"]): v for v in call("GET", "/forecast")["items"]}
 
-    # orders: only when none exist
-    if c.get("/production/orders", headers=h).json()["total"] == 0:
-        def order(sup, lines, due, start=None):
-            return ok(c.post("/production/orders", headers=h, json={
-                "supplier_partner_id": partners[sup]["id"], "warehouse_id": wh["HN"]["id"], "planned_start": start or d(-20), "due_date": due,
-                "lines": [{"product_code": k, "qty_ordered": q, "unit_cost": cost} for k, q, cost in lines]})).json()
+    if not call("GET", "/orders") and not call("GET", "/orders", params={"deleted": True}):
+        def make(code, supplier, status, days_ago, due_in, lines):
+            return call("POST", "/orders", json={
+                "code": code, "supplier": supplier, "requested_by": "Chị Lan (demo)", "status": status,
+                "ordered_at": (now - timedelta(days=days_ago)).isoformat(), "delivery": (today + timedelta(days=due_in)).isoformat(),
+                "notes": "Dữ liệu demo", "lines": [{"variant_id": skus[k]["id"], "qty": q, "priority": p} for k, q, p in lines]})
 
-        def st(o, to):
-            return ok(c.post(f"/production/orders/{o['id']}/status", headers=h, json={"status": to, "version": o["version"]})).json()
+        def receive(order, quantities, day_back=0, note=""):
+            by = {(x["sku"], x["color"], x["size"]): x["id"] for x in order["lines"]}
+            call("POST", f"/orders/{order['id']}/receipts", extra_headers={"Idempotency-Key": uuid.uuid4().hex},
+                 json={"version": order["version"], "date": (today - timedelta(days=day_back)).isoformat(), "note": note,
+                       "lines": [{"line_id": by[k], "qty": q} for k, q in quantities]})
+            return call("GET", f"/orders/{order['id']}")
 
-        def recv(o, qtys, days_ago, note=""):
-            lines = [{"order_line_id": x["id"], "qty_received": qtys[x["product_code"]], "qty_rejected": 0, "note": note}
-                     for x in o["lines"] if x["product_code"] in qtys]
-            return ok(c.post("/production/receipts", headers=h, json={"production_order_id": o["id"], "received_at": f"{d(-days_ago)}T09:00:00+07:00",
-                                                                      "lines": lines})).json()
+        black_m, black_l = ("MIU88", "Đen", "M"), ("MIU88", "Đen", "L")
+        white_s, white_m = ("MIU66", "Trắng (phối tay đen)", "S"), ("MIU66", "Trắng (phối tay đen)", "M")
+        a1 = make("LSX-DEMO-01", "Xưởng may Phú Thọ (demo)", "Đang sản xuất", 12, -2, [(black_m, 40, "CẤP BÁCH"), (black_l, 30, "THƯỜNG")])
+        receive(a1, [(black_m, 25)], 4, "Giao đợt 1, thiếu size L")
+        a2 = make("LSX-DEMO-02", "Xưởng may Bình Dương (demo)", "Đã xác nhận", 9, 3, [(white_s, 20, "ƯU TIÊN"), (white_m, 30, "ƯU TIÊN")])
+        receive(a2, [(white_s, 23), (white_m, 12)], 1, "Cắt tròn cây vải nên dư size S")
+        make("LSX-DEMO-03", "Xưởng may Phú Thọ (demo)", "Đã gửi xưởng", 3, 7, [(black_m, 50, "THƯỜNG")])
+        make("LSX-DEMO-04", "Xưởng may Bình Dương (demo)", "Nháp", 1, 14, [(("MIU37", "Đen (phối hồng)", "M"), 60, "THƯỜNG")])
+        old = make("LSX-DEMO-05", "Xưởng may Phú Thọ (demo)", "Tạm dừng", 15, 1, [(black_l, 15, "THƯỜNG")])
+        call("POST", f"/orders/{old['id']}/delete", json={"version": old["version"], "reason": "Demo: lập trùng lệnh"})
 
-        o1 = st(st(order("NCC-XUONG1", [("MIU88", 60, 32000), ("MIU86", 20, 27500)], d(-12), d(-30)), "issued"), "in_production")
-        recv(o1, {"MIU88": 60, "MIU86": 20}, 10)                       # delivered 2 days after the due date (d-12) -> a late order
-        o2 = st(order("NCC-XUONG2", [("MIU99", 60, 30000)], d(-5), d(-25)), "issued")
-        recv(o2, {"MIU99": 60}, 8)                                     # on time
-        o3 = st(st(order("NCC-XUONG1", [("MIU68", 150, 34000), ("MIU88", 60, 32400)], d(6), d(-9)), "issued"), "in_production")
-        recv(o3, {"MIU68": 80, "MIU88": 20}, 2)                         # partial, still open
-        st(order("NCC-XUONG2", [("MIU25", 40, 112000)], d(-4), d(-20)), "issued")   # overdue and nothing received
-        order("NCC-XUONG1", [("MIU86", 150, 28080)], d(12), d(0))        # draft
-        print("orders ready")
+        # one confirmed incoming slip: part fills open orders, part is kept as "not matched to an order"
+        draft = call("POST", "/incoming")
 
-    run = ok(c.post("/production/auto-reorder/run", headers=h, json={})).json()
-    print(f"auto reorder run #{run['run']['id']}: {len(run['orders'])} draft(s), {len(run['run']['skipped'])} skipped")
-    print("Production demo ready.")
+        def cell(key, qty, mode="auto"):
+            return {"id": uuid.uuid4().hex, "sku": key[0], "color": key[1], "size": key[2], "qty": qty, "bag": "1", "variant_id": skus[key]["id"],
+                    "order_id": None, "remember": False, "mode": mode, "excess_order_id": None}
+
+        form = {"date": today.isoformat(), "note": "Phiếu demo", "supplier": "Xưởng may Phú Thọ (demo)", "include_drafts": False,
+                "include_paused": False, "rows": [cell(black_m, 30), cell(("MIU88", "Trắng", "M"), 6, "unmatched")]}
+        plan = call("POST", f"/incoming/{draft['id']}/allocate", json={"version": draft["version"], "form": form})
+        call("POST", f"/incoming/{draft['id']}/confirm", json={"version": draft["version"], "form": form, "checked": True,
+                                                                "accept_unmatched": True, "preview_id": plan["id"], "orders": plan["orders"]})
+        # reconcile "incoming" from the live orders, as the team does after receiving
+        rec = call("POST", "/inbound/preview", json={"ids": [v["id"] for v in skus.values()]})
+        call("POST", f"/inbound/{rec['id']}/confirm")
+        print("orders, receipts and one incoming slip ready")
+    print("production seed done")
     return 0
 
 

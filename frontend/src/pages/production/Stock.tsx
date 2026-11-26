@@ -43,12 +43,13 @@ export default function ProductionStock() {
 
   return (
     <>
-      <PageHeader title="Tồn kho" subtitle="Sổ kho dùng chung: tồn hiện tại = tổng các dòng nhập/xuất. Phiếu nhập từ sản xuất, hoàn hàng và đồng bộ xuất bán đều ghi vào sổ này."
+      <PageHeader title="Sổ kho ERP" subtitle="Sổ kho dùng chung với Kho vận / Hàng hoàn: tồn = tổng các dòng nhập/xuất theo mã sản phẩm. Dự kiến sản xuất KHÔNG dùng sổ này."
         actions={canWrite ? <><Button variant="secondary" onClick={() => { sync.reset(); setSyncOpen(true) }}><RefreshCw className="h-4 w-4" />Đồng bộ xuất bán từ đơn hàng</Button>
           <Button onClick={() => setAdjust({ code: '' })}><SlidersHorizontal className="h-4 w-4" />Điều chỉnh tồn</Button></> : undefined} />
       <div className="space-y-4">
         <ReadOnlyNotice />
         {flash && <Notice tone="success">{flash}</Notice>}
+        <Notice tone="info">Nhận hàng theo lệnh sản xuất không ghi vào sổ này (theo quy trình đội đang dùng). Tồn dùng để dự kiến sản xuất là tồn khai báo theo mã · màu · size ở trang Dự kiến sản xuất. Cần nhập kho vào sổ thì dùng "Điều chỉnh tồn" (loại "Nhập kho tay").</Notice>
         <Notice tone="warning">Tồn kho chỉ giảm theo doanh số khi bạn bấm "Đồng bộ xuất bán từ đơn hàng". Đơn TikTok/Shopee lấy từ file đã nhập (chưa có kết nối API), nên chưa nhập file thì chưa trừ tồn. Số âm nghĩa là đã bán nhiều hơn tồn ghi sổ.</Notice>
 
         <Card title="Tồn hiện tại" padded={false}>

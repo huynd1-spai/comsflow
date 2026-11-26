@@ -43,6 +43,11 @@ import MarketingContent from './pages/marketing/Content'
 import MarketingDataCenter from './pages/marketing/DataCenter'
 import MarketingPayments from './pages/marketing/Payments'
 import MarketingBudget from './pages/marketing/Budget'
+import MarketingKoc360 from './pages/marketing/Koc360'
+import MarketingMatching from './pages/marketing/Matching'
+import MarketingComparison from './pages/marketing/Comparison'
+import MarketingStaff from './pages/marketing/Staff'
+import MarketingProducts from './pages/marketing/Products'
 import ReturnsOverview from './pages/returns/Overview'
 import ReturnsImportData from './pages/returns/ImportData'
 import ReturnsReceiving from './pages/returns/Receiving'
@@ -58,6 +63,10 @@ import ProductionHistory from './pages/production/History'
 import ProductionAnalysis from './pages/production/Analysis'
 import ProductionStock from './pages/production/Stock'
 import ProductionConfig from './pages/production/Config'
+import ProductionOverview from './pages/production/Overview'
+import ProductionArchive from './pages/production/Archive'
+import ProductionDeleted from './pages/production/Deleted'
+import ProductionProducts from './pages/production/Products'
 import BiDashboard from './pages/bi/Dashboard'
 import BiKpi from './pages/bi/Kpi'
 import BiAlerts from './pages/bi/Alerts'
@@ -129,6 +138,11 @@ function Gate() {
             <Route path="marketing/datacenter" element={<MarketingDataCenter />} />
             <Route path="marketing/payments" element={<MarketingPayments />} />
             <Route path="marketing/budget" element={<MarketingBudget />} />
+            <Route path="marketing/kocs/:kocId" element={<MarketingKoc360 />} />
+            <Route path="marketing/matching" element={<MarketingMatching />} />
+            <Route path="marketing/comparison" element={<MarketingComparison />} />
+            <Route path="marketing/staff" element={<MarketingStaff />} />
+            <Route path="marketing/products" element={<MarketingProducts />} />
           </>
         ) : null}
         {can?.modules?.returns?.read ? (
@@ -152,6 +166,10 @@ function Gate() {
             <Route path="production/analysis" element={<ProductionAnalysis />} />
             <Route path="production/stock" element={<ProductionStock />} />
             <Route path="production/config" element={<ProductionConfig />} />
+            <Route path="production/overview" element={<ProductionOverview />} />
+            <Route path="production/archive" element={<ProductionArchive />} />
+            <Route path="production/deleted" element={<ProductionDeleted />} />
+            <Route path="production/products" element={<ProductionProducts />} />
           </>
         ) : null}
         {can?.modules?.bi?.read ? (

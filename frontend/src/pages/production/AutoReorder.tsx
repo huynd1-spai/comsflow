@@ -1,100 +1,140 @@
+// "Nhập hàng tự động": paste the warehouse-slip JSON produced outside the app, review the mapping, create a draft slip.
+// (File name kept for the existing route; the old "auto reorder" feature was removed.)
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Play } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { ForecastBadge, ReadOnlyNotice, useCanWrite } from '../../components/production-parts'
-import { WINDOW_LABEL, fmtDateTime, fmtDec, type AutoCandidates, type AutoRunResult, type ReorderRun, type Window } from '../../components/production-model'
-import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { useSearchParams } from 'react-router-dom'
+import { SlipEditor } from '../../components/production-slip'
+import { SIZES, matches, type DraftSummary, type Size } from '../../components/production-model'
+import { ReadOnlyNotice, usePermissions } from '../../components/production-parts'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Table, Td } from '../../components/ui'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 
-export default function ProductionAutoReorder() {
+interface JsonLine { key: string; source_row: number; bag: string; sku: string; color: string; quantities: Record<Size, number>; needs_review: boolean; review_notes: string[]; suggested_sku: string; suggested_color: string; match_source: string; known_sku: boolean }
+interface JsonPreview {
+  id: string; total: number; ignored_zero: number; lines: JsonLine[]; variants: { id: number; sku: string; color: string; size: Size }[]; suppliers: string[]
+  source: { document: { document_id: string; receipt_date: string; supplier: string; supplier_review_required: boolean; checker: string }; notes: string[] }
+}
+interface Mapping { key: string; sku: string; color: string; keep_unmatched: boolean; reviewed: boolean }
+type StateKind = 'ready' | 'missing' | 'review' | 'unmatched'
+
+/** Same rule as the server: anything not an exact / remembered match, or flagged by the source, must be ticked. */
+function stateOf(line: JsonLine, m: Mapping, variants: JsonPreview['variants']): { kind: StateKind; label: string; tone: 'green' | 'red' | 'amber' | 'blue'; needsAction: boolean } {
+  if (m.keep_unmatched) return { kind: 'unmatched', label: m.reviewed ? '◆ Giữ chưa đối chiếu (đã kiểm tra)' : '! Chưa đối chiếu — cần xác nhận', tone: m.reviewed ? 'blue' : 'amber', needsAction: !m.reviewed }
+  const known = variants.some((v) => v.sku === m.sku.toUpperCase() && v.color.trim().toLowerCase() === m.color.trim().toLowerCase())
+  if (!known) return { kind: 'missing', label: '✕ Cần chọn mã / màu', tone: 'red', needsAction: true }
+  const exact = m.sku.toUpperCase() === line.suggested_sku.toUpperCase() && m.color === line.suggested_color && ['Khớp danh mục', 'Quy ước đã lưu'].includes(line.match_source)
+  const needs = line.needs_review || !exact
+  if (needs && !m.reviewed) return { kind: 'review', label: `! Cần kiểm tra · ${m.color === line.suggested_color ? line.match_source : 'đã chọn lại'}`, tone: 'amber', needsAction: true }
+  return { kind: 'ready', label: needs ? '✓ Đã kiểm tra ánh xạ' : `✓ ${line.match_source}`, tone: 'green', needsAction: false }
+}
+
+export default function ProductionJsonImport() {
   const qc = useQueryClient()
-  const canWrite = useCanWrite()
-  const [window_, setWindow] = useState<Window>('blend')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [confirm, setConfirm] = useState<'selected' | 'auto' | null>(null)
-  const [result, setResult] = useState<AutoRunResult | null>(null)
-
-  const cands = useQuery({ queryKey: ['production', 'auto', window_], queryFn: () => get<AutoCandidates>('/production/auto-reorder', { window: window_ }) })
-  const runs = useQuery({ queryKey: ['production', 'auto-runs'], queryFn: () => get<ReorderRun[]>('/production/auto-reorder/runs') })
-  const items = cands.data?.items ?? []
-  const autoCount = items.filter((r) => r.auto_enabled && !r.covered).length
-
-  const run = useMutation({
-    mutationFn: (mode: 'selected' | 'auto') => post<AutoRunResult>('/production/auto-reorder/run', { window: window_, product_codes: mode === 'selected' ? [...selected] : undefined }),
-    onSuccess: (r) => { setConfirm(null); setResult(r); setSelected(new Set()); void qc.invalidateQueries({ queryKey: ['production'] }) },
+  const perms = usePermissions()
+  const [params, setParams] = useSearchParams()
+  const slip = params.get('slip')
+  const [text, setText] = useState('')
+  const [mappings, setMappings] = useState<Mapping[]>([])
+  const [meta, setMeta] = useState({ date: '', supplier: '', note: '', reviewed: false })
+  const [filter, setFilter] = useState<'' | StateKind>('')
+  const [search, setSearch] = useState('')
+  const history = useQuery({ queryKey: ['production', 'slips', 'json'], queryFn: () => get<(DraftSummary & { document_id: string; original_total: number })[]>('/production/incoming-json'), enabled: perms.receive })
+  const preview = useMutation({
+    mutationFn: () => post<JsonPreview>('/production/incoming-json/preview', { text }),
+    onSuccess: (p) => {
+      setMappings(p.lines.map((l) => ({ key: l.key, sku: l.suggested_sku, color: l.suggested_color, keep_unmatched: false, reviewed: false })))
+      setMeta({ date: p.source.document.receipt_date, supplier: p.source.document.supplier, note: '', reviewed: false })
+      setFilter(''); setSearch('')
+    },
   })
-  const toggle = (c: string) => setSelected((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n })
+  const create = useMutation({
+    mutationFn: (p: JsonPreview) => post<{ id: string }>(`/production/incoming-json/${p.id}/create`, {
+      date: meta.date, supplier: meta.supplier, note: meta.note, metadata_reviewed: meta.reviewed,
+      mappings: mappings.map((m) => (m.keep_unmatched ? { ...m, color: m.color || p.lines.find((l) => l.key === m.key)!.color } : m)),
+    }),
+    onSuccess: (r) => { preview.reset(); setText(''); void qc.invalidateQueries({ queryKey: ['production'] }); setParams({ slip: r.id }) },
+  })
+  const p = preview.data
+  const states = p ? p.lines.map((l) => ({ line: l, m: mappings.find((x) => x.key === l.key)!, })).filter((x) => x.m).map((x) => ({ ...x, s: stateOf(x.line, x.m, p.variants) })) : []
+  const visible = states.filter((x) => (!filter || x.s.kind === filter) && (!search || matches(`${x.m.sku} ${x.m.color} ${x.line.color} ${x.line.bag} ${x.line.source_row}`, search)))
+  const open = states.filter((x) => x.s.needsAction).length
+  const set = (key: string, change: Partial<Mapping>) => setMappings((ms) => ms.map((m) => (m.key === key ? { ...m, reviewed: false, ...change } : m)))
+  const count = (k: StateKind) => states.filter((x) => x.s.kind === k).length
 
   return (
     <>
-      <PageHeader title="Nhập hàng tự động" subtitle="Danh sách sản phẩm đã xuống dưới điểm đặt hàng và số lượng gợi ý; kiểm tra rồi tạo lệnh Nháp." />
+      <PageHeader title="Nhập hàng tự động" subtitle="Nhập JSON phiếu kiểm hàng đã xử lý bên ngoài ứng dụng. Chỉ tạo phiếu nháp; hàng chỉ được ghi nhận sau khi bạn xem phân bổ và xác nhận." />
       <div className="space-y-4">
-        <ReadOnlyNotice />
-        <Notice tone="info">
-          <b>Không có tiến trình chạy nền.</b> Hệ thống chỉ kiểm tra khi bạn bấm "Chạy kiểm tra" ở trang này. Mỗi lần chạy chỉ tạo lệnh <b>Nháp</b> (không tự phát hành, không đụng tồn kho) và ghi nhật ký bên dưới.
-          Chạy lại nhiều lần không tạo trùng: sản phẩm đã có lệnh Nháp hoặc lệnh đang chạy đủ bao phủ nhu cầu sẽ được bỏ qua. Cờ "tự động" của từng sản phẩm đặt ở <Link to="/production/config" className="underline">Thiết lập sản phẩm</Link>.
-        </Notice>
-
-        {result && (
-          <Notice tone={result.orders.length ? 'success' : 'warning'}>
-            <div className="font-medium">Lần chạy #{result.run.id}: tạo {result.orders.length} lệnh Nháp, bỏ qua {result.run.skipped.length} sản phẩm.</div>
-            {result.orders.length > 0 && <div>{result.orders.map((o) => <Link key={o.id} to="/production/orders" className="mr-3 underline">{o.number}</Link>)}</div>}
-            {result.run.skipped.length > 0 && <ul className="mt-1 list-disc pl-5">{result.run.skipped.map((s) => <li key={s.product_code}><b>{s.product_code}</b>: {s.reason}</li>)}</ul>}
-          </Notice>
+        <ReadOnlyNotice need="receive" />
+        {slip && perms.receive && <SlipEditor id={slip} onBack={() => setParams({})} />}
+        {!slip && perms.receive && (
+          <>
+            <Card title="1. Dán JSON đầu vào">
+              <div className="space-y-2">
+                <Field label="JSON (schema comsflow.production.import.v1, loại WAREHOUSE_RECEIPT)"><textarea rows={8} className="font-mono !text-xs" value={text} maxLength={1_000_000} onChange={(e) => { setText(e.target.value); preview.reset() }} /></Field>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input type="file" className="!w-auto" accept=".json,.txt" aria-label="Chọn file JSON" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void f.text().then((t) => { setText(t); preview.reset() }) }} />
+                  <Button disabled={text.trim().length < 2} loading={preview.isPending} onClick={() => preview.mutate()}>Đọc JSON và xem ánh xạ</Button>
+                </div>
+                <ErrorBox error={preview.error} />
+              </div>
+            </Card>
+            {p && (
+              <Card title="2. Kiểm tra chứng từ và ánh xạ" padded={false}>
+                <div className="space-y-3 p-4">
+                  <p className="text-sm">Chứng từ <b>{p.source.document.document_id}</b> · tổng <b>{fmtNum(p.total)}</b> sp · {p.lines.length} dòng mã–màu · người kiểm: {p.source.document.checker || '—'}{p.ignored_zero > 0 && ` · bỏ ${p.ignored_zero} ô số 0`}</p>
+                  {p.source.document.supplier_review_required && <Notice tone="warning">Nguồn yêu cầu kiểm tra lại tên xưởng.</Notice>}
+                  {p.source.notes.map((n) => <Notice key={n} tone="info">{n}</Notice>)}
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="Ngày thực nhận"><input type="date" value={meta.date} onChange={(e) => setMeta({ ...meta, date: e.target.value, reviewed: false })} /></Field>
+                    <Field label="Nhà xưởng"><input list="json-suppliers" value={meta.supplier} onChange={(e) => setMeta({ ...meta, supplier: e.target.value, reviewed: false })} /></Field>
+                    <Field label="Ghi chú thêm"><input value={meta.note} maxLength={500} onChange={(e) => setMeta({ ...meta, note: e.target.value })} /></Field>
+                  </div>
+                  <datalist id="json-suppliers">{p.suppliers.map((s) => <option key={s} value={s} />)}</datalist>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={meta.reviewed} onChange={(e) => setMeta({ ...meta, reviewed: e.target.checked })} />Tôi đã kiểm tra mã chứng từ, ngày nhận và tên xưởng</label>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {([['', 'Tất cả', states.length], ['ready', 'Đã sẵn sàng', count('ready')], ['missing', 'Cần chọn mã/màu', count('missing')], ['review', 'Cần kiểm tra', count('review')], ['unmatched', 'Chưa đối chiếu', count('unmatched')]] as [StateKind | '', string, number][]).map(([k, label, n]) =>
+                      <Button key={k} size="sm" variant={filter === k ? 'primary' : 'secondary'} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} ({n})</Button>)}
+                    <input type="search" className="!w-56" placeholder="Tìm mã, màu, bao…" aria-label="Tìm dòng" value={search} onChange={(e) => setSearch(e.target.value)} />
+                    <Button size="sm" variant="ghost" onClick={() => setMappings((ms) => ms.map((m) => { const x = visible.find((v) => v.line.key === m.key); return x && x.s.kind === 'review' && !x.line.needs_review ? { ...m, reviewed: true } : m }))}>Đã kiểm tra các gợi ý màu đang hiển thị</Button>
+                  </div>
+                </div>
+                <Table head={[{ label: 'Dòng / bao' }, { label: 'Trong nguồn' }, { label: 'Mã trên app' }, { label: 'Màu trên app' }, ...SIZES.map((s) => ({ label: s, right: true })), { label: 'Trạng thái' }, { label: 'Xử lý' }]}>
+                  {visible.map(({ line, m, s }) => {
+                    const colors = [...new Set(p.variants.filter((v) => v.sku === m.sku.toUpperCase()).map((v) => v.color))]
+                    return (
+                      <tr key={line.key} className={s.tone === 'red' ? 'bg-rose-50' : s.tone === 'amber' ? 'bg-amber-50' : undefined}>
+                        <Td>#{line.source_row} · {line.bag || '—'}</Td>
+                        <Td><b>{line.sku}</b> · {line.color}{line.review_notes.map((n) => <div key={n} className="text-[11px] text-amber-700">{n}</div>)}</Td>
+                        <Td><select className="!w-32" aria-label={`Mã cho dòng ${line.key}`} disabled={m.keep_unmatched} value={m.sku} onChange={(e) => set(line.key, { sku: e.target.value, color: '' })}>{![...new Set(p.variants.map((v) => v.sku))].includes(m.sku) && <option value={m.sku}>{m.sku} (chưa có)</option>}{[...new Set(p.variants.map((v) => v.sku))].map((c) => <option key={c}>{c}</option>)}</select></Td>
+                        <Td>{m.keep_unmatched ? line.color : <select className="!w-52" aria-label={`Màu cho dòng ${line.key}`} value={m.color} onChange={(e) => set(line.key, { color: e.target.value })}><option value="">— Chọn màu —</option>{colors.map((c) => <option key={c}>{c}</option>)}</select>}</Td>
+                        {SIZES.map((z) => <Td key={z} right>{line.quantities[z] || ''}</Td>)}
+                        <Td><Badge tone={s.tone}>{s.label}</Badge></Td>
+                        <Td><label className="flex items-center gap-1 whitespace-nowrap text-xs"><input type="checkbox" checked={m.keep_unmatched} onChange={(e) => set(line.key, e.target.checked ? { keep_unmatched: true, sku: line.sku, color: line.color } : { keep_unmatched: false, sku: line.suggested_sku, color: line.suggested_color })} />Giữ chưa đối chiếu</label>
+                          <label className="flex items-center gap-1 whitespace-nowrap text-xs"><input type="checkbox" disabled={s.kind === 'missing'} checked={m.reviewed} onChange={(e) => set(line.key, { reviewed: e.target.checked })} />Đã kiểm tra</label></Td>
+                      </tr>
+                    )
+                  })}
+                </Table>
+                <div className="space-y-2 p-4">
+                  {open > 0 && <p className="text-sm text-amber-700">Còn {open} dòng cần xử lý (kể cả dòng đang bị bộ lọc ẩn).</p>}
+                  <Button disabled={!meta.reviewed || open > 0} loading={create.isPending} onClick={() => create.mutate(p)}>Tạo phiếu JSON để đối soát lệnh</Button>
+                  <ErrorBox error={create.error} />
+                </div>
+              </Card>
+            )}
+            <Card title="Phiếu JSON của tôi" padded={false}>
+              {!history.data?.length ? <div className="p-4"><Empty>Chưa có phiếu JSON nào.</Empty></div> : (
+                <Table head={[{ label: 'Mã chứng từ' }, { label: 'Ngày nhận' }, { label: 'Xưởng' }, { label: 'Tổng nguồn', right: true }, { label: 'Trạng thái' }, { label: '', right: true }]}>
+                  {history.data.map((d) => <tr key={d.id}><Td><b>{d.document_id}</b></Td><Td>{fmtDate(d.date)}</Td><Td>{d.supplier}</Td><Td right>{fmtNum(d.original_total)}</Td>
+                    <Td>{d.state === 'confirmed' ? <Badge tone="green">Đã ghi nhận {fmtNum(d.received)}</Badge> : <Badge tone="amber">Nháp</Badge>}</Td><Td right><Button size="sm" variant="secondary" onClick={() => setParams({ slip: d.id })}>Mở</Button></Td></tr>)}
+                </Table>
+              )}
+            </Card>
+          </>
         )}
-
-        <Card title="Sản phẩm dưới điểm đặt hàng" actions={canWrite && <>
-          <Button variant="secondary" disabled={selected.size === 0} onClick={() => { run.reset(); setConfirm('selected') }}><Play className="h-4 w-4" />Chạy kiểm tra cho mục đã chọn ({selected.size})</Button>
-          <Button disabled={autoCount === 0} onClick={() => { run.reset(); setConfirm('auto') }}><Play className="h-4 w-4" />Chạy theo cờ tự động ({autoCount})</Button></>}>
-          <div className="mb-3 flex flex-wrap items-end gap-3">
-            <label className="field block min-w-[12rem]"><span>Tốc độ bán tính theo</span>
-              <select value={window_} onChange={(e) => setWindow(e.target.value as Window)}>{(Object.keys(WINDOW_LABEL) as Window[]).map((w) => <option key={w} value={w}>{WINDOW_LABEL[w]}</option>)}</select></label>
-            {cands.data && <span className="pb-2 text-xs text-ink-500">Tính đến {fmtDate(cands.data.as_of)}; doanh số mới nhất đã nhập: {fmtDate(cands.data.last_sale_date)}</span>}
-          </div>
-          <ErrorBox error={cands.error} />
-          {cands.isLoading && <Spinner />}
-          {cands.data && (items.length === 0 ? <Empty>Không có sản phẩm nào dưới điểm đặt hàng. Tồn kho hiện đủ cho thời gian sản xuất theo tốc độ bán.</Empty> : (
-            <Table head={[{ label: '' }, { label: 'Sản phẩm' }, { label: 'Tồn + đang về', right: true }, { label: 'Điểm đặt hàng', right: true }, { label: 'Bán / ngày', right: true }, { label: 'Gợi ý', right: true }, { label: 'NCC mặc định' }, { label: 'Trạng thái' }]}>
-              {items.map((r) => (
-                <tr key={r.product_code}>
-                  <Td>{canWrite && <input type="checkbox" checked={selected.has(r.product_code)} onChange={() => toggle(r.product_code)} aria-label={`Chọn ${r.product_code}`} />}</Td>
-                  <Td><b>{r.product_code}</b><div className="text-xs text-ink-500">{r.name}</div></Td>
-                  <Td right>{fmtNum(r.on_hand)} + {fmtNum(r.incoming)}</Td><Td right>{fmtNum(r.reorder_point)}</Td><Td right>{fmtDec(r.velocity.used)}</Td>
-                  <Td right className="font-semibold">{fmtNum(r.suggested_qty)}{r.draft_qty > 0 && <div className="text-xs font-normal text-ink-500">nháp: {fmtNum(r.draft_qty)}</div>}</Td>
-                  <Td>{r.supplier_name ?? <span className="text-ink-300">Chưa có</span>}</Td>
-                  <Td><ForecastBadge status={r.status} /> {r.auto_enabled && <Badge tone="brand">Tự động</Badge>} {r.covered && <Badge tone="green">Đã có lệnh bao phủ</Badge>}</Td>
-                </tr>
-              ))}
-            </Table>
-          ))}
-        </Card>
-
-        <Card title="Nhật ký các lần chạy" padded={false}>
-          {runs.isLoading && <Spinner />}
-          {runs.data && (runs.data.length === 0 ? <div className="p-4"><Empty>Chưa chạy lần nào.</Empty></div> : (
-            <Table head={[{ label: 'Lần chạy' }, { label: 'Thời điểm' }, { label: 'Ứng viên', right: true }, { label: 'Lệnh Nháp đã tạo' }, { label: 'Bỏ qua' }]}>
-              {runs.data.map((r) => (
-                <tr key={r.id}>
-                  <Td>#{r.id}<div className="text-xs text-ink-500">{r.params.mode}</div></Td><Td>{fmtDateTime(r.at)}</Td><Td right>{r.candidates}</Td>
-                  <Td>{r.created_orders.length === 0 ? <span className="text-ink-300">Không</span> : r.created_orders.map((o) => <div key={o.id}><b>{o.number}</b> <span className="text-xs text-ink-500">{o.lines.map((l) => `${l.product_code}×${fmtNum(l.qty)}`).join(', ')}</span></div>)}</Td>
-                  <Td>{r.skipped.length === 0 ? <span className="text-ink-300">—</span> : r.skipped.map((s) => <div key={s.product_code} className="text-xs"><b>{s.product_code}</b>: {s.reason}</div>)}</Td>
-                </tr>
-              ))}
-            </Table>
-          ))}
-        </Card>
       </div>
-
-      <Modal open={!!confirm} title="Chạy kiểm tra nhập hàng" onClose={() => setConfirm(null)}
-        footer={<><Button variant="secondary" onClick={() => setConfirm(null)}>Đóng</Button><Button loading={run.isPending} onClick={() => confirm && run.mutate(confirm)}>Tạo lệnh Nháp</Button></>}>
-        <div className="space-y-3 text-sm">
-          <p>{confirm === 'selected' ? `Kiểm tra ${selected.size} sản phẩm đã chọn` : `Kiểm tra ${autoCount} sản phẩm đang bật cờ tự động`} và tạo lệnh sản xuất <b>Nháp</b>, mỗi nhà cung cấp mặc định một lệnh.</p>
-          <p className="text-ink-500">Sản phẩm đã có lệnh Nháp/đang chạy bao phủ nhu cầu sẽ bị bỏ qua. Bạn xem lại và phát hành từng lệnh ở trang Lệnh sản xuất.</p>
-          <ErrorBox error={run.error} />
-        </div>
-      </Modal>
     </>
   )
 }

@@ -1,131 +1,112 @@
-// Production module (Quản lý sản xuất): API payload types, labels and small helpers.
-// Shapes mirror backend/app/services/production*.py and backend/app/routers/production.py.
+// Production module: API payload types, labels and small helpers.
+// Shapes mirror backend/app/services/production*.py and backend/app/routers/production*.py.
 
 export type Tone = 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'brand'
 
-export type OrderStatus = 'draft' | 'issued' | 'in_production' | 'partially_received' | 'received' | 'closed' | 'cancelled'
-export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
-  draft: 'Nháp', issued: 'Đã phát hành', in_production: 'Đang sản xuất', partially_received: 'Nhận một phần', received: 'Đã nhận đủ', closed: 'Đã đóng', cancelled: 'Đã hủy',
+export const SIZES = ['S', 'M', 'L', 'XL'] as const
+export type Size = (typeof SIZES)[number]
+export const STAGES = ['Mở bán', 'Tăng trưởng', 'Giảm sút', 'Xả kho'] as const
+export const PRIORITIES = ['THƯỜNG', 'ƯU TIÊN', 'CẤP BÁCH'] as const
+export type Priority = (typeof PRIORITIES)[number]
+export const PRIORITY_TONE: Record<string, Tone> = { 'THƯỜNG': 'gray', 'ƯU TIÊN': 'brand', 'CẤP BÁCH': 'red' }
+export const GOODS_TYPES = ['In', 'Trơn'] as const
+export const STATUSES = ['Nháp', 'Đã gửi xưởng', 'Đã xác nhận', 'Đang sản xuất', 'Tạm dừng'] as const
+export const FLAG_TONE: Record<string, Tone> = {
+  critical: 'red', warning: 'brand', ok: 'green', unknown: 'amber', new: 'blue', clear: 'gray', paused: 'gray', invalid: 'red', retired: 'gray',
 }
-export const ORDER_STATUS_TONE: Record<OrderStatus, Tone> = {
-  draft: 'amber', issued: 'blue', in_production: 'brand', partially_received: 'brand', received: 'green', closed: 'gray', cancelled: 'gray',
-}
-export const ORDER_STATUSES = Object.keys(ORDER_STATUS_LABEL) as OrderStatus[]
 
-export type ForecastStatus = 'ok' | 'low' | 'stockout-risk' | 'overstock'
-export const FORECAST_LABEL: Record<ForecastStatus, string> = { ok: 'Ổn định', low: 'Sắp hết', 'stockout-risk': 'Nguy cơ hết hàng', overstock: 'Tồn dư' }
-export const FORECAST_TONE: Record<ForecastStatus, Tone> = { ok: 'green', low: 'amber', 'stockout-risk': 'red', overstock: 'blue' }
-
-export type Window = 'blend' | '7' | '14' | '30'
-export const WINDOW_LABEL: Record<Window, string> = { blend: 'Pha trộn 7/14/30 ngày', '7': '7 ngày gần nhất', '14': '14 ngày gần nhất', '30': '30 ngày gần nhất' }
-
-export const CHANNEL_LABEL: Record<string, string> = { tiktok: 'TikTok Shop', shopee: 'Shopee', retail: 'Bán lẻ', wholesale: 'Đơn sỉ', internal: 'Nội bộ' }
-
-export interface Supplier { id: string; code: string; name: string }
-export interface WarehouseRef { id: number; code: string; name: string }
+export interface Permissions { plan: boolean; order: boolean; archive: boolean; receive: boolean; admin: boolean }
 export interface Lookups {
-  suppliers: Supplier[]
-  warehouses: WarehouseRef[]
+  permissions: Permissions; role: string; user_name: string; today: string
+  suppliers: { id: string; code: string; name: string }[]
+  warehouses: { id: number; code: string; name: string }[]
   products: { code: string; name: string }[]
-  params: { receipt_tolerance_pct: number; forecast_window: Window }
-  statuses: Record<string, string>
 }
 
-export interface ForecastItem {
-  product_code: string; name: string; in_master: boolean; configured: boolean; active: boolean; auto_enabled: boolean
-  supplier_id: string | null; supplier_name: string | null; planned_unit_cost: number | null
-  on_hand: number; incoming: number; draft_qty: number
-  velocity: { v7: number; v14: number; v30: number; units7: number; units14: number; units30: number; used: number; window: string }
-  trend_pct: number | null; days_of_cover: number | null; reorder_point: number; raw_need: number
-  suggested_qty: number; suggested_after_drafts: number; est_value: number | null
-  status: ForecastStatus; status_label: string
-  settings: { lead_time_days: number; safety_stock_units: number; target_cover_days: number; moq: number; batch_size: number }
-  explain: string[]
-}
+export interface Policy { target_days: number; lead_days: number; safe_days: number; include_lead: boolean; round_to: number; version: number }
 export interface Forecast {
-  as_of: string; window: string; last_sale_date: string | null
-  counts: Record<ForecastStatus, number>; to_produce: number; items: ForecastItem[]; notes: string[]
+  sale: number; cover: number | null; effective_days: number; need: number; raw: number; target: number; flag: string; flag_label: string; basis: string
 }
+export interface Variant {
+  id: number; product_code: string; name: string; color: string; size: Size; health: string; day1: number; day2: number; abnormal: boolean
+  manual_rate: number; pilot_qty: number; stock: number | null; inbound: number; inventory_source: string; inventory_date: string | null
+  sales_source: string; version: number
+}
+export interface ForecastItem extends Variant { forecast: Forecast; priority: Priority; goods_type: string | null; photo_url: string | null; photo_source: string }
+export interface ForecastTable { policy: Policy; defaults: Omit<Policy, 'version'>; items: ForecastItem[]; today: string; source_note: string }
 
+export interface Totals { placed: number; received: number; pending: number; excess: number; percent: number; delivery_status: string }
 export interface OrderLine {
-  id: number; product_code: string; variation: string; qty_ordered: number; qty_received: number; qty_rejected: number
-  qty_remaining: number; unit_cost: number; amount: number; note: string
+  id: number; variant_id: number; sku: string; color: string; size: string; qty: number; received: number; priority: Priority
+  goods_type: string | null; unit_cost: number; photo_url?: string | null; photo_source?: string
 }
-export interface OrderEvent { id: number; at: string; action: string; data: Record<string, unknown>; user_id: string | null }
-export interface ProductionOrder {
-  id: string; number: string; status: OrderStatus; status_label: string; source: string
-  supplier_partner_id: string | null; supplier_name: string | null; supplier_code: string | null
-  warehouse_id: number | null; warehouse_name: string | null
-  planned_start: string | null; due_date: string | null; issued_on: string | null; completed_on: string | null
-  note: string; version: number; created_at: string; updated_at: string
-  qty_ordered: number; qty_received: number; totals: { ordered: number; received: number; expected: number }
-  overdue: boolean; days_overdue: number; editable: boolean; can_amend: boolean; can_receive: boolean; next_statuses: OrderStatus[]
-  lines: OrderLine[]; events?: OrderEvent[]; receipts?: Receipt[]
-}
-export interface OrderList { total: number; open_value: number; items: ProductionOrder[] }
-export interface OrderInput {
-  supplier_partner_id: string | null; warehouse_id: number | null; planned_start: string | null; due_date: string | null; note: string
-  lines: { product_code: string; variation: string; qty_ordered: number; unit_cost: number; note: string }[]; version?: number
-}
-
-export interface ReceiptLine {
-  id: number; order_line_id: number | null; product_code: string; variation: string; qty_received: number; qty_rejected: number
-  unit_cost: number; amount: number; over_receipt: boolean; note: string
-}
+export interface ReceiptLine { order_line_id: number; variant_id: number; sku: string; color: string; size: string; qty: number; unit_cost: number }
 export interface Receipt {
-  id: string; number: string; status: 'posted' | 'void'; production_order_id: string | null; order_number: string | null
-  warehouse_id: number | null; warehouse_name: string | null; received_at: string; received_by: string | null; note: string
-  voided_at: string | null; void_reason: string; qty_received: number; qty_rejected: number; value: number; has_over_receipt: boolean; lines: ReceiptLine[]
+  id: string; number: string; order_id: string; order_code: string; supplier: string; date: string; note: string; actor: string
+  draft_id: string | null; total: number; lines: ReceiptLine[]; void: { reason: string; by: string; at: string } | null
 }
-export interface CostSuggestion {
-  product_code: string; name: string; received_qty: number; costed_qty: number; avg_received_cost: number | null; last_received_cost: number | null
-  planned_unit_cost: number | null; finance_cost: number | null; finance_kind: 'unit' | 'structure' | null
-  finance_variants: { name: string; amount: number | null }[]; diff: number | null; diff_pct: number | null
+export interface OrderStateSnapshot {
+  code: string; supplier: string; delivery: string | null; status: string; cancelled: boolean; requested_by: string; notes: string
+  ordered_at: string; lines: OrderLine[]
 }
-export interface CostSuggestions { finance_visible: boolean; link: string; note: string; items: CostSuggestion[] }
+export interface Revision {
+  id: number; order_id: string; at: string; actor: string; action: string; reason: string
+  before: OrderStateSnapshot | null; after: (OrderStateSnapshot & { receipt?: string }) | null; batch_id: string
+}
+export interface Order {
+  id: string; code: string; ordered_at: string; date: string; supplier: string; delivery: string | null; requested_by: string; notes: string
+  status: string; cancelled: boolean; deleted_at: string | null; deleted_reason: string; deleted_by: string; pending_at_deletion: number | null
+  version: number; lines: OrderLine[]; totals: Totals; priority: Priority; overdue: boolean
+  receipts?: Receipt[]; revisions?: Revision[]; images?: { id: string; name: string; receipt_id: string | null; draft_id: string | null }[]
+}
+export const REVISION_LABEL: Record<string, string> = {
+  create: 'Tạo lệnh', edit: 'Sửa lệnh', bulk_status: 'Đổi trạng thái hàng loạt', cancel: 'Hủy phần còn chờ', reopen: 'Khôi phục phần chờ',
+  delete: 'Xóa mềm', restore: 'Khôi phục lệnh', receipt: 'Nhận hàng', receipt_void: 'Đảo phiếu nhận',
+}
+export interface Activity { id: number; order_id: string; code: string; at: string; actor: string; action: string; reason: string }
 
-export interface AutoCandidates { as_of: string; window: string; last_sale_date: string | null; items: (ForecastItem & { covered: boolean })[]; notes: string[] }
-export interface ReorderRun {
-  id: number; at: string; run_by: string | null; params: Record<string, string>; candidates: number
-  created_orders: { id: string; number: string; supplier: string | null; lines: { product_code: string; qty: number }[] }[]
-  skipped: { product_code: string; reason: string }[]
-}
-export interface AutoRunResult { run: ReorderRun; orders: ProductionOrder[] }
+/** Cart handed from the forecast page to the order editor ("Lên lệnh nhanh"). Nothing is saved until the person saves the order. */
+export interface QuickLine { variant_id: number; sku: string; color: string; size: Size; qty: number; priority: Priority; goods_type: string | null }
 
-export interface DeliveryStats {
-  orders_completed: number; on_time: number; on_time_rate: number | null; avg_delay_days: number | null; avg_days_vs_due: number | null
-  fill_rate: number | null; overdue_open: number
+export interface SalesVariant {
+  sku: string; color: string; size: Size; name: string; qty: number; day1: number; day2: number; q2: number; q7: number; r2: number; r7: number
+  signal: string; viral: boolean
 }
-export interface History {
-  from: string; to: string; overall: DeliveryStats; note: string
-  suppliers: (DeliveryStats & { supplier_id: string | null; supplier_name: string; orders_open: number })[]
-  overdue: { id: string; number: string; supplier_name: string | null; due_date: string; days_overdue: number; status: OrderStatus; status_label: string; qty_remaining: number; value_remaining: number }[]
-  timeline: { at: string; type: 'order' | 'receipt'; action: string; number: string; ref_id: string; supplier_name: string | null; data: Record<string, unknown> }[]
+export interface SalesIssue { date: string; sku: string; color: string; size: string; variation: string; qty: number; kind: string; reason: string }
+export interface SalesReport {
+  last_date: string | null; last_full_day: string | null; variants: SalesVariant[]; daily: { date: string; sku: string; qty: number }[]
+  issues: SalesIssue[]; issue_totals: Record<'combo' | 'unknown' | 'excluded', number>
+  imports: { id: string; filename: string; period_start: string; period_end: string; exported_at: string; mode: string; rows: number; skipped: number; by: string; imported_at: string }[]
+  source_note: string; coverage_warning: string
+}
+export const KIND_LABEL: Record<string, string> = { single: 'Sản phẩm lẻ', combo: 'Combo', unknown: 'Chưa rõ SKU', excluded: 'Bị loại (hủy/hoàn/size ngừng)' }
+
+export interface IncomingRow {
+  id: string; sku: string; color: string; size: Size; qty: number | null; bag: string; bag_group: string | null; line_group: string | null
+  variant_id: number | null; order_id: string | null; remember: boolean; mode: 'manual' | 'auto' | 'unmatched'; excess_order_id: string | null
+}
+export interface IncomingForm { date: string; note: string; supplier: string; include_drafts: boolean; include_paused: boolean; rows: IncomingRow[] }
+export interface Allocation {
+  row_id: string; order_id: string; code: string; supplier: string; sku: string; color: string; size: string; qty: number
+  pending_before: number; pending_after: number; excess: number
+}
+export interface Unallocated { row_id: string; sku: string; color: string; size: string; qty: number; reason: string; can_record_unmatched: boolean }
+export interface AllocationPlan {
+  id?: string; allocations: Allocation[]; unallocated: Unallocated[]
+  balances: { variant_id: number; sku: string; color: string; size: string; pending_before: number; received_now: number; pending_after: number }[]
+  orders: { id: string; version: number }[]; entered: number; allocated: number; remaining: number; excess: number
+}
+export interface DraftSummary { id: string; state: 'draft' | 'confirmed'; version: number; updated_at: string; by: string; rows: number; date: string; supplier: string; received: number | null }
+export interface DraftDetail extends DraftSummary {
+  form: IncomingForm
+  result: null | { received: number; matched_received: number; unmatched_received: number; receipts: { order_id: string; code: string; number: string; received: number }[]; unmatched_items: { sku: string; color: string; size: string; qty: number; bag: string }[]; allocation?: AllocationPlan }
+  images: { id: string; name: string; mime: string }[]
+  json_source: null | { document_id: string; original_total: number; document: Record<string, string>; notes: string[] }
 }
 
-export interface AnalysisProduct {
-  product_code: string; name: string; units: number; share: number; abc: 'A' | 'B' | 'C'; velocity_period: number
-  v7: number; v14: number; v30: number; trend_pct: number | null; channels: Record<string, number>
-  on_hand: number; sell_through: number | null; days_of_cover: number | null
-}
-export interface Analysis {
-  from: string; to: string; as_of: string; total_units: number; products: AnalysisProduct[]
-  days: { date: string; units: number }[]; weeks: { week: string; units: number }[]
-  channels: { channel: string; units: number; share: number }[]; abc_counts: Record<'A' | 'B' | 'C', number>
-  source_note: string; velocity_note: string
-}
-
-export interface SettingRow {
-  product_code: string; name: string; in_master: boolean; configured: boolean
-  lead_time_days: number; safety_stock_units: number; target_cover_days: number; moq: number; batch_size: number
-  default_supplier_partner_id: string | null; default_supplier_name: string | null; planned_unit_cost: number | null
-  auto_enabled: boolean; active: boolean; version: number | null
-}
-export interface SettingsPayload { defaults: Record<string, number>; limits: Record<string, [number, number]>; items: SettingRow[] }
-export interface ImportPreview {
-  committed: boolean; errors: string[]
-  summary: { rows: number; valid: number; invalid: number; create: number; update: number }
-  rows: { row: number; product_code: string; action: 'create' | 'update'; errors: string[]; data: Record<string, unknown> }[]
+export interface Profile {
+  product_code: string; name: string; goods_type: string | null; image_url: string | null; image_name: string; version: number
+  colors: { key: string; color: string; sizes: string[]; image_url: string | null; image_name: string; version: number }[]
 }
 
 export interface StockLevel { product_code: string; name: string; on_hand: number; in_master: boolean }
@@ -138,15 +119,18 @@ export const REASON_LABEL: Record<string, string> = {
   transfer_in: 'Chuyển kho (vào)', transfer_out: 'Chuyển kho (ra)', scrap: 'Hủy hàng',
 }
 
-export const EVENT_LABEL: Record<string, string> = {
-  create: 'Tạo lệnh', edit: 'Sửa nội dung', status: 'Đổi trạng thái', amend: 'Điều chỉnh hạn giao / ghi chú', receipt: 'Nhập hàng', receipt_void: 'Hủy phiếu nhập',
-}
-
 export const fmtDec = (v: number | null | undefined, digits = 1): string =>
-  v == null || Number.isNaN(v) ? '—' : v.toFixed(digits).replace('.', ',')
-export const fmtTrend = (v: number | null | undefined): string => (v == null ? 'mới' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(0)}%`)
+  v == null || Number.isNaN(v) ? '—' : String(Number(v.toFixed(digits))).replace('.', ',')
 export const fmtDateTime = (iso: string | null | undefined): string => {
   if (!iso) return '—'
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN')
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
 }
+/** Same accent-insensitive search the server uses. */
+export const searchable = (v: string): string => v.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim()
+export const matches = (text: string, query: string): boolean => {
+  const hay = searchable(text)
+  return searchable(query).split(/\s+/).every((w) => hay.includes(w))
+}
+export const newId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(16).slice(2)}`

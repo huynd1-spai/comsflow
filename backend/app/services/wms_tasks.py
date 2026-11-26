@@ -16,7 +16,7 @@ from . import wms as svc
 def _stale_conds(ws: uuid.UUID, days: int):
     cutoff = svc.today_local() - timedelta(days=days)
     basis = func.coalesce(Shipment.ship_date, svc.local_day_expr(Shipment.created_at))
-    return (Shipment.workspace_id == ws, Shipment.source == "import", Shipment.status == "created",
+    return (Shipment.workspace_id == ws, Shipment.source.in_(("import", "pdf", "file")), Shipment.status == "created",
             Shipment.scanned_at.is_(None), Shipment.handover_id.is_(None), basis < cutoff)
 
 

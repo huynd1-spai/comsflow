@@ -2,38 +2,44 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..engines import returns as eng
-from ..models_returns import ReturnCase, ReturnItem
+from ..engines.wms import day_bounds
+from ..models_returns import ReturnCase, ReturnClaim, ReturnReceipt
 from . import returns as svc
 from . import returns_reports as rep
 
 DEPT = "Hàng hoàn"
 MODULE = "returns"
-OVERDUE_DAYS = 7
 BACKLOG_DAYS = 2
+RECEIPT_WAIT_DAYS = 2
 RATE_ALERT = 0.15
 MIN_UNITS_FOR_RATE_ALERT = 10
+CLOSED_STATES = ("closed", "not_required")
 
 
 def _p(v: float | None) -> float | None:
     return None if v is None else round(v * 100, 2)
 
 
+def _live(ws: uuid.UUID) -> list:
+    return [ReturnCase.workspace_id == ws, ~ReturnCase.source_inactive]
+
+
+def _count(db: Session, *where) -> int:
+    return db.scalar(select(func.count()).select_from(ReturnCase).where(*where)) or 0
+
+
 def kpis(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> list[dict]:
-    ov = rep.overview(db, ws, d_from, d_to)
-    t = ov["totals"]
-    counts = svc.status_counts(db, ws)
-    open_cases = sum(counts[s] for s in eng.OPEN_STATUSES)
-    uninspected = counts["received"] + counts["inspecting"]
-    d0, d1 = date.fromisoformat(d_from), date.fromisoformat(d_to)
+    t = rep.overview(db, ws, d_from, d_to)["totals"]
+    open_cases = _count(db, *_live(ws), ReturnCase.primary_state.not_in(CLOSED_STATES))
+    uninspected = _count(db, *_live(ws), svc.state_condition("waiting_inspection"))
+    start, end = day_bounds(date.fromisoformat(d_from), date.fromisoformat(d_to))
     days = [(c.inspected_at - c.received_at).total_seconds() / 86400 for c in db.scalars(
-        select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.inspected_at.is_not(None), ReturnCase.received_at.is_not(None),
-                                 func.date(ReturnCase.inspected_at) >= d0, func.date(ReturnCase.inspected_at) <= d1))]
+        select(ReturnCase).where(*_live(ws), ReturnCase.inspected_at >= start, ReturnCase.inspected_at < end, ReturnCase.received_at.is_not(None)))]
     avg_days = round(sum(days) / len(days), 2) if days else None
 
     def row(key, label, value, unit, good, hint=None):
@@ -43,12 +49,12 @@ def kpis(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> list[dict]:
         return r
 
     return [
-        row("return_rate", "Tỷ lệ hoàn", _p(t["return_rate"]), "pct", "down", "Số lượng hoàn ÷ số lượng bán trong kỳ."),
-        row("return_open_cases", "Hồ sơ hoàn đang mở", open_cases, "count", "down", "Dự kiến, đã nhận, đang kiểm hoặc chưa xử lý (hiện tại)."),
-        row("return_uninspected", "Kiện đã nhận chưa kiểm", uninspected, "count", "down"),
-        row("return_avg_days_inspect", "Số ngày TB từ nhận đến kiểm xong", avg_days, "days", "down"),
+        row("return_rate", "Tỷ lệ hoàn", _p(t["return_rate"]), "pct", "down", "Tạm tính: số lượng hoàn ÷ số lượng bán trong kỳ."),
+        row("return_open_cases", "Hồ sơ hoàn đang mở", open_cases, "count", "down", "Chưa xử lý xong và có hàng cần theo dõi (hiện tại)."),
+        row("return_uninspected", "Hồ sơ đã nhận chưa kiểm xong", uninspected, "count", "down"),
+        row("return_avg_days_inspect", "Số ngày TB từ nhận đến kiểm", avg_days, "days", "down"),
         row("return_recovery_rate", "Tỷ lệ thu hồi nhập lại kho", _p(t["recovery_rate"]), "pct", "up", "Hàng nhập lại kho ÷ hàng thực nhận đã kiểm."),
-        row("return_open_claims_value", "Giá trị khiếu nại ĐVVC đang mở", t["claim_open_value"], "vnd", "down"),
+        row("return_open_claims_value", "Số tiền khiếu nại đang mở", t["claim_open_value"], "vnd", "down", "Tổng số tiền yêu cầu của khiếu nại chưa kết thúc."),
     ]
 
 
@@ -58,32 +64,37 @@ def _alert(out: list, severity: str, code: str, message: str, link: str) -> None
 
 def alerts(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> list[dict]:
     out: list[dict] = []
-    today = date.today()
-    now = datetime.now(timezone.utc)
-    expected = list(db.scalars(select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.status == "expected")))
-    overdue = [c for c in expected if (today - c.return_date).days > OVERDUE_DAYS]
+    today = svc.today_local()
+    now = svc.now()
+    overdue = list(db.scalars(select(ReturnCase).where(*_live(ws), svc.overdue_condition(today))))
     if overdue:
-        oldest = max((today - c.return_date).days for c in overdue)
+        oldest = max((today - c.expected_at).days for c in overdue)
         _alert(out, "danger" if oldest > 30 else "warning", "returns-overdue",
-               f"{len(overdue)} kiện hoàn dự kiến quá {OVERDUE_DAYS} ngày chưa về kho (lâu nhất {oldest} ngày).", "/returns/reconcile")
-    waiting = list(db.scalars(select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.status.in_(("received", "inspecting")))))
+               f"{len(overdue)} hồ sơ quá ngày dự kiến hàng về mà chưa nhận (trễ nhất {oldest} ngày).", "/returns/reconcile")
+    waiting = list(db.scalars(select(ReturnCase).where(*_live(ws), svc.state_condition("waiting_inspection"))))
     backlog = [c for c in waiting if c.received_at and (now - c.received_at).days >= BACKLOG_DAYS]
     if backlog:
         oldest = max((now - c.received_at).days for c in backlog)
         _alert(out, "danger" if oldest >= 7 or len(backlog) >= 20 else "warning", "returns-inspection-backlog",
-               f"{len(backlog)} kiện đã nhận quá {BACKLOG_DAYS} ngày chưa kiểm xong (lâu nhất {oldest} ngày).", "/returns/inspection")
+               f"{len(backlog)} hồ sơ đã nhận quá {BACKLOG_DAYS} ngày chưa kiểm xong (lâu nhất {oldest} ngày).", "/returns/inspection")
+    receipts = [r for r in db.scalars(select(ReturnReceipt).where(
+        ReturnReceipt.workspace_id == ws, ReturnReceipt.active, ReturnReceipt.match_state.in_(("unmatched", "ambiguous"))))
+        if (now - r.received_at).days >= RECEIPT_WAIT_DAYS]
+    if receipts:
+        _alert(out, "warning", "returns-unmatched-receipts",
+               f"{len(receipts)} kiện đã nhận quá {RECEIPT_WAIT_DAYS} ngày chưa ghép được hồ sơ.", "/returns/reconcile")
     t = rep.overview(db, ws, d_from, d_to)["totals"]
     if t["return_rate"] is not None and t["return_rate"] > RATE_ALERT and t["units_sold"] >= MIN_UNITS_FOR_RATE_ALERT:
         _alert(out, "danger" if t["return_rate"] > 2 * RATE_ALERT else "warning", "returns-rate-high",
                f"Tỷ lệ hoàn {t['return_rate'] * 100:.1f}% vượt ngưỡng {RATE_ALERT * 100:.0f}% ({t['returned_units']}/{t['units_sold']} sản phẩm).", "/returns")
-    q = (select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.claim_status == "none",
-                                  ReturnCase.status.in_(("inspected", "resolved")))
-         .where(select(func.count()).select_from(ReturnItem).where(ReturnItem.case_id == ReturnCase.id,
-                                                                    (ReturnItem.qty_damaged + ReturnItem.qty_missing) > 0).scalar_subquery() > 0))
+    claimed = select(ReturnClaim.case_id).where(ReturnClaim.workspace_id == ws)
     reasons = svc.reasons_map(db, ws)
-    unclaimed = [c for c in db.scalars(q) if not c.reason_id or reasons.get(c.reason_id, {}).get("side") == "carrier"]
-    if unclaimed:
-        lost = sum(i.qty_damaged + i.qty_missing for c in unclaimed for i in c.items)
+    problem = [c for c in db.scalars(select(ReturnCase).where(*_live(ws), ReturnCase.goods_problem, ReturnCase.inspection_status != "pending",
+                                                             ReturnCase.primary_state != "closed", ReturnCase.id.not_in(claimed)))
+               if not c.reason_id or reasons.get(c.reason_id, {}).get("side") == "carrier"]
+    if problem:
+        lost = sum(i.qty_damaged + i.qty_missing for c in problem for i in c.items if i.active)
         _alert(out, "warning", "returns-unclaimed-damage",
-               f"{len(unclaimed)} hồ sơ có hàng hỏng / thiếu ({lost} sản phẩm) nghi do vận chuyển nhưng chưa gửi khiếu nại ĐVVC.", "/returns/aftercare")
+               f"{len(problem)} hồ sơ có hàng thiếu / lỗi ({lost} sản phẩm) nghi do vận chuyển nhưng chưa lập khiếu nại.", "/returns/aftercare")
     return out
+

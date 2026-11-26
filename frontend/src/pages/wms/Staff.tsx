@@ -3,13 +3,17 @@ import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { ScheduleGrid } from '../../components/wms-schedule'
-import { MutationError, useWmsAccess } from '../../components/wms-ui'
+import { MutationError, OfficeOnly, useWmsAccess } from '../../components/wms-ui'
 import type { Member, Shift, Staff } from '../../components/wms-model'
 import { ApiError, del, get, post, put } from '../../lib/api'
 
 type Tab = 'schedule' | 'staff' | 'shifts'
 
 export default function WmsStaff() {
+  return <OfficeOnly><StaffPage /></OfficeOnly>
+}
+
+function StaffPage() {
   const { canManage } = useWmsAccess()
   const [tab, setTab] = useState<Tab>('schedule')
   const staff = useQuery({ queryKey: ['wms', 'staff'], queryFn: () => get<Staff[]>('/wms/staff') })

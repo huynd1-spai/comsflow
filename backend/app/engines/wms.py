@@ -2,6 +2,7 @@
 handover rules and small helpers used by reconcile / stats."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Iterable
@@ -11,17 +12,35 @@ from .common import norm
 VN_TZ = timezone(timedelta(hours=7))  # Vietnam has no DST
 TZ_NAME = "Asia/Ho_Chi_Minh"
 
-STATUS_LABEL = {"created": "Đã tạo", "scanned": "Đã quét xuất kho", "handed_over": "Đã bàn giao", "cancelled": "Đã hủy"}
+STATUS_LABEL = {"created": "Chờ quét", "scanned": "Đã tít đơn", "handed_over": "Đã bàn giao", "cancelled": "Đã hủy"}
+HOLD_LABEL = {"blocked": "Chặn xuất kho", "review": "Cần kiểm tra"}
 MAX_CODE_LEN = 80
+# A tracking code is 4-80 printable ASCII characters. Anything else (typically a Vietnamese keyboard layout mangling a
+# scanner's keystrokes) is refused instead of being stored.
+TRACKING_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{3,79}$")
+INVALID_CODE_MESSAGE = ("Mã vận đơn không hợp lệ: cần 4–80 ký tự A–Z, 0–9, dấu . _ - . "
+                        "Nếu đang dùng súng quét, hãy chuyển bộ gõ (UniKey/EVKey) sang tiếng Anh.")
 
 _WS = re.compile(r"\s+")
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def normalize_code(raw: Any) -> str:
-    """Scanner input -> canonical tracking code: control chars and whitespace removed, upper-case."""
-    s = _CTRL.sub("", str(raw if raw is not None else ""))
-    return _WS.sub("", s).upper()
+    """Scanner input -> canonical tracking code: a JSON QR payload is unwrapped (tracking_code / tracking_number, string
+    only), control characters and whitespace are removed and ASCII input is upper-cased. Non-ASCII input is returned
+    unchanged in case, so that validation rejects it."""
+    s = str(raw if raw is not None else "").strip()
+    if s.startswith("{"):
+        try:
+            payload = json.loads(s)
+            value = payload.get("tracking_code") or payload.get("tracking_number")
+        except (ValueError, AttributeError):
+            return ""
+        if not isinstance(value, str):
+            return ""
+        s = value
+    s = _WS.sub("", _CTRL.sub("", s))
+    return s.upper() if s.isascii() else s
 
 
 def valid_code(code: str) -> str | None:
@@ -30,6 +49,8 @@ def valid_code(code: str) -> str | None:
         return "Mã vận đơn trống."
     if len(code) > MAX_CODE_LEN:
         return f"Mã vận đơn dài quá {MAX_CODE_LEN} ký tự."
+    if not TRACKING_RE.match(code):
+        return INVALID_CODE_MESSAGE
     return None
 
 
@@ -79,44 +100,68 @@ def infer_carrier(code: str, carriers: Iterable[dict]) -> dict | None:
     return best[0] if len(best) == 1 else None
 
 
-# ---------------------------------------------------------------- scan decision
+# ---------------------------------------------------------------- scan decision (reference order of checks)
 
-def decide_scan(status: str | None, create_if_missing: bool) -> str:
-    """Result code for scanning a tracking code whose current shipment status is ``status`` (None = unknown code)."""
-    if status is None:
-        return "ok_new" if create_if_missing else "not_found"
-    if status == "created":
-        return "ok"
-    if status in ("scanned", "handed_over"):
-        return "duplicate"
-    return "rejected"  # cancelled (or anything unexpected)
-
-
+SCAN_RESULTS = ("ok", "duplicate", "pending", "cancelled", "blocked", "warehouse_mismatch", "carrier_mismatch", "invalid")
+ACCEPTED_RESULTS = ("ok", "ok_new")  # ok_new only exists in history written before unknown codes became "pending"
+# results that open an exception for a person to look at
+EXCEPTION_RESULTS = ("pending", "cancelled", "blocked", "warehouse_mismatch", "carrier_mismatch")
 SCAN_MESSAGES = {
-    "ok": "Đã quét xuất kho.",
-    "ok_new": "Vận đơn chưa có trong hệ thống: đã tạo mới và ghi nhận quét (chưa gắn đơn hàng).",
-    "duplicate": "Vận đơn đã được quét trước đó.",
-    "rejected": "Vận đơn đã bị hủy: không được xuất kho.",
-    "not_found": "Không tìm thấy vận đơn trong hệ thống.",
+    "ok": "Quét đơn thành công.",
+    "duplicate": "Đơn này đã được quét.",
+    "pending": "Đã lưu — chờ file đối soát. Chưa tính là đã tít.",
+    "cancelled": "Đơn đã hủy: không được xuất kho.",
+    "blocked": "Đơn chưa đủ điều kiện xuất kho (đang chặn hoặc cần kiểm tra).",
+    "warehouse_mismatch": "Vận đơn thuộc kho khác.",
+    "carrier_mismatch": "Hãng vận chuyển không khớp.",
+    "invalid": INVALID_CODE_MESSAGE,
 }
 
 
-def pick_shift(assignments: list[dict], now_local: datetime, warehouse_id: int | None = None) -> dict | None:
-    """assignments of ONE staff on the local day: [{shift_id, start, end, warehouse_id}] (start/end are datetime.time).
-    Prefer one whose window contains now (night shifts wrap midnight) and whose warehouse matches; else the first."""
-    if not assignments:
-        return None
-    t = now_local.time()
+def classify_scan(code: str, shipment: dict | None, warehouse_id: int | None, carrier_filter: Any = None) -> str:
+    """shipment: {status, hold, scanned_at, warehouse_id, carrier_id} or None. The order of the checks is the rule: a parcel
+    that was already scanned is a duplicate even if it was cancelled or held afterwards."""
+    if valid_code(code):
+        return "invalid"
+    if shipment is None:
+        return "pending"
+    if shipment.get("scanned_at"):
+        return "duplicate"
+    if shipment.get("status") == "cancelled":
+        return "cancelled"
+    if shipment.get("status") != "created" or shipment.get("hold"):
+        return "blocked"
+    if shipment.get("warehouse_id") is not None and shipment["warehouse_id"] != warehouse_id:
+        return "warehouse_mismatch"
+    if carrier_filter and shipment.get("carrier_id") and str(shipment["carrier_id"]) != str(carrier_filter):
+        return "carrier_mismatch"
+    return "ok"
 
-    def inside(a: dict) -> bool:
-        s, e = a["start"], a["end"]
-        return s <= t < e if s < e else (t >= s or t < e)
 
-    def score(a: dict) -> tuple[int, int]:
-        wh = 0 if (warehouse_id is None or a.get("warehouse_id") in (None, warehouse_id)) else 1
-        return (0 if inside(a) else 1, wh)
+# ---------------------------------------------------------------- manual status adjustment
 
-    return sorted(assignments, key=score)[0]
+ADJUST_TARGETS = ("awaiting_scan", "scanned", "blocked", "review", "cancelled")
+
+
+def adjust_error(target: str, *, scanned: bool, handed_over: bool, in_handover: bool) -> str | None:
+    if target not in ADJUST_TARGETS:
+        return "Trạng thái điều chỉnh không hợp lệ."
+    if handed_over:
+        return "Đơn đã bàn giao không thể điều chỉnh bằng thao tác này."
+    if in_handover:
+        return "Đơn đang thuộc phiếu bàn giao; không thể đổi trạng thái."
+    if target == "scanned" and not scanned:
+        return "Chưa có lịch sử quét hợp lệ."
+    if target == "awaiting_scan" and scanned:
+        return "Không thể xóa trạng thái đã quét. Lịch sử phải được bảo toàn."
+    return None
+
+
+def shift_window(day: date, start: time, end: time) -> tuple[datetime, datetime]:
+    """Absolute window of a shift assigned on ``day`` (Vietnam time); end <= start means it ends the next day."""
+    starts = datetime.combine(day, start, tzinfo=VN_TZ)
+    ends = datetime.combine(day if end > start else day + timedelta(days=1), end, tzinfo=VN_TZ)
+    return starts, ends
 
 
 # ---------------------------------------------------------------- shipment rules
@@ -153,6 +198,8 @@ def handover_add_error(handover: dict, shipment: dict) -> str | None:
     """Why ``shipment`` cannot join ``handover`` (None = can). Dict keys: handover {id, number, carrier_id, carrier_name,
     warehouse_id}, shipment {status, handover_id, handover_number, carrier_id, carrier_name, warehouse_id, tracking_code}."""
     st = shipment["status"]
+    if shipment.get("hold"):
+        return f"Vận đơn đang ở trạng thái “{HOLD_LABEL.get(shipment['hold'], shipment['hold'])}”."
     if st == "created":
         return "Vận đơn chưa được quét xuất kho."
     if st == "cancelled":
@@ -176,9 +223,12 @@ def handover_discrepancy(expected: int, carrier_count: int) -> int:
 
 
 def confirm_errors(expected: int, carrier_count: Any, note: str) -> list[str]:
+    """The carrier's own count is optional (an extra check): when given and different, a reason is required."""
     errs: list[str] = []
     if expected < 1:
         errs.append("Phiếu bàn giao chưa có vận đơn nào.")
+    if carrier_count is None:
+        return errs
     if not isinstance(carrier_count, int) or isinstance(carrier_count, bool) or carrier_count < 0 or carrier_count > 1_000_000:
         errs.append("Số kiện vận chuyển thực nhận phải là số nguyên không âm.")
     elif carrier_count != expected and not (note or "").strip():

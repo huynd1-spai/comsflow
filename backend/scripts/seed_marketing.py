@@ -3,7 +3,9 @@
     uv run python scripts/seed_marketing.py [--api http://127.0.0.1:8000] [--email demo@example.com] [--password demo-pass-123]
 
 Needs only that the API runs (seed_demo.py is optional; it provides product costs so sample orders get a cost). All names / numbers are fictional.
-Content metrics are loaded the way real data arrives: a file in the TikTok Data Center format, plus a few hand-typed items.
+Reference flow: KOC profiles (with manual 30-day channel numbers), agency details, a Creator List affiliate report (synthetic file),
+booking terms, sample shipments, content tasks and one SKU family. Optional extras: campaigns, per-video metrics and payments.
+Each part is skipped when it already exists, so the script can be re-run on a workspace seeded by the previous version.
 """
 import argparse
 import io
@@ -27,6 +29,88 @@ def xlsx(rows):
     b = io.BytesIO()
     wb.save(b)
     return b.getvalue()
+
+
+def creator_list(rows):
+    """Synthetic TikTok Shop Creator List: the 22 headers, one description row, then [(username, gmv, orders)]."""
+    heads = ["Tên nhà sáng tạo", "GMV nhờ nhà sáng tạo", "GMV nhờ buổi LIVE của nhà sáng tạo", "GMV đến từ video liên kết", "Hoàn tiền",
+             "Đơn hàng đã ghi nhận", "Số món bán ra nhờ nhà sáng tạo", "Số món đã hoàn tiền", "AOV", "GMV nhờ thẻ sản phẩm liên kết", "CTOR",
+             "Buổi LIVE", "Video", "Tổng nội dung có hàng mẫu", "Hàng mẫu đã vận chuyển", "Sản phẩm đã thêm vào trang trưng bày", "CTR",
+             "Lượt hiển thị sản phẩm", "Lượt xem video", "Khách hàng", "Sản phẩm bán ra", "Hoa hồng ước tính"]
+    out = [heads, ["Chú thích"] + ["Mô tả chỉ số (dữ liệu demo)"] * 21]
+    for name, gmv, orders in rows:
+        live, video = gmv * 4 // 10, gmv * 5 // 10
+        out.append([name, gmv, live, video, 0, orders, orders, 0, gmv // max(orders, 1), gmv - live - video, "3.2%", 2, 5, 3, 1, 4, "2.1%",
+                    orders * 90, orders * 400, orders, 3, gmv // 10])
+    return xlsx(out)
+
+
+def seed_reference(call, kid, ag, today, ms) -> None:
+    """The reference flow. Every step checks what exists first."""
+    M = "/marketing"
+    as_of = (today - timedelta(days=1)).isoformat()
+    cities = ["Hà Nội", "TP. Hồ Chí Minh", "Đà Nẵng", "Hải Phòng", "Bắc Ninh", "Cần Thơ"]
+    plan = {"KOC-LINH": ("AGENCY", "sao", "Hoàng Linh", "Đang hợp tác"), "KOC-MAI": ("SHOP", None, "Lan Anh", "Đang hợp tác"),
+            "KOC-HUNG": ("AGENCY", "viral", "Hoàng Linh", "Đang hợp tác"), "KOC-TRANG": ("AGENCY", "sao", "Mai Trang", "Đang liên hệ"),
+            "KOC-NAM": ("SHOP", None, "Lan Anh", "Tạm dừng"), "KOC-BICH": ("ORGANIC", None, "", "Mới")}
+    for n, (code, name, handle, followers, _cat, _pct) in enumerate(KOCS):
+        cur = call("GET", M + f"/koc-profiles/{kid[code]}")
+        if cur["has_profile"]:
+            continue
+        source, agency, owner, status = plan[code]
+        body = {"name": name, "username": cur["username"] or handle, "source_type": source, "agency_partner_id": ag.get(agency), "owner_name": owner,
+                "crm_status": status, "followers": followers, "city": cities[n % len(cities)], "version": 0}
+        if n < 3:  # manual 30-day whole-channel numbers (not the shop's affiliate GMV)
+            body.update(channel_gmv_30d=200_000_000 + n * 55_000_000, channel_orders_30d=900 + n * 120, channel_metrics_as_of=as_of)
+        call("PUT", M + f"/koc-profiles/{kid[code]}", json=body)
+    for row in call("GET", M + "/agencies")["items"]:
+        if not row["profile_version"]:
+            call("PUT", M + f"/agencies/{row['id']}/profile", json={"contact_name": "Người liên hệ demo", "owner_name": "Hoàng Linh", "version": 0,
+                                                                     "coop_status": "Đang hợp tác", "reference_fee": 2_000_000})
+
+    month_end = (ms.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    bookings = call("GET", M + "/bookings")
+    if not any(b["status"] != "cancelled" for b in bookings):   # a workspace without the campaign extras
+        call("POST", M + "/bookings", json={"koc_partner_id": kid["KOC-MAI"], "fixed_fee": 1_500_000, "status": "in_progress", "campaign_label": "Mẫu mới",
+                                            "owner_name": "Lan Anh", "start_date": ms.isoformat(), "end_date": month_end.isoformat()})
+        bookings = call("GET", M + "/bookings")
+
+    families = call("GET", M + "/products", params={"q": "MIUDEMO"})["items"]
+    if not families:
+        matrix = call("POST", M + "/products/matrix", json={"product_code": "MIUDEMO", "colors": "Đen:DEN, Trắng:TRANG", "sizes": "S, M, L"})["variants"]
+        call("POST", M + "/products/bulk-upsert", json={"product_code": "MIUDEMO", "name": "Áo demo gửi mẫu KOC",
+                                                        "variants": [{**v, "unit_cost": 49_000, "lifecycle": "Mở bán", "version": 0} for v in matrix]})
+
+    if not call("GET", M + "/samples")["items"]:
+        created = (today - timedelta(days=6)).isoformat()
+        live = {b["koc_partner_id"]: b for b in bookings if b["status"] not in ("cancelled", "settled")}
+        for code, status, sku, qty, order, tracking in (("KOC-LINH", "Đã giao thành công", "MIUDEMO-DEN-M", 2, True, "SPXDEMO001"),
+                                                        ("KOC-MAI", "Đang vận chuyển", "MIUDEMO-TRANG-S", 1, True, "SPXDEMO002"),
+                                                        ("KOC-HUNG", "Chờ duyệt", "MIUDEMO-DEN-L", 1, False, ""),
+                                                        ("KOC-BICH", "Hoàn hàng", "MIUDEMO-TRANG-M", 1, False, "SPXDEMO004")):
+            booking = live.get(kid[code])
+            call("POST", M + "/samples", json={"koc_partner_id": kid[code], "booking_id": booking["id"] if booking else None, "status": status,
+                                               "created_date": created, "ship_date": created if tracking else None, "carrier": "SPX" if tracking else "",
+                                               "tracking": tracking, "ship_cost": 24_000 if tracking else 0, "packing_cost": 3_000, "create_order": order,
+                                               "items": [{"sku_code": sku, "qty": qty}]})
+
+    shop = "ComsMiu TikTok Shop (demo)"
+    if not any(b["shop_name"] == shop for b in call("GET", M + "/affiliate/batches")):
+        data = creator_list([("linh.beauty", 38_520_000, 372), ("mai.review", 29_920_000, 279), ("hung.mombaby", 9_800_000, 99),
+                             ("trang.live", 24_040_000, 205), ("nam.daily", 1_100_000, 10), ("bich.fashion", 720_000, 9),
+                             ("demo.creator.la", 5_000_000, 56), ("demo.affiliate.khac", 800_000, 12)])
+        end = (today - timedelta(days=1))
+        start = max(ms, end - timedelta(days=13)) if end >= ms else end - timedelta(days=13)
+        call("POST", M + "/affiliate/commit", data={"shop_name": shop, "start_date": start.isoformat(), "end_date": end.isoformat()},
+             files={"file": (f"Creator_List_demo_{start:%Y%m%d}-{end:%Y%m%d}.xlsx", data)})
+
+    if not call("GET", M + "/tasks")["items"]:
+        for code, kind, title, offset, status, owner in (("KOC-LINH", "video", "Video phối đồ mẫu mới", 3, "Đang thực hiện", "Hoàng Linh"),
+                                                         ("KOC-MAI", "live", "LIVE thử đồ", -2, "Chưa thực hiện", "Lan Anh"),
+                                                         ("KOC-HUNG", "followup", "Hỏi lịch quay và nhắc deadline", 1, "Chưa thực hiện", "Hoàng Linh")):
+            call("POST", M + "/tasks", json={"koc_partner_id": kid[code], "type": kind, "title": title, "owner_name": owner, "status": status,
+                                             "deadline": (today + timedelta(days=offset)).isoformat()})
+    print("Reference flow ready: KOC profiles, agency details, SKU family, samples, affiliate report, content tasks (existing ones kept).")
 
 
 def main() -> int:
@@ -78,7 +162,8 @@ def main() -> int:
     camps = {x["code"]: x for x in call("GET", M + "/campaigns")}
     launch_code, sale_code = f"LAUNCH-{tag}", f"SALE-{tag}"
     if launch_code in camps:
-        print(f"Marketing demo for {tag} already exists: nothing to do.")
+        print(f"Campaign extras for {tag} already exist.")
+        seed_reference(call, kid, ag, today, ms)
         return 0
 
     def campaign(code, name, budget, goal, products, start, end):
@@ -87,7 +172,8 @@ def main() -> int:
 
     def booking(camp, koc, fee, pct, v, l, agency=None, due=None, state="confirmed", note=""):
         b = call("POST", M + "/bookings", json={"campaign_id": camp["id"], "koc_partner_id": kid[koc], "account_id": aid[koc], "agency_partner_id": ag.get(agency),
-                                                "fixed_fee": fee, "commission_percent": pct, "deliverables": {"videos": v, "lives": l, "followups": 0},
+                                                "agency_fee": fee // 10 if agency else 0, "owner_name": "Lan Anh" if not agency else "Hoàng Linh",
+                                                "start_date": camp["start_date"], "end_date": camp["end_date"], "fixed_fee": fee, "commission_percent": pct, "deliverables": {"videos": v, "lives": l, "followups": 0},
                                                 "booked_at": ms.isoformat(), "due_date": due or month_end.isoformat(), "note": note})
         for to in {"draft": [], "confirmed": ["confirmed"], "in_progress": ["confirmed", "in_progress"], "cancelled": ["cancelled"]}[state]:
             b = call("POST", M + f"/bookings/{b['id']}/status", json={"status": to, "version": b["version"]})
@@ -150,10 +236,6 @@ def main() -> int:
     pay(b_hung, 700_000, paid=day(4), ref="FT0003 (cọc)")
     pay(b_s_linh, 2_500_000, paid=day(6), ref="FT0004")
 
-    # --- sample shipments (internal orders in Orders) ----------------------------------------------------------------------------------------
-    for b, lines in ((b_linh, [{"product_code": "MIU88", "quantity": 2, "variation": "Set bộ"}]), (b_mai, [{"product_code": "MIU88", "quantity": 1}, {"product_code": "MIU25", "quantity": 1, "variation": "Set bộ"}])):
-        call("POST", M + f"/bookings/{b['id']}/samples/order", json={"date": day(1), "lines": lines, "note": "Gửi mẫu trước khi quay"})
-
     # --- a finished campaign: delivered and settled, then closed (previous month) ------------------------------------------------------------
     prev_end = ms - timedelta(days=1)
     prev_start = prev_end.replace(day=1)
@@ -170,7 +252,8 @@ def main() -> int:
     ob = to_status(call("GET", M + f"/bookings/{ob['id']}")["booking"], "settled")
     old = call("GET", M + f"/campaigns/{old['id']}")
     call("POST", M + f"/campaigns/{old['id']}/status", json={"status": "closed", "version": old["version"]})
-    print(f"Seeded marketing demo: 2 agencies, {len(KOCS)} KOCs, 3 campaigns, 9 bookings, content, payments, 2 sample orders (workspace {h['X-Workspace-Id']}).")
+    print(f"Seeded campaign extras: 2 agencies, {len(KOCS)} KOCs, 3 campaigns, 9 bookings, video content, payments.")
+    seed_reference(call, kid, ag, today, ms)
     return 0
 
 

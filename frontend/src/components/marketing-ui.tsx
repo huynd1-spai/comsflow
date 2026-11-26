@@ -81,8 +81,10 @@ export const useBookingList = (params: { campaign_id?: string; koc_id?: string; 
   queryKey: [MK, 'bookings', params], queryFn: () => get<Booking[]>('/marketing/bookings', params),
 })
 
-export const bookingLabel = (b: Pick<Booking, 'koc_name' | 'campaign_code' | 'handle'>): string =>
-  `${b.koc_name ?? '?'}${b.handle ? ` (@${b.handle})` : ''} · ${b.campaign_code ?? ''}`
+export const campaignText = (b: Pick<Booking, 'campaign_code' | 'campaign_name'>): string => b.campaign_code ?? b.campaign_name ?? 'Không có chiến dịch'
+
+export const bookingLabel = (b: Pick<Booking, 'koc_name' | 'campaign_code' | 'campaign_name' | 'handle'>): string =>
+  `${b.koc_name ?? '?'}${b.handle ? ` (@${b.handle})` : ''} · ${campaignText(b)}`
 
 export function Th({ children }: { children: ReactNode }) {
   return <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-500">{children}</h3>

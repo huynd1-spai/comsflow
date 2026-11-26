@@ -1,11 +1,11 @@
 import clsx from 'clsx'
-import { ArrowRight, Clock, Layers, Lock, Search, Star } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Clock, Layers, Lock, Search, Star } from 'lucide-react'
 import { useMemo, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { MODULES } from '../components/Layout'
+import { MODULES, canOpen } from '../lib/apps'
+import { session } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { CATEGORIES, categoryOf, timeLabel, usePinned, useRecent } from '../lib/hub'
-import type { ModuleId } from '../lib/types'
 import wordmark from '../assets/comsflow-mark.png'
 
 const FLOW = ['Marketing / KOC', 'Đơn hàng đa kênh', 'Xuất kho / WMS', 'Hàng hoàn', 'Tài chính']
@@ -19,8 +19,8 @@ export default function Home() {
   const view = sp.get('view') ?? ''
   const cat = sp.get('cat') ?? ''
   const q = sp.get('q') ?? ''
-  const can = workspace?.can
-  const allowed = (id: string) => (can?.modules ? !!can.modules[id as ModuleId]?.read : true)
+  /** Every module opens in its own tab; the new tab starts on the workspace selected here. */
+  const launch = (id: string) => { session.workspace = workspace?.id ?? null; touch(id) }
 
   const setParam = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n, { replace: true }) }
 
@@ -107,7 +107,7 @@ export default function Home() {
             {apps.map((m) => {
               const c = categoryOf(m.id)
               const Icon = m.icon
-              const ok = m.ready && allowed(m.id)
+              const ok = canOpen(m.id, workspace)
               const starred = pinned.includes(m.id)
               return (
                 <div key={m.id} className={clsx('group flex min-h-[220px] flex-col rounded-[20px] border border-ink-100 bg-white p-5 shadow-sm transition', ok ? 'hover:-translate-y-0.5 hover:border-[#f0bf9a] hover:shadow-md' : 'opacity-70')}>
@@ -122,9 +122,9 @@ export default function Home() {
                   <p className="mb-4 flex-1 text-xs leading-relaxed text-[#7d899d]">{m.desc}</p>
                   <div className="flex items-center justify-between border-t border-[#f1ede9] pt-3.5">
                     {ok ? (
-                      <Link to={m.to!} onClick={() => touch(m.id)} className="inline-flex items-center gap-1.5 text-xs font-extrabold text-brand-500 hover:text-brand-700">Mở phân hệ <ArrowRight className="h-4 w-4" /></Link>
+                      <a href={m.to} target="_blank" rel="noopener" onClick={() => launch(m.id)} className="inline-flex items-center gap-1.5 text-xs font-extrabold text-brand-500 hover:text-brand-700">Mở ở tab mới <ArrowUpRight className="h-4 w-4" /></a>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-300"><Lock className="h-3.5 w-3.5" />{m.ready ? 'Cần quyền cao hơn' : 'Sắp có'}</span>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-300"><Lock className="h-3.5 w-3.5" />Cần quyền cao hơn</span>
                     )}
                   </div>
                 </div>
@@ -144,11 +144,11 @@ export default function Home() {
               const c = categoryOf(r.id)
               const I = r.m!.icon
               return (
-                <Link key={r.id} to={r.m!.to!} className="flex items-center gap-3 rounded-[9px] border-t border-[#f0eeea] px-1 py-2.5 first:border-t-0 hover:bg-[#fffaf5]">
+                <a key={r.id} href={r.m!.to} target="_blank" rel="noopener" onClick={() => launch(r.id)} className="flex items-center gap-3 rounded-[9px] border-t border-[#f0eeea] px-1 py-2.5 first:border-t-0 hover:bg-[#fffaf5]">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]" style={{ background: c?.bg, color: c?.tone }}><I className="h-[18px] w-[18px]" /></span>
                   <div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-ink-800">{r.m!.label}</div><div className="text-[11px] text-[#99a3b5]">{timeLabel(r.at)}</div></div>
-                  <ArrowRight className="h-4 w-4 text-brand-500" />
-                </Link>
+                  <ArrowUpRight className="h-4 w-4 text-brand-500" />
+                </a>
               )
             })
           })()}

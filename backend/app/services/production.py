@@ -1,292 +1,462 @@
-"""Production module: planning data (settings, forecast, sales analysis). DB glue around engines/production.py."""
+"""Production module, planning side (DB glue): policy, SKU catalogue (code x colour x size), forecast, preview staging,
+reconciliation of incoming quantities and the overview numbers. Rules live in engines/production*.py."""
 from __future__ import annotations
 
-import csv
-import io
+import hashlib
+import json
 import uuid
-from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .. import models as m
+from ..core.deps import Ctx, audit
 from ..engines import production as eng
-from ..engines.common import norm, parse_num
-from ..models_production import ProductionOrder, ProductionSetting
-from . import inventory as inv
+from ..models_production import (OrderLine, Order, PlanningPolicy, Preview, ProductPhoto, ReceiptLine, Variant, VariantSnapshot)
 
-PARAMS_KEY = "production.params"
-PARAM_DEFAULTS: dict[str, Any] = {"receipt_tolerance_pct": eng.DEFAULT_TOLERANCE_PCT, "forecast_window": "blend"}
-SOURCE_NOTE = ("Số liệu bán hàng lấy từ đơn đã nhập vào ERP: TikTok/Shopee từ file xuất đã nhập ở Trung tâm dữ liệu (chưa có kết nối API trực tiếp), "
-               "cùng đơn bán lẻ, đơn sỉ và đơn nội bộ nhập trong ERP. Đơn của ngày chưa nhập file sẽ chưa được tính.")
+PREVIEW_MINUTES: dict[str, int] = {"inbound": 15, "stock": 15, "incoming-allocation": 15, "incoming-json": 30}
+SALES_SOURCE_NOTE = ("Số bán dùng cho dự kiến sản xuất CHỈ lấy từ file xuất đơn hàng theo SKU của TikTok Shop đã nhập ở trang Phân tích bán hàng "
+                     "(chưa có kết nối API; chưa tính Shopee, bán lẻ, đơn sỉ).")
 
 
-def local_start(iso: str) -> datetime:
-    """Midnight of an ISO date in the server's local timezone (same day boundary as ``date.today()``)."""
-    return datetime.fromisoformat(iso).astimezone()
+# ---------------------------------------------------------------- helpers
+
+def bad(message: str, errors: list[str] | None = None, code: int = 422):
+    raise HTTPException(code, {"message": message, "errors": errors or []})
 
 
-def local_day(dt: datetime) -> date:
-    return dt.astimezone().date()
+def conflict(message: str, current: dict | None = None):
+    detail: dict[str, Any] = {"message": message}
+    if current is not None:
+        detail["current"] = json.loads(json.dumps(current, default=str))
+    raise HTTPException(409, detail)
 
 
-def code_of(v: str) -> str:
-    return (v or "").strip().upper()
+def user_name(ctx: Ctx) -> str:
+    return ctx.user.full_name or ctx.user.email
 
 
-# ---------------------------------------------------------------- workspace parameters
+def digest(value: Any) -> str:
+    if not isinstance(value, (bytes, str)):
+        value = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(value.encode() if isinstance(value, str) else value).hexdigest()
 
-def get_params(db: Session, ws: uuid.UUID) -> dict[str, Any]:
-    row = db.scalar(select(m.Setting).where(m.Setting.workspace_id == ws, m.Setting.key == PARAMS_KEY))
-    return {**PARAM_DEFAULTS, **(row.value if row else {})}
+
+def lock(db: Session, key: str) -> None:
+    """Transaction-scoped advisory lock."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": key})
 
 
-def set_params(db: Session, ws: uuid.UUID, values: dict[str, Any]) -> dict[str, Any]:
-    row = db.scalar(select(m.Setting).where(m.Setting.workspace_id == ws, m.Setting.key == PARAMS_KEY))
-    merged = {**PARAM_DEFAULTS, **(row.value if row else {}), **values}
-    if row:
-        row.value = merged
+def locked_orders_key(ctx: Ctx) -> str:
+    return f"prd-catalog:{ctx.workspace_id}"
+
+
+# ---------------------------------------------------------------- previews
+
+def create_preview(db: Session, ctx: Ctx, kind: str, body: dict) -> Preview:
+    p = Preview(workspace_id=ctx.workspace_id, user_id=ctx.user.id, kind=kind, status="pending", body=body)
+    db.add(p)
+    db.flush()
+    db.refresh(p)
+    return p
+
+
+def load_preview(db: Session, ctx: Ctx, preview_id: uuid.UUID, kind: str) -> Preview:
+    p = db.scalar(select(Preview).where(Preview.id == preview_id, Preview.workspace_id == ctx.workspace_id, Preview.user_id == ctx.user.id,
+                                        Preview.kind == kind).with_for_update().execution_options(populate_existing=True))
+    if p is None:
+        raise HTTPException(404, "Không tìm thấy bản xem trước của bạn.")
+    return p
+
+
+def check_fresh(p: Preview, message: str) -> None:
+    minutes = PREVIEW_MINUTES.get(p.kind)
+    if minutes and datetime.now(timezone.utc) - p.created_at > timedelta(minutes=minutes):
+        conflict(message)
+
+
+def finish_preview(p: Preview, result: dict) -> None:
+    p.status = "done"
+    p.body = {**p.body, "result": result}
+
+
+# ---------------------------------------------------------------- planning policy
+
+def get_policy(db: Session, ws: uuid.UUID) -> dict[str, Any]:
+    row = db.get(PlanningPolicy, ws)
+    return {**eng.DEFAULT_POLICY, **(row.body if row else {}), "version": row.version if row else 0}
+
+
+def policy_body(p: dict) -> dict:
+    return {k: p[k] for k in eng.DEFAULT_POLICY}
+
+
+def save_policy(db: Session, ctx: Ctx, body: dict, version: int) -> dict:
+    errs = eng.policy_errors(body)
+    if errs:
+        bad("Chính sách tồn không hợp lệ.", errs)
+    lock(db, f"prd-policy:{ctx.workspace_id}")
+    before = get_policy(db, ctx.workspace_id)
+    if version != before["version"]:
+        conflict("Chính sách đã được người khác thay đổi. Hãy tải lại.", before)
+    row = db.get(PlanningPolicy, ctx.workspace_id)
+    if row is None:
+        db.add(PlanningPolicy(workspace_id=ctx.workspace_id, body=policy_body(body), version=1, updated_by=ctx.user.id))
     else:
-        db.add(m.Setting(workspace_id=ws, key=PARAMS_KEY, value=merged))
-    return merged
+        row.body, row.version, row.updated_by = policy_body(body), row.version + 1, ctx.user.id
+    db.flush()
+    audit(db, ctx, "production.policy", "production_policy", ctx.workspace_id, {"before": policy_body(before), "after": policy_body(body)})
+    return get_policy(db, ctx.workspace_id)
 
 
-# ---------------------------------------------------------------- product settings
+# ---------------------------------------------------------------- suppliers (Master Data partners of type "supplier")
 
-def setting_dict(code: str, s: ProductionSetting | None, supplier_names: dict[uuid.UUID, str] | None = None) -> dict[str, Any]:
-    base = {"product_code": code, "configured": s is not None, **eng.DEFAULTS, "default_supplier_partner_id": None,
-            "default_supplier_name": None, "planned_unit_cost": None, "auto_enabled": False, "active": True, "version": None}
-    if s is not None:
-        base.update({k: getattr(s, k) for k in ("lead_time_days", "safety_stock_units", "target_cover_days", "moq", "batch_size", "planned_unit_cost",
-                                                 "auto_enabled", "active", "version")})
-        base["default_supplier_partner_id"] = str(s.default_supplier_partner_id) if s.default_supplier_partner_id else None
-        base["default_supplier_name"] = (supplier_names or {}).get(s.default_supplier_partner_id) if s.default_supplier_partner_id else None
-    return base
+def suppliers(db: Session, ws: uuid.UUID) -> list[m.Partner]:
+    return list(db.scalars(select(m.Partner).where(m.Partner.workspace_id == ws, m.Partner.type == "supplier").order_by(m.Partner.name)))
 
 
-def settings_map(db: Session, ws: uuid.UUID) -> dict[str, ProductionSetting]:
-    return {s.product_code: s for s in db.scalars(select(ProductionSetting).where(ProductionSetting.workspace_id == ws))}
+def resolve_supplier(db: Session, ctx: Ctx, name: str) -> m.Partner:
+    """The team types the workshop name freely: reuse the supplier partner with that name, else create it."""
+    name = name.strip()
+    lock(db, f"prd-supplier:{ctx.workspace_id}")
+    found = next((p for p in suppliers(db, ctx.workspace_id) if p.name.strip().casefold() == name.casefold()), None)
+    if found:
+        return found
+    taken = {c.upper() for c in db.scalars(select(m.Partner.code).where(m.Partner.workspace_id == ctx.workspace_id))}
+    n = 1
+    while f"XUONG-{n:03d}" in taken:
+        n += 1
+    partner = m.Partner(workspace_id=ctx.workspace_id, type="supplier", code=f"XUONG-{n:03d}", name=name[:200],
+                        note="Tạo nhanh từ lệnh sản xuất")
+    db.add(partner)
+    db.flush()
+    audit(db, ctx, "production.supplier_create", "partner", partner.id, {"name": partner.name, "code": partner.code})
+    return partner
 
 
-def supplier_names(db: Session, ws: uuid.UUID) -> dict[uuid.UUID, str]:
-    return {p.id: p.name for p in db.scalars(select(m.Partner).where(m.Partner.workspace_id == ws, m.Partner.type == "supplier"))}
+# ---------------------------------------------------------------- SKU catalogue
+
+def variant_dict(v: Variant) -> dict[str, Any]:
+    return {"id": v.id, "product_code": v.product_code, "name": v.name, "color": v.color, "size": v.size, "health": v.health,
+            "day1": v.day1, "day2": v.day2, "abnormal": v.abnormal, "manual_rate": v.manual_rate, "pilot_qty": v.pilot_qty,
+            "stock": v.stock, "inbound": v.inbound, "inventory_source": v.inventory_source,
+            "inventory_date": v.inventory_date.isoformat() if v.inventory_date else None, "sales_source": v.sales_source,
+            "version": v.version}
 
 
-def validate_setting(d: dict[str, Any]) -> list[str]:
+def forecast_input(v: Variant) -> dict[str, Any]:
+    return {"size": v.size, "health": v.health, "day1": v.day1, "day2": v.day2, "abnormal": v.abnormal, "manual_rate": v.manual_rate,
+            "stock": v.stock, "inbound": v.inbound, "pilot_qty": v.pilot_qty}
+
+
+def list_variants(db: Session, ws: uuid.UUID) -> list[Variant]:
+    rows = list(db.scalars(select(Variant).where(Variant.workspace_id == ws)))
+    rows.sort(key=lambda v: (v.product_code, v.color_key, eng.SIZES.index(v.size) if v.size in eng.SIZES else 9))
+    return rows
+
+
+def variant_map(db: Session, ws: uuid.UUID) -> dict[tuple[str, str, str], Variant]:
+    return {(v.product_code, v.color_key, v.size): v for v in db.scalars(select(Variant).where(Variant.workspace_id == ws))}
+
+
+def get_variant(db: Session, ws: uuid.UUID, vid: int, for_update: bool = False) -> Variant:
+    q = select(Variant).where(Variant.id == vid, Variant.workspace_id == ws)
+    v = db.scalar(q.with_for_update().execution_options(populate_existing=True) if for_update else q)
+    if v is None:
+        raise HTTPException(404, "Không tìm thấy SKU.")
+    return v
+
+
+def snapshot(db: Session, ctx: Ctx, v: Variant, source: str) -> None:
+    db.add(VariantSnapshot(workspace_id=ctx.workspace_id, variant_id=v.id, stock=v.stock, inbound=v.inbound, source=source[:300],
+                           user_id=ctx.user.id))
+
+
+def ensure_product(db: Session, ctx: Ctx, code: str, name: str = "") -> None:
+    """A code first seen in production also becomes a Master Data product (existing products are never changed)."""
+    if len(code) > 60:  # Master Data codes are limited to 60 characters
+        return
+    if db.scalar(select(m.Product.id).where(m.Product.workspace_id == ctx.workspace_id, func.upper(m.Product.code) == code)):
+        return
+    db.add(m.Product(workspace_id=ctx.workspace_id, code=code, name=(name or code)[:300], note="Tạo từ phân hệ Sản xuất"))
+    db.flush()
+
+
+def clean_identity(code: str, color: str, size: str) -> tuple[str, str, str]:
+    code, color, size = eng.code_of(code), eng.nfc(color).strip(), (size or "").strip().upper()
     errs = []
-    for k, (lo, hi) in eng.LIMITS.items():
-        v = d.get(k)
-        if v is None:
-            if k == "planned_unit_cost":
-                continue
-            errs.append(f"{eng.FIELD_LABEL[k]} là bắt buộc.")
-        elif isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
-            errs.append(f"{eng.FIELD_LABEL[k]} phải là số nguyên từ {lo:,} đến {hi:,}.".replace(",", "."))
+    if not 1 <= len(code) <= 90:
+        errs.append("Mã sản phẩm dài từ 1 đến 90 ký tự.")
+    if not 1 <= len(color) <= 200:
+        errs.append("Màu dài từ 1 đến 200 ký tự.")
+    if size not in eng.SIZES:
+        errs.append(f"Size '{size or '(trống)'}' không dùng: chỉ nhận S, M, L, XL.")
+    if errs:
+        bad("SKU không hợp lệ.", errs)
+    return code, color, size
+
+
+def create_variant(db: Session, ctx: Ctx, code: str, color: str, size: str, name: str = "", **fields: Any) -> Variant:
+    code, color, size = clean_identity(code, color, size)
+    siblings = list(db.scalars(select(Variant).where(Variant.workspace_id == ctx.workspace_id, Variant.product_code == code)))
+    same_color = next((s for s in siblings if s.color_key == eng.color_key(color)), None)
+    if any(s.color_key == eng.color_key(color) and s.size == size for s in siblings):
+        conflict(f"SKU {code} / {color} / {size} đã có.")
+    ensure_product(db, ctx, code, name)
+    v = Variant(workspace_id=ctx.workspace_id, product_code=code, color=same_color.color if same_color else color,
+                color_key=eng.color_key(color), size=size, name=(name or (siblings[0].name if siblings else ""))[:300])
+    v.health, v.day1, v.day2, v.abnormal, v.abnormal_by_sync, v.manual_rate = eng.STAGES[0], 0, 0, False, False, 0
+    v.pilot_qty, v.stock, v.inbound, v.version = 0, None, 0, 1
+    v.inventory_source, v.sales_source, v.inventory_date = "Nhập thủ công", "Nhập thủ công", None
+    for k, value in fields.items():
+        setattr(v, k, value)
+    db.add(v)
+    db.flush()
+    snapshot(db, ctx, v, v.inventory_source)
+    audit(db, ctx, "production.sku_create", "production_sku", v.id, variant_dict(v))
+    return v
+
+
+PLAN_FIELDS = ("name", "health", "day1", "day2", "abnormal", "manual_rate", "pilot_qty", "stock", "inbound", "inventory_source")
+IDENTITY_FIELDS = ("product_code", "color", "size")
+
+
+def variant_field_errors(patch: dict[str, Any]) -> list[str]:
+    errs = []
+    if "health" in patch and patch["health"] not in eng.STAGES:
+        errs.append("Vòng đời không hợp lệ.")
+    for k, label in (("day1", "Bán ngày 1"), ("day2", "Bán ngày 2"), ("manual_rate", "TB chuẩn nhập tay")):
+        if k in patch and (patch[k] is None or not 0 <= patch[k] <= eng.MAX_AMOUNT):
+            errs.append(f"{label} phải từ 0 đến 1 tỷ.")
+    for k, label, hi in (("stock", "Tồn thực tế", eng.MAX_AMOUNT), ("inbound", "Hàng đang về", eng.MAX_AMOUNT),
+                         ("pilot_qty", "SL test", 100_000)):
+        if k not in patch or (k == "stock" and patch[k] is None):
+            continue
+        v = patch[k]
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= hi:
+            errs.append(f"{label} phải là số nguyên từ 0 đến {hi}.")
+    for k in ("name", "inventory_source"):
+        if k in patch and (patch[k] is None or len(patch[k]) > 300):
+            errs.append("Tên / nguồn tồn tối đa 300 ký tự.")
+    if "abnormal" in patch and not isinstance(patch["abnormal"], bool):
+        errs.append("Cờ ngày bất thường không hợp lệ.")
     return errs
 
 
-def list_settings(db: Session, ws: uuid.UUID) -> list[dict[str, Any]]:
-    names = supplier_names(db, ws)
-    smap = settings_map(db, ws)
-    prods = {p.code.upper(): p for p in db.scalars(select(m.Product).where(m.Product.workspace_id == ws))}
-    out = []
-    for c in sorted(set(prods) | set(smap)):
-        d = setting_dict(c, smap.get(c), names)
-        d["name"] = prods[c].name if c in prods else ""
-        d["in_master"] = c in prods
-        out.append(d)
-    return out
+def update_variant(db: Session, ctx: Ctx, vid: int, version: int, patch: dict[str, Any]) -> Variant:
+    v = get_variant(db, ctx.workspace_id, vid, for_update=True)
+    if version != v.version:
+        conflict("SKU đã được người khác thay đổi. Hãy tải lại.", variant_dict(v))
+    errs = variant_field_errors(patch)
+    if errs:
+        bad("Dữ liệu SKU không hợp lệ.", errs)
+    before = variant_dict(v)
+    if any(k in patch for k in IDENTITY_FIELDS):
+        code, color, size = clean_identity(patch.get("product_code", v.product_code), patch.get("color", v.color), patch.get("size", v.size))
+        if (code, color, size) != (v.product_code, v.color, v.size):
+            if variant_is_used(db, v.id):
+                conflict("SKU đã được dùng trong lệnh; hãy tạo SKU mới thay vì đổi mã, màu hoặc size.")
+            other = db.scalar(select(Variant.id).where(Variant.workspace_id == ctx.workspace_id, Variant.product_code == code,
+                                                       Variant.color_key == eng.color_key(color), Variant.size == size, Variant.id != v.id))
+            if other:
+                conflict(f"SKU {code} / {color} / {size} đã có.")
+            ensure_product(db, ctx, code, v.name)
+            v.product_code, v.color, v.color_key, v.size = code, color, eng.color_key(color), size
+    changed = {k: patch[k] for k in PLAN_FIELDS if k in patch and patch[k] != getattr(v, k)}
+    if "abnormal" in changed or "manual_rate" in changed:
+        v.abnormal_by_sync = False  # from now on this is the person's own choice
+    if "stock" in changed:
+        v.inventory_date = eng.vn_today()
+        changed.setdefault("inventory_source", "Nhập thủ công")
+    for k, value in changed.items():
+        setattr(v, k, value)
+    after = variant_dict(v)
+    if after == before:
+        return v
+    v.version += 1
+    db.flush()
+    if "stock" in changed or "inbound" in changed:
+        snapshot(db, ctx, v, v.inventory_source)
+    audit(db, ctx, "production.sku_update", "production_sku", v.id, {"before": before, "after": variant_dict(v)})
+    return v
 
 
-SETTING_COLUMNS = ["product_code", "lead_time_days", "safety_stock_units", "target_cover_days", "moq", "batch_size", "supplier_code",
-                   "planned_unit_cost", "auto_enabled", "active"]
-_ALIASES = {
-    "product_code": ["product_code", "ma san pham", "ma sp", "ma"], "lead_time_days": ["lead_time_days", "thoi gian san xuat", "lead time"],
-    "safety_stock_units": ["safety_stock_units", "ton an toan"], "target_cover_days": ["target_cover_days", "so ngay ton muc tieu"],
-    "moq": ["moq"], "batch_size": ["batch_size", "boi so lo", "lo"], "supplier_code": ["supplier_code", "ma ncc", "nha cung cap"],
-    "planned_unit_cost": ["planned_unit_cost", "gia von du kien"], "auto_enabled": ["auto_enabled", "tu dong"], "active": ["active", "hoat dong"],
-}
+def variant_is_used(db: Session, vid: int) -> bool:
+    """Used by an order line or by any receipt (also voided ones): its identity is part of history."""
+    return bool(db.scalar(select(OrderLine.id).where(OrderLine.variant_id == vid).limit(1))
+                or db.scalar(select(ReceiptLine.id).where(ReceiptLine.variant_id == vid).limit(1)))
 
 
-def export_settings_csv(db: Session, ws: uuid.UUID) -> str:
-    codes = {p.id: p.code for p in db.scalars(select(m.Partner).where(m.Partner.workspace_id == ws))}
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(SETTING_COLUMNS)
-    for c, s in sorted(settings_map(db, ws).items()):
-        w.writerow([c, s.lead_time_days, s.safety_stock_units, s.target_cover_days, s.moq, s.batch_size, codes.get(s.default_supplier_partner_id, ""),
-                    "" if s.planned_unit_cost is None else s.planned_unit_cost, 1 if s.auto_enabled else 0, 1 if s.active else 0])
-    return "﻿" + buf.getvalue()
+def delete_variant(db: Session, ctx: Ctx, vid: int, version: int) -> None:
+    v = get_variant(db, ctx.workspace_id, vid, for_update=True)
+    if version != v.version:
+        conflict("SKU đã được người khác thay đổi. Hãy tải lại.", variant_dict(v))
+    if variant_is_used(db, vid):
+        conflict("SKU đã dùng trong lệnh nên không xóa được.")
+    audit(db, ctx, "production.sku_delete", "production_sku", vid, variant_dict(v))
+    db.delete(v)
 
 
-def _truthy(v: Any) -> bool:
-    return norm(v) in ("1", "TRUE", "YES", "CO", "X", "Y")
+def bulk_stage(db: Session, ctx: Ctx, code: str, health: str) -> int:
+    if health not in eng.STAGES:
+        bad("Vòng đời không hợp lệ.")
+    rows = list(db.scalars(select(Variant).where(Variant.workspace_id == ctx.workspace_id, Variant.product_code == eng.code_of(code))
+                           .order_by(Variant.id).with_for_update().execution_options(populate_existing=True)))
+    if not rows:
+        raise HTTPException(404, "Mã sản phẩm này chưa có SKU.")
+    changed = [v for v in rows if v.health != health]
+    for v in changed:
+        v.health, v.version = health, v.version + 1
+    audit(db, ctx, "production.bulk_stage", "production_sku", eng.code_of(code), {"health": health, "changed": len(changed)})
+    return len(changed)
 
 
-def parse_settings_records(db: Session, ws: uuid.UUID, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Validate imported rows (preview). Each result: {row, product_code, data, errors, action: create|update}."""
-    suppliers = {p.code.upper(): p.id for p in db.scalars(select(m.Partner).where(m.Partner.workspace_id == ws, m.Partner.type == "supplier"))}
-    existing = settings_map(db, ws)
-    out, seen = [], set()
-    for i, rec in enumerate(records, 2):
-        nrec = {norm(k).lower(): v for k, v in rec.items()}
-
-        def pick(field: str) -> Any:
-            for a in _ALIASES[field]:
-                if norm(a).lower() in nrec:
-                    return nrec[norm(a).lower()]
-            return None
-
-        errs: list[str] = []
-        code = code_of(str(pick("product_code") or ""))
-        if not code:
-            errs.append("Thiếu mã sản phẩm.")
-        elif code in seen:
-            errs.append(f"Mã {code} xuất hiện nhiều lần trong file.")
-        seen.add(code)
-        data: dict[str, Any] = {}
-        for k in ("lead_time_days", "safety_stock_units", "target_cover_days", "moq", "batch_size", "planned_unit_cost"):
-            raw = pick(k)
-            if raw is None or str(raw).strip() == "":
-                data[k] = existing[code].__getattribute__(k) if code in existing else (None if k == "planned_unit_cost" else eng.DEFAULTS[k])
+def add_catalogue(db: Session, ctx: Ctx, code: str, name: str, colors: list[str], sizes: list[str], goods_type: str | None,
+                  mode: str) -> dict:
+    """mode "new": a new code with colours x sizes; "append": add the missing SKUs of an existing code (old ones untouched)."""
+    code = eng.code_of(code)
+    lock(db, f"prd-catalog:{ctx.workspace_id}")
+    unique_colors = list({eng.color_key(c): eng.nfc(c).strip() for c in colors if c.strip()}.values())
+    if not unique_colors or len(unique_colors) > 100 or not sizes:
+        bad("Cần ít nhất một màu (tối đa 100) và một size.")
+    if any(s not in eng.SIZES for s in sizes):
+        bad("Chỉ nhận size S, M, L, XL.")
+    if goods_type is not None and goods_type not in eng.GOODS_TYPES:
+        bad("Loại hàng không hợp lệ.")
+    existing = {(v.color_key, v.size) for v in db.scalars(select(Variant).where(Variant.workspace_id == ctx.workspace_id,
+                                                                                  Variant.product_code == code))}
+    if mode == "new" and existing:
+        conflict("Mã sản phẩm đã có. Dùng 'Thêm SKU con' trên mã đó để bổ sung màu/size.")
+    if mode == "append" and not existing:
+        raise HTTPException(404, "Không tìm thấy mã sản phẩm để thêm SKU.")
+    created, skipped = [], 0
+    for color in unique_colors:
+        for size in (s for s in eng.SIZES if s in sizes):
+            if (eng.color_key(color), size) in existing:
+                skipped += 1
                 continue
-            num = parse_num(raw)
-            if num != int(num):
-                errs.append(f"{eng.FIELD_LABEL[k]}: '{raw}' không phải số nguyên.")
-                data[k] = None
-            else:
-                data[k] = int(num)
-        errs += validate_setting(data)
-        sup = str(pick("supplier_code") or "").strip().upper()
-        data["default_supplier_partner_id"] = suppliers.get(sup) if sup else (existing[code].default_supplier_partner_id if code in existing else None)
-        if sup and sup not in suppliers:
-            errs.append(f"Mã nhà cung cấp '{sup}' không có trong Dữ liệu gốc (loại NCC).")
-        for k, dflt in (("auto_enabled", False), ("active", True)):
-            raw = pick(k)
-            data[k] = dflt if raw is None or str(raw).strip() == "" else _truthy(raw)
-            if raw is None or str(raw).strip() == "":
-                if code in existing:
-                    data[k] = getattr(existing[code], k)
-        out.append({"row": i, "product_code": code, "data": {**data, "default_supplier_partner_id": str(data["default_supplier_partner_id"]) if data["default_supplier_partner_id"] else None},
-                    "_supplier_id": data["default_supplier_partner_id"], "errors": errs, "action": "update" if code in existing else "create"})
-    return out
+            created.append(create_variant(db, ctx, code, color, size, name=name).id)
+    if mode == "new" and goods_type:
+        photo = db.scalar(select(ProductPhoto).where(ProductPhoto.workspace_id == ctx.workspace_id, ProductPhoto.product_code == code,
+                                                     ProductPhoto.color_key == ""))
+        if photo is None:
+            db.add(ProductPhoto(workspace_id=ctx.workspace_id, product_code=code, color_key="", goods_type=goods_type,
+                                updated_by=ctx.user.id))
+    return {"product_code": code, "created": len(created), "skipped": skipped, "ids": created}
 
 
-# ---------------------------------------------------------------- open quantities
+# ---------------------------------------------------------------- product photos / default goods type (read side)
 
-def open_quantities(db: Session, ws: uuid.UUID) -> tuple[dict[str, int], dict[str, int]]:
-    """(incoming, drafts) per product code. incoming = remaining qty of issued/in-production/partially-received orders;
-    drafts = qty of draft orders (not yet committed, so NOT part of ``incoming``)."""
-    incoming: dict[str, int] = defaultdict(int)
-    drafts: dict[str, int] = defaultdict(int)
-    for o in db.scalars(select(ProductionOrder).where(ProductionOrder.workspace_id == ws, ProductionOrder.status.in_(("draft", *eng.OPEN_STATUSES)))):
-        for ln in o.lines:
-            if o.status == "draft":
-                drafts[ln.product_code] += ln.qty_ordered
-            else:
-                incoming[ln.product_code] += max(0, ln.qty_ordered - ln.qty_received)
-    return dict(incoming), dict(drafts)
+def photo_rows(db: Session, ws: uuid.UUID) -> dict[tuple[str, str], ProductPhoto]:
+    return {(p.product_code, p.color_key): p for p in db.scalars(select(ProductPhoto).where(ProductPhoto.workspace_id == ws))}
 
 
-# ---------------------------------------------------------------- forecast
-
-_SEVERITY = {"stockout-risk": 0, "low": 1, "ok": 2, "overstock": 3}
-
-
-def daily_by_code(sold: dict[tuple[str, str], dict[str, int]]) -> dict[str, dict[str, int]]:
-    out: dict[str, dict[str, int]] = defaultdict(dict)
-    for (day, code), by in sold.items():
-        out[code][day] = sum(by.values())
-    return out
+def photo_url(p: ProductPhoto | None) -> str | None:
+    if p is None or not p.image_hash:
+        return None
+    return f"/production/photos?product_code={quote(p.product_code)}&color={quote(p.color_key)}&v={p.image_hash[:16]}"
 
 
-def forecast(db: Session, ws: uuid.UUID, as_of: date | None = None, window: str = "blend", include_inactive: bool = False) -> dict[str, Any]:
-    as_of = as_of or date.today()
-    sold = inv.units_sold_by_day_code(db, ws, (as_of - timedelta(days=29 + 7)).isoformat(), as_of.isoformat())  # 37 days: 30 + previous-7 comparison
-    daily = daily_by_code(sold)
-    levels = inv.stock_levels(db, ws)
-    incoming, drafts = open_quantities(db, ws)
-    smap = settings_map(db, ws)
-    names = supplier_names(db, ws)
-    prods = {p.code.upper(): p for p in db.scalars(select(m.Product).where(m.Product.workspace_id == ws))}
-    last_sale = max((day for (day, _c) in sold), default=None)
-    universe = {c for c, p in prods.items() if p.status == "active"} | set(smap) | set(daily) | {c for c, q in levels.items() if q} | set(incoming)
-    items: list[dict[str, Any]] = []
-    for code in sorted(universe):
-        s = smap.get(code)
-        if s is not None and not s.active and not include_inactive:
-            continue
-        sd = setting_dict(code, s, names)
-        on_hand = levels.get(code, 0)
-        plan = eng.plan_product(daily.get(code, {}), as_of, on_hand, incoming.get(code, 0), sd, window)
-        d_qty = drafts.get(code, 0)
-        after = eng.suggested_qty(plan["velocity"]["used"], sd["lead_time_days"], sd["target_cover_days"], on_hand, incoming.get(code, 0) + d_qty,
-                                  sd["moq"], sd["batch_size"])
-        cost = sd["planned_unit_cost"]
-        items.append({
-            "product_code": code, "name": prods[code].name if code in prods else "", "in_master": code in prods,
-            "configured": sd["configured"], "active": sd["active"], "auto_enabled": sd["auto_enabled"],
-            "supplier_id": sd["default_supplier_partner_id"], "supplier_name": sd["default_supplier_name"], "planned_unit_cost": cost,
-            "on_hand": on_hand, "incoming": plan["incoming"], "draft_qty": d_qty, "velocity": plan["velocity"], "trend_pct": plan["trend_pct"],
-            "days_of_cover": plan["days_of_cover"], "reorder_point": plan["reorder_point"], "raw_need": plan["raw_need"],
-            "suggested_qty": plan["suggested_qty"], "suggested_after_drafts": after, "est_value": plan["suggested_qty"] * cost if cost else None,
-            "status": plan["status"], "status_label": plan["status_label"], "settings": plan["settings"], "explain": plan["explain"],
-        })
-    items.sort(key=lambda r: (_SEVERITY[r["status"]], r["days_of_cover"] if r["days_of_cover"] is not None else 1e9, r["product_code"]))
-    counts = {k: sum(1 for r in items if r["status"] == k) for k in eng.FORECAST_STATUS_LABEL}
-    return {"as_of": as_of.isoformat(), "window": window, "last_sale_date": last_sale, "counts": counts,
-            "to_produce": sum(1 for r in items if r["suggested_qty"] > 0), "items": items,
-            "notes": ["Tồn kho lấy từ sổ kho; xuất bán chỉ trừ tồn sau khi bấm 'Đồng bộ xuất bán từ đơn hàng' ở trang Tồn kho.",
-                      "Hàng đang về = phần chưa nhận của lệnh đã phát hành; lệnh Nháp chưa tính (xem cột 'Nháp').", SOURCE_NOTE]}
+def photo_for(photos: dict[tuple[str, str], ProductPhoto], code: str, color: str) -> tuple[str | None, str]:
+    """The colour's own photo, else the product's shared photo (labelled as such)."""
+    own = photo_url(photos.get((code, eng.color_key(color))))
+    if own:
+        return own, "color"
+    return photo_url(photos.get((code, ""))), "common"
 
 
-# ---------------------------------------------------------------- sales analysis
+def default_goods_type(photos: dict[tuple[str, str], ProductPhoto], code: str) -> str | None:
+    p = photos.get((code, ""))
+    return p.goods_type if p else None
 
-def analysis(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict[str, Any]:
-    f, t = date.fromisoformat(d_from), date.fromisoformat(d_to)
-    as_of = min(t, date.today())
-    start = min(f, as_of - timedelta(days=36))
-    sold = inv.units_sold_by_day_code(db, ws, start.isoformat(), as_of.isoformat())
-    daily = daily_by_code(sold)
-    in_period = {k: v for k, v in sold.items() if d_from <= k[0] <= d_to}
-    units: dict[str, int] = defaultdict(int)
-    chan_by_code: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    chan_tot: dict[str, int] = defaultdict(int)
-    day_tot: dict[str, int] = defaultdict(int)
-    for (day, code), by in in_period.items():
-        for ch, q in by.items():
-            units[code] += q
-            chan_by_code[code][ch] += q
-            chan_tot[ch] += q
-            day_tot[day] += q
-    levels = inv.stock_levels(db, ws)
-    names = {p.code.upper(): p.name for p in db.scalars(select(m.Product).where(m.Product.workspace_id == ws))}
-    abc = eng.abc_classes(dict(units))
-    total = sum(units.values())
-    days_in_period = max(1, (min(t, date.today()) - f).days + 1) if f <= date.today() else 1
+
+# ---------------------------------------------------------------- forecast table
+
+def forecast_table(db: Session, ws: uuid.UUID) -> dict[str, Any]:
+    policy = get_policy(db, ws)
+    photos = photo_rows(db, ws)
+    items = []
+    for v in list_variants(db, ws):
+        url, source = photo_for(photos, v.product_code, v.color)
+        fc = eng.forecast(forecast_input(v), policy_body(policy))
+        items.append({**variant_dict(v), "forecast": fc, "priority": eng.suggested_priority(fc["flag"]),
+                      "goods_type": default_goods_type(photos, v.product_code), "photo_url": url, "photo_source": source})
+    return {"policy": policy, "defaults": eng.DEFAULT_POLICY, "items": items, "today": eng.vn_today().isoformat(),
+            "source_note": SALES_SOURCE_NOTE}
+
+
+# ---------------------------------------------------------------- reconcile incoming quantities with the orders
+
+def _order_state(db: Session, ws: uuid.UUID, for_share: bool = False) -> tuple[list[Order], str]:
+    q = select(Order).where(Order.workspace_id == ws).order_by(Order.id).execution_options(populate_existing=True)
+    orders = list(db.scalars(q.with_for_update(read=True) if for_share else q))
+    fingerprint = digest([[str(o.id), o.version, o.status, o.cancelled, o.deleted_at is not None,
+                           sorted([ln.id, ln.variant_id, ln.qty, ln.received] for ln in o.lines)] for o in orders])
+    return orders, fingerprint
+
+
+def preview_inbound(db: Session, ctx: Ctx, ids: list[int], include_drafts: bool, include_paused: bool) -> dict:
+    if not 1 <= len(ids) <= 2000 or len(set(ids)) != len(ids):
+        bad("Chọn từ 1 đến 2.000 SKU, không trùng.")
+    variants = list(db.scalars(select(Variant).where(Variant.workspace_id == ctx.workspace_id, Variant.id.in_(ids))))
+    if len(variants) != len(ids):
+        conflict("SKU đã thay đổi hoặc không còn tồn tại. Hãy tải lại.")
+    orders, fingerprint = _order_state(db, ctx.workspace_id, for_share=True)
+    excluded: dict[uuid.UUID, str] = {}
+    for o in orders:
+        reason = ("Đã xóa" if o.deleted_at else "Đã hủy phần còn lại" if o.cancelled
+                  else "Nháp" if o.status == "Nháp" and not include_drafts
+                  else "Tạm dừng" if o.status == "Tạm dừng" and not include_paused else "")
+        if reason:
+            excluded[o.id] = reason
     rows = []
-    for code in sorted(set(units) | {c for c, q in levels.items() if q > 0}):
-        u = units.get(code, 0)
-        dd = daily.get(code, {})
-        u7, u14, u30 = (eng.window_units(dd, as_of, n) for n in (7, 14, 30))
-        prev7 = eng.window_units(dd, as_of - timedelta(days=7), 7)
-        v = u / days_in_period
-        oh = levels.get(code, 0)
-        rows.append({"product_code": code, "name": names.get(code, ""), "units": u, "share": (u / total) if total else 0.0, "abc": abc.get(code, "C"),
-                     "velocity_period": v, "v7": u7 / 7, "v14": u14 / 14, "v30": u30 / 30, "trend_pct": eng.trend_pct(u7, prev7),
-                     "channels": dict(chan_by_code.get(code, {})), "on_hand": oh, "sell_through": eng.sell_through(u, oh),
-                     "days_of_cover": (oh / v) if v > 0 else None})
-    rows.sort(key=lambda r: (-r["units"], r["product_code"]))
-    last_day = min(t, date.today())
-    day_series = [{"date": (f + timedelta(days=i)).isoformat(), "units": day_tot.get((f + timedelta(days=i)).isoformat(), 0)}
-                  for i in range(max(0, (last_day - f).days + 1))]
-    weeks: dict[str, int] = defaultdict(int)
-    for r in day_series:
-        weeks[eng.week_start(r["date"])] += r["units"]
-    return {"from": d_from, "to": d_to, "as_of": as_of.isoformat(), "total_units": total, "products": rows, "days": day_series,
-            "weeks": [{"week": w, "units": u} for w, u in sorted(weeks.items())],
-            "channels": [{"channel": c, "units": u, "share": (u / total) if total else 0.0} for c, u in sorted(chan_tot.items(), key=lambda kv: -kv[1])],
-            "abc_counts": {k: sum(1 for r in rows if r["abc"] == k and r["units"] > 0) for k in "ABC"},
-            "source_note": SOURCE_NOTE, "velocity_note": f"Tốc độ trong kỳ = số bán ÷ {days_in_period} ngày đã qua của kỳ; tốc độ 7/14/30 ngày tính đến {as_of.isoformat()}."}
+    for v in sorted(variants, key=lambda v: (v.product_code, v.color_key, v.size)):
+        sources = [{"order_id": str(o.id), "code": o.code, "status": o.status, "ordered": ln.qty, "received": ln.received,
+                    "pending": ln.qty - ln.received}
+                   for o in orders if o.id not in excluded for ln in o.lines if ln.variant_id == v.id and ln.qty > ln.received]
+        rows.append({"id": v.id, "version": v.version, "sku": v.product_code, "color": v.color, "size": v.size, "previous": v.inbound,
+                     "inbound": sum(s["pending"] for s in sources), "sources": sources})
+    errors = ["Tổng hàng đang về vượt 1 tỷ/SKU; cần đối soát lại lệnh."] if any(r["inbound"] > eng.MAX_AMOUNT for r in rows) else []
+    body = {"rows": rows, "errors": errors, "ignored": [{"code": o.code, "reason": excluded[o.id]} for o in orders if o.id in excluded],
+            "include_drafts": include_drafts, "include_paused": include_paused, "fingerprint": fingerprint}
+    p = create_preview(db, ctx, "inbound", body)
+    return {"id": str(p.id), **body, "fetched_at": p.created_at.isoformat()}
+
+
+def confirm_inbound(db: Session, ctx: Ctx, preview_id: uuid.UUID) -> dict:
+    p = load_preview(db, ctx, preview_id, "inbound")
+    if p.status == "done":
+        return {**p.body["result"], "replayed": True}
+    if p.body["errors"]:
+        bad("Sửa lỗi đối soát trước khi cập nhật.", p.body["errors"])
+    check_fresh(p, "Bản đối soát quá 15 phút; hãy đối soát lại.")
+    _, fingerprint = _order_state(db, ctx.workspace_id, for_share=True)
+    if fingerprint != p.body["fingerprint"]:
+        conflict("Lệnh hoặc giao nhận đã thay đổi; hãy đối soát lại.")
+    rows = {r["id"]: r for r in p.body["rows"]}
+    current = list(db.scalars(select(Variant).where(Variant.workspace_id == ctx.workspace_id, Variant.id.in_(list(rows)))
+                              .order_by(Variant.id).with_for_update().execution_options(populate_existing=True)))
+    if len(current) != len(rows) or any(v.version != rows[v.id]["version"] for v in current):
+        conflict("SKU đã được cập nhật; hãy đối soát lại.")
+    for v in current:
+        v.inbound, v.version = rows[v.id]["inbound"], v.version + 1  # replaces the previous figure, never adds to it
+        snapshot(db, ctx, v, "Đối soát lệnh sản xuất")
+    result = {"count": len(current)}
+    finish_preview(p, result)
+    audit(db, ctx, "production.inbound_reconcile", "preview", p.id,
+          {"rows": [{k: r[k] for k in ("id", "sku", "color", "size", "previous", "inbound")} for r in rows.values()],
+           "include_drafts": p.body["include_drafts"], "include_paused": p.body["include_paused"]})
+    return {**result, "replayed": False}
+
+
+def parse_day(value: str | None, label: str = "Ngày") -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        bad(f"{label} không hợp lệ (YYYY-MM-DD).")

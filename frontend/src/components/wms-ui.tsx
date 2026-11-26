@@ -1,20 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, Trash2, X } from 'lucide-react'
+import { Ban, ShieldAlert, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, del, get, post, put } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner } from './ui'
 import {
-  CHANNEL_LABEL, HANDOVER_NAME, ORDER_CHANNELS, RESULT_NAME, SOURCE_NAME, STATUS_NAME, STATUS_TONE, fmtDateTime, orderLabel,
-  type Carrier, type HandoverStatus, type ScanResult, type Shipment, type ShipmentDetail, type ShipmentStatus, type Warehouse,
+  CHANNEL_LABEL, HANDOVER_NAME, ORDER_CHANNELS, RESULT_NAME, SOURCE_NAME, STATE_NAME, STATE_TONE, fmtDateTime, orderLabel, resultTone,
+  type Carrier, type HandoverStatus, type ScanResult, type Shipment, type ShipmentDetail, type ShipmentState, type Warehouse,
 } from './wms-model'
 
+/** The server enforces the same rules: a warehouse account scans; the office reads; owner / admin / manager change things. */
 export function useWmsAccess() {
   const { workspace } = useAuth()
-  const canWrite = !!workspace?.can.modules.wms.write
-  const canManage = ['owner', 'admin', 'manager'].includes(workspace?.role ?? '')
-  return { canWrite, canManage }
+  const role = workspace?.role ?? ''
+  const canScan = !!workspace?.can.modules.wms.write
+  const canManage = ['owner', 'admin', 'manager'].includes(role)
+  const isOffice = canManage || role === 'accountant'
+  return { canScan, canManage, isOffice }
+}
+
+/** Pages with lists and reports are for the office; a warehouse account is pointed to its scan station. */
+export function OfficeOnly({ children }: { children: ReactNode }) {
+  const { isOffice } = useWmsAccess()
+  if (isOffice) return <>{children}</>
+  return (
+    <Notice tone="info">
+      Trang này dành cho quản lý và kế toán. Tài khoản kho dùng trang <Link className="font-medium underline" to="/wms">Quét vận đơn</Link>; cần xem hoặc sửa dữ liệu hãy nhờ quản lý.
+    </Notice>
+  )
 }
 
 export function useWarehouses() {
@@ -25,14 +39,13 @@ export function useCarriers() {
 }
 
 export function ReadOnlyNotice() {
-  return <Notice tone="info">Bạn chỉ có quyền xem. Quét vận đơn, bàn giao và chỉnh sửa dành cho nhân viên kho và quản lý.</Notice>
+  return <Notice tone="info">Bạn chỉ có quyền xem. Nhập file, bàn giao và chỉnh sửa dành cho chủ shop, quản trị và quản lý.</Notice>
 }
 
-export const ShipmentStatusBadge = ({ status }: { status: ShipmentStatus }) => <Badge tone={STATUS_TONE[status]}>{STATUS_NAME[status]}</Badge>
+export const ShipmentStateBadge = ({ state }: { state: ShipmentState }) => <Badge tone={STATE_TONE[state]}>{STATE_NAME[state]}</Badge>
 export const HandoverStatusBadge = ({ status }: { status: HandoverStatus }) =>
   <Badge tone={status === 'confirmed' ? 'green' : status === 'open' ? 'amber' : 'red'}>{HANDOVER_NAME[status]}</Badge>
-export const ResultBadge = ({ result }: { result: ScanResult }) =>
-  <Badge tone={result === 'ok' ? 'green' : result === 'ok_new' || result === 'duplicate' ? 'amber' : 'red'}>{RESULT_NAME[result]}</Badge>
+export const ResultBadge = ({ result }: { result: ScanResult }) => <Badge tone={resultTone(result)}>{RESULT_NAME[result] ?? result}</Badge>
 
 export function WarehouseSelect({ value, onChange, label = 'Kho', allowEmpty = true, emptyLabel = 'Tất cả kho' }:
   { value: string; onChange: (v: string) => void; label?: string; allowEmpty?: boolean; emptyLabel?: string }) {
@@ -60,7 +73,7 @@ export function CarrierSelect({ value, onChange, label = 'Đơn vị vận chuy�
   )
 }
 
-export function OrderCell({ s }: { s: Pick<Shipment, 'order_number' | 'order_ref' | 'unmatched'> }) {
+export function OrderCell({ s }: { s: Pick<Shipment, 'order_number' | 'order_ref'> }) {
   const label = orderLabel(s)
   return label ? <span>{label}</span> : <Badge tone="amber">Chưa gắn đơn</Badge>
 }
@@ -102,10 +115,10 @@ export function ShipmentFormModal({ open, onClose, initialOrder = '', onSaved }:
     <Modal open={open} title="Thêm vận đơn" onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button type="submit" form="wms-shipment-form" loading={save.isPending} disabled={!code.trim()}>Lưu vận đơn</Button></>}>
       <form id="wms-shipment-form" onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-        <Field label="Mã vận đơn *" className="sm:col-span-2" hint="Hệ thống tự chuẩn hóa: bỏ khoảng trắng và viết hoa.">
+        <Field label="Mã vận đơn *" className="sm:col-span-2" hint="Bỏ khoảng trắng và viết hoa; 4–80 ký tự A–Z, 0–9. Mã đã được quét trước sẽ tự khớp.">
           <input autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="VD: SPXVN012345678" />
         </Field>
-        <Field label="Đơn vị vận chuyển" hint="Bỏ trống để hệ thống đoán theo tiền tố mã vận đơn.">
+        <Field label="Đơn vị vận chuyển" hint="Bỏ trống để nhận diện theo tiền tố hoặc mẫu mã của hãng trong Master Data.">
           <select value={carrierId} onChange={(e) => setCarrierId(e.target.value)}>
             <option value="">— Tự nhận diện —</option>
             {(carriers.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -137,13 +150,14 @@ export function ShipmentFormModal({ open, onClose, initialOrder = '', onSaved }:
 
 export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient()
-  const { canWrite } = useWmsAccess()
+  const { canManage } = useWmsAccess()
   const carriers = useCarriers()
   const detail = useQuery({ queryKey: ['wms', 'shipment', id], queryFn: () => get<ShipmentDetail>(`/wms/shipments/${id}`) })
   const s = detail.data
   const [edit, setEdit] = useState<{ note: string; carrierId: string; order: string; channel: string } | null>(null)
   const [confirm, setConfirm] = useState<'cancel' | 'delete' | null>(null)
   const [reason, setReason] = useState('')
+  const [adjusting, setAdjusting] = useState(false)
 
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms'] }) }
   const save = useMutation({
@@ -164,9 +178,10 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
   })
 
-  const editable = !!s && canWrite && s.status !== 'cancelled'
-  const canCancel = !!s && canWrite && (s.status === 'created' || (s.status === 'scanned' && !s.handover_id))
-  const canDelete = !!s && canWrite && s.status === 'created' && !s.scanned_at
+  const editable = !!s && canManage && s.status !== 'cancelled'
+  const canCancel = !!s && canManage && (s.status === 'created' || (s.status === 'scanned' && !s.handover_id))
+  const canDelete = !!s && canManage && s.status === 'created' && !s.scanned_at
+  const canAdjust = !!s && canManage && s.status !== 'handed_over' && !s.handover_id
   const row = (label: string, value: ReactNode) => (
     <div className="flex justify-between gap-4 border-b border-ink-100 py-1.5 text-sm"><dt className="text-ink-500">{label}</dt><dd className="text-right font-medium">{value || '—'}</dd></div>
   )
@@ -186,16 +201,18 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
         {s && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <ShipmentStatusBadge status={s.status} />
-              {s.unmatched && <Badge tone="amber">Chưa gắn đơn</Badge>}
+              <ShipmentStateBadge state={s.state} />
+              {s.unlinked && <Badge tone="amber">Chưa gắn đơn</Badge>}
               <Badge tone="gray">{SOURCE_NAME[s.source] ?? s.source}</Badge>
             </div>
+            {s.hold && <Notice tone="warning">Đang {s.state_label.toLowerCase()}: {s.hold_reason || 'không ghi lý do'}. Kiện này không quét xuất kho và không bàn giao được.</Notice>}
             {!edit && (
               <dl>
                 {row('Đơn vị vận chuyển', s.carrier_name)}
                 {row('Mã đơn hàng', orderLabel(s) ? <>{orderLabel(s)}{s.order_channel && <span className="ml-1 text-xs text-ink-500">({CHANNEL_LABEL[s.order_channel] ?? s.order_channel})</span>}</> : null)}
+                {row('Gian hàng', s.shop)}
                 {row('Kho', s.warehouse_name)}
-                {row('Ngày trên file / đơn', s.ship_date)}
+                {row('Ngày cần xuất', s.ship_date)}
                 {row('Quét xuất kho', s.scanned_at ? `${fmtDateTime(s.scanned_at)} — ${s.scanned_by_name}${s.shift_name ? ` (${s.shift_name})` : ''}` : null)}
                 {row('Phiếu bàn giao', s.handover_id ? <Link className="text-brand-700 hover:underline" to={`/wms/handovers?id=${s.handover_id}`}>{s.handover_number}</Link> : null)}
                 {row('Bàn giao lúc', s.handed_over_at ? fmtDateTime(s.handed_over_at) : null)}
@@ -225,19 +242,33 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
             {!edit && (
               <div className="flex flex-wrap gap-2">
                 {editable && <Button variant="secondary" onClick={() => setEdit({ note: s.note, carrierId: s.carrier_id ?? '', order: orderLabel(s), channel: s.order_channel })}>Sửa ghi chú / liên kết đơn</Button>}
+                {canAdjust && <Button variant="secondary" onClick={() => setAdjusting(true)}><ShieldAlert className="h-4 w-4" />Chặn / mở / điều chỉnh</Button>}
                 {canCancel && <Button variant="secondary" onClick={() => setConfirm('cancel')}><Ban className="h-4 w-4" />Hủy vận đơn</Button>}
                 {canDelete && <Button variant="danger" onClick={() => setConfirm('delete')}><Trash2 className="h-4 w-4" />Xóa</Button>}
               </div>
             )}
             {s.status === 'scanned' && s.handover_id && <Notice tone="info">Vận đơn đang nằm trong phiếu bàn giao; gỡ khỏi phiếu trước khi hủy.</Notice>}
             {s.status === 'handed_over' && <Notice tone="info">Đã bàn giao cho vận chuyển nên không còn hủy được; chỉ sửa ghi chú và liên kết đơn.</Notice>}
+            {s.items.length > 0 && (
+              <section aria-label="Sản phẩm của đơn">
+                <h3 className="mb-1 text-sm font-semibold">Sản phẩm của đơn (dùng chung cho mọi kiện của đơn)</h3>
+                <ul className="divide-y divide-ink-100 text-sm">
+                  {s.items.map((i) => (
+                    <li key={`${i.sku}|${i.color}|${i.size}`} className="flex justify-between gap-2 py-1.5">
+                      <span><b>{i.sku}</b> · {i.name}{(i.color || i.size) && <span className="text-ink-500"> ({[i.color, i.size].filter(Boolean).join(' / ')})</span>}</span>
+                      <span className="num whitespace-nowrap">× {i.quantity}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <section aria-label="Lịch sử quét">
               <h3 className="mb-1 text-sm font-semibold">Lịch sử quét</h3>
               {s.scan_logs.length === 0 ? <p className="text-sm text-ink-500">Chưa có lượt quét nào.</p> : (
                 <ul className="divide-y divide-ink-100 text-sm">
                   {s.scan_logs.map((l) => (
                     <li key={l.id} className="flex items-start justify-between gap-2 py-1.5">
-                      <div><ResultBadge result={l.result} /><span className="ml-2 text-ink-500">{l.by || '—'}{l.shift ? ` · ${l.shift}` : ''}</span></div>
+                      <div><ResultBadge result={l.result} />{l.reconciled && <span className="ml-1 text-xs text-ink-500">(quét trước, khớp sau)</span>}<span className="ml-2 text-ink-500">{l.by || '—'}{l.shift ? ` · ${l.shift}` : ''}</span></div>
                       <span className="num whitespace-nowrap text-ink-500">{fmtDateTime(l.at)}</span>
                     </li>
                   ))}
@@ -246,6 +277,7 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
             </section>
           </div>
         )}
+        {adjusting && s && <AdjustDialog s={s} onClose={() => setAdjusting(false)} onDone={() => { setAdjusting(false); refresh() }} />}
         <Modal open={confirm === 'cancel'} title="Hủy vận đơn" onClose={() => setConfirm(null)}
           footer={<><Button variant="secondary" onClick={() => setConfirm(null)}>Không hủy</Button><Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>Xác nhận hủy</Button></>}>
           <div className="space-y-3 text-sm">
@@ -263,5 +295,28 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
         </Modal>
       </aside>
     </div>
+  )
+}
+
+function AdjustDialog({ s, onClose, onDone }: { s: Shipment; onClose: () => void; onDone: () => void }) {
+  const targets = [
+    ...(s.scanned_at ? [{ id: 'scanned', name: 'Mở lại: coi là đã tít (giữ lượt quét)' }] : [{ id: 'awaiting_scan', name: 'Mở lại: chờ quét' }]),
+    { id: 'blocked', name: 'Chặn xuất kho' }, { id: 'review', name: 'Cần kiểm tra' }, { id: 'cancelled', name: 'Hủy vận đơn' },
+  ]
+  const [target, setTarget] = useState(s.hold || s.status === 'cancelled' ? targets[0].id : 'blocked')
+  const [reason, setReason] = useState('')
+  const save = useMutation({
+    mutationFn: () => post(`/wms/shipments/${s.id}/adjust`, { version: s.version, target, reason }),
+    onSuccess: onDone,
+  })
+  return (
+    <Modal open title={`Điều chỉnh ${s.tracking_code}`} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button loading={save.isPending} disabled={reason.trim().length < 8} onClick={() => save.mutate()}>Lưu điều chỉnh</Button></>}>
+      <div className="space-y-3 text-sm">
+        <Field label="Trạng thái mới"><select value={target} onChange={(e) => setTarget(e.target.value)}>{targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
+        <Field label="Lý do (ít nhất 8 ký tự) *" hint="Được lưu trong ghi chú và nhật ký hệ thống. Lịch sử quét không bao giờ bị xóa."><textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <MutationError error={save.error} />
+      </div>
+    </Modal>
   )
 }

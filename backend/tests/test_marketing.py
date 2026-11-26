@@ -236,57 +236,62 @@ def test_booking_reference_validation(client, auth):
     assert ok.status_code == 201 and ok.json()["agency_name"] == "agency A1" and ok.json()["fee_committed"] == 2_000_000 and ok.json()["status"] == "draft"
 
 
-def test_booking_full_lifecycle_and_forbidden_transitions(client, auth):
+def test_booking_status_changes_are_free_like_the_reference(client, auth):
     koc, camp, b = setup(client, auth, fee=1_000_000, pct=0, videos=1)
-    assert b["status"] == "confirmed"
-    status(client, auth, "bookings", b, "settled", code=409)                       # confirmed -> settled is not allowed
-    status(client, auth, "bookings", b, "delivered", code=409)
-    b = status(client, auth, "bookings", b, "in_progress")
-    # delivery needs the committed content
-    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "delivered", "version": b["version"]})
-    assert r.status_code == 422 and "0/1" in r.json()["detail"]["errors"][0]
-    mk_content(client, auth, b, ext="1", views=500)
-    b = status(client, auth, "bookings", booking_now(client, auth, b["id"]), "delivered")
-    assert b["delivered_at"] == TODAY.isoformat()
-    # cannot settle while 1.000.000 is still owed
+    assert b["status"] == "confirmed" and b["status_label"] == "Đã xác nhận"
+    b = status(client, auth, "bookings", b, "delivered")                            # no content needed, no intermediate step
+    assert b["delivered_at"] == TODAY.isoformat() and b["status_label"] == "Hoàn thành"
+    for to in ("draft", "in_progress", "cancelled", "confirmed", "delivered"):
+        b = status(client, auth, "bookings", b, to)
+    status(client, auth, "bookings", b, "delivered", code=409)                      # already in that status
+    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "confirmed", "version": 1})
+    assert r.status_code == 409                                                     # stale version
+    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "nope", "version": b["version"]})
+    assert r.status_code == 422
+
+
+def test_only_the_optional_settlement_has_conditions(client, auth):
+    koc, camp, b = setup(client, auth, fee=1_000_000, pct=0)
     r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "settled", "version": b["version"]})
     assert r.status_code == 422 and any("1.000.000" in e for e in r.json()["detail"]["errors"])
     pay(client, auth, b, 1_000_000, paid="2026-11-10")
     b = status(client, auth, "bookings", booking_now(client, auth, b["id"]), "settled")
     assert b["settled_at"] and b["money"]["outstanding"] == 0
-    for to in ("in_progress", "cancelled", "confirmed", "draft"):
-        status(client, auth, "bookings", b, to, code=409)                          # settled is terminal
+    b = status(client, auth, "bookings", b, "in_progress")                          # can be reopened
+    assert b["settled_at"] is None
     assert client.delete(f"{M}/bookings/{b['id']}", headers=auth).status_code == 409
 
 
-def test_confirm_requires_active_campaign_deliverables_and_due_date(client, auth):
+def test_confirm_needs_no_campaign_deliverables_or_due_date(client, auth):
     koc = mk_partner(client, auth, "K1")
+    r = client.post(f"{M}/bookings", headers=auth, json={"koc_partner_id": koc, "fixed_fee": 500_000, "campaign_label": "Sale 12.12"})
+    assert r.status_code == 201, r.text
+    b = r.json()
+    assert b["campaign_id"] is None and b["campaign_name"] == "Sale 12.12" and b["booking_type"] == "SHOP" and b["status"] == "draft"
+    assert status(client, auth, "bookings", b, "confirmed")["status"] == "confirmed"
+    assert client.get(f"{M}/bookings/{b['id']}", headers=auth).json()["campaign"] is None
+    assert client.get(f"{M}/campaigns", headers=auth).json() == []                  # the "no campaign" placeholder is never listed
+    # a draft campaign does not block confirming either
     draft_camp = mk_campaign(client, auth, "C0", activate=False)
-    b = mk_booking(client, auth, draft_camp, koc, confirm=False)
-    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "confirmed", "version": b["version"]})
-    assert r.status_code == 422 and "đang chạy" in r.json()["detail"]["errors"][0]
-    camp = mk_campaign(client, auth, "C1")
-    nodue = mk_booking(client, auth, camp, koc, due=None, confirm=False)
-    r = client.post(f"{M}/bookings/{nodue['id']}/status", headers=auth, json={"status": "confirmed", "version": nodue["version"]})
-    assert r.status_code == 422 and any("hạn giao" in e for e in r.json()["detail"]["errors"])
-    empty = mk_booking(client, auth, camp, koc, videos=0, confirm=False)
-    r = client.post(f"{M}/bookings/{empty['id']}/status", headers=auth, json={"status": "confirmed", "version": empty["version"]})
-    assert r.status_code == 422
+    b2 = mk_booking(client, auth, draft_camp, koc, due=None, videos=0, confirm=False)
+    assert status(client, auth, "bookings", b2, "confirmed")["status"] == "confirmed"
 
 
 def test_booking_edit_rules_and_version(client, auth):
     koc, camp, b = setup(client, auth)
     body = {"campaign_id": camp["id"], "koc_partner_id": koc, "fixed_fee": 1_500_000, "commission_percent": 10, "deliverables": {"videos": 2},
             "booked_at": "2026-11-01", "due_date": "2026-12-31", "note": "đổi", "version": b["version"]}
-    r = client.put(f"{M}/bookings/{b['id']}", headers=auth, json=body)                    # confirmed: full edit
+    r = client.put(f"{M}/bookings/{b['id']}", headers=auth, json=body)
     assert r.status_code == 200 and r.json()["fixed_fee"] == 1_500_000 and r.json()["version"] == b["version"] + 1
     stale = client.put(f"{M}/bookings/{b['id']}", headers=auth, json=body)
     assert stale.status_code == 409 and stale.json()["detail"]["current"]["version"] == b["version"] + 1
-    b = status(client, auth, "bookings", r.json(), "in_progress")
-    r = client.put(f"{M}/bookings/{b['id']}", headers=auth, json={**body, "fixed_fee": 2_000_000, "version": b["version"]})   # fee locked
-    assert r.status_code == 409
-    ok = client.put(f"{M}/bookings/{b['id']}", headers=auth, json={**body, "fixed_fee": 1_500_000, "note": "gia hạn", "due_date": "2027-01-15", "version": b["version"]})
-    assert ok.status_code == 200 and ok.json()["due_date"] == "2027-01-15" and ok.json()["note"] == "gia hạn"
+    b = status(client, auth, "bookings", r.json(), "delivered")
+    r = client.put(f"{M}/bookings/{b['id']}", headers=auth, json={**body, "fixed_fee": 2_000_000, "version": b["version"]})   # editable in any status
+    assert r.status_code == 200 and r.json()["fixed_fee"] == 2_000_000
+    mk_content(client, auth, r.json(), ext="1")
+    other = mk_partner(client, auth, "K2")
+    r2 = client.put(f"{M}/bookings/{b['id']}", headers=auth, json={**body, "koc_partner_id": other, "version": r.json()["version"]})
+    assert r2.status_code == 409                                                                  # history would move to another KOC
 
 
 def test_booking_delete_only_clean_drafts(client, auth):
@@ -298,32 +303,28 @@ def test_booking_delete_only_clean_drafts(client, auth):
     assert client.delete(f"{M}/campaigns/{camp['id']}", headers=auth).status_code == 409
 
 
-def test_cancel_keeps_history_and_needs_zero_net_paid(client, auth):
+def test_cancel_keeps_history_and_warns_about_payments(client, auth):
     koc, camp, b = setup(client, auth)
     pending = pay(client, auth, b, 300_000, due="2026-12-01")
     paid = pay(client, auth, b, 400_000, paid="2026-11-02")
-    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "cancelled", "version": b["version"]})
-    assert r.status_code == 422 and "400.000" in r.json()["detail"]["errors"][0]
-    rev = client.post(f"{M}/payments/{paid['id']}/reverse", headers=auth, json={})
-    assert rev.status_code == 201
     b = booking_now(client, auth, b["id"])
     done = status(client, auth, "bookings", b, "cancelled", reason="KOC hủy lịch")
-    assert done["status"] == "cancelled" and done["cancel_reason"] == "KOC hủy lịch"
-    assert done["money"]["total_due"] == 0 and done["fixed_fee"] == 1_000_000          # nothing is owed on a cancelled booking
+    assert done["status"] == "cancelled" and done["cancel_reason"] == "KOC hủy lịch" and done["recorded_cost"] == 0
+    assert len(done["warnings"]) == 2 and "400.000" in done["warnings"][1]
+    assert done["money"]["total_due"] == 0 and done["money"]["overpaid"] == 400_000 and done["fixed_fee"] == 1_000_000
     pays = {p["id"]: p for p in client.get(f"{M}/payments", headers=auth).json()["items"]}
-    assert len(pays) == 3 and pays[pending["id"]]["status"] == "cancelled" and pays[paid["id"]]["status"] == "paid"     # history is kept
-    assert client.get(f"{M}/bookings/{b['id']}", headers=auth).status_code == 200
-    status(client, auth, "bookings", done, "confirmed", code=409)
-    pay(client, auth, done, 1000, code=409)
+    assert len(pays) == 2 and pays[pending["id"]]["status"] == "cancelled" and pays[paid["id"]]["status"] == "paid"     # history is kept
+    pay(client, auth, done, 1000, code=409)                                                   # no new payments on a cancelled booking
+    again = status(client, auth, "bookings", done, "confirmed")
+    assert again["cancel_reason"] == "" and again["recorded_cost"] == 1_000_000
 
 
-def test_back_to_draft_blocked_by_history(client, auth):
+def test_back_to_draft_is_allowed_even_with_history(client, auth):
     koc, camp, b = setup(client, auth)
     mk_content(client, auth, b, ext="9")
-    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "draft", "version": b["version"]})
-    assert r.status_code == 422
-    koc2, camp2, b2 = None, camp, mk_booking(client, auth, camp, koc)
-    assert status(client, auth, "bookings", b2, "draft")["status"] == "draft"
+    b = booking_now(client, auth, b["id"])
+    assert status(client, auth, "bookings", b, "draft")["status"] == "draft"
+    assert client.delete(f"{M}/bookings/{b['id']}", headers=auth).status_code == 409          # but it can no longer be deleted
 
 
 # ------------------------------------------------------------------ money rules
@@ -372,17 +373,6 @@ def test_settle_blocked_by_planned_content_and_pending_payments(client, auth):
     errs = r.json()["detail"]["errors"]
     assert r.status_code == 422 and any("chưa trả" in e for e in errs) and any("chưa đăng" in e for e in errs)
     assert c["status"] == "posted"
-
-
-def test_deliver_requires_committed_content(client, auth):
-    koc, camp, b = setup(client, auth, videos=2, lives=1)
-    b = status(client, auth, "bookings", b, "in_progress")
-    mk_content(client, auth, b, ext="1")
-    mk_content(client, auth, b, typ="live", ext="L1")
-    r = client.post(f"{M}/bookings/{b['id']}/status", headers=auth, json={"status": "delivered", "version": b["version"]})
-    assert r.status_code == 422 and r.json()["detail"]["errors"] == ["Mới có 1/2 Video đã đăng."]
-    mk_content(client, auth, b, ext="2")
-    assert status(client, auth, "bookings", booking_now(client, auth, b["id"]), "delivered")["delivered"] == {"videos": 2, "lives": 1, "followups": 0}
 
 
 # ------------------------------------------------------------------ content

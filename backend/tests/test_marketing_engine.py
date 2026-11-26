@@ -35,12 +35,13 @@ def test_ratios_guard_zero_division():
 
 
 # ------------------------------------------------------------------ state machines
-def test_booking_transitions_are_closed():
+def test_booking_transitions_are_free_like_the_reference():
     t = eng.BOOKING_TRANSITIONS
-    assert eng.can_transition(t, "draft", "confirmed") and eng.can_transition(t, "delivered", "settled")
-    assert not eng.can_transition(t, "draft", "settled") and not eng.can_transition(t, "confirmed", "delivered")
-    assert t["settled"] == () and t["cancelled"] == ()
-    assert not eng.can_transition(t, "settled", "cancelled")
+    for a in eng.BOOKING_STATUSES:
+        assert all(eng.can_transition(t, a, b) for b in eng.BOOKING_STATUSES if a != b)
+        assert not eng.can_transition(t, a, a)
+    assert [eng.BOOKING_LABEL[s] for s in ("draft", "confirmed", "in_progress", "delivered", "cancelled")] == [
+        "Chờ xác nhận", "Đã xác nhận", "Đang triển khai", "Hoàn thành", "Đã hủy"]
 
 
 def test_content_and_campaign_transitions():
@@ -50,12 +51,16 @@ def test_content_and_campaign_transitions():
 
 def test_validation_rules():
     ok = {"fixed_fee": 1000, "commission_percent": 5, "deliverables": {"videos": 1}, "booked_at": "2026-11-01", "due_date": "2026-11-30"}
-    assert eng.validate_booking(ok) == [] and eng.validate_booking(ok, "confirmed") == []
+    assert eng.validate_booking(ok) == []
     assert eng.validate_booking({**ok, "commission_percent": 101})
     assert eng.validate_booking({**ok, "fixed_fee": -1})
     assert eng.validate_booking({**ok, "due_date": "2026-10-01"})
-    assert eng.validate_booking({**ok, "deliverables": {}}, "confirmed")        # nothing committed
-    assert eng.validate_booking({**ok, "due_date": None}, "confirmed")
+    assert eng.validate_booking({**ok, "deliverables": {}, "due_date": None}) == []     # neither is required any more
+    assert eng.validate_booking({**ok, "booking_type": "AGENCY"})                       # agency booking needs an agency
+    assert eng.validate_booking({**ok, "booking_type": "AGENCY", "has_agency": True, "agency_fee": 200}) == []
+    assert eng.validate_booking({**ok, "booking_type": "SHOP", "has_agency": True})
+    assert eng.validate_booking({**ok, "booking_type": "SHOP", "agency_fee": 200})
+    assert eng.validate_booking({**ok, "start_date": "2026-11-10", "end_date": "2026-11-01"})
     c = {"type": "video", "post_date": "2026-11-02", "views": 10, "gmv": 0}
     assert eng.validate_content(c, "posted") == [] and eng.validate_content(c, "verified") == []
     assert eng.validate_content({**c, "post_date": None}, "posted")
@@ -64,12 +69,11 @@ def test_validation_rules():
     assert eng.validate_campaign({"code": "C", "name": "x", "start_date": "2026-11-05", "end_date": "2026-11-01", "budget": 0})
 
 
-def test_settle_and_deliver_blockers():
+def test_settle_blockers():
     m = eng.booking_money(1000, 0, 0, {"fee": 400})
     errs = eng.settle_blockers(m, {"planned": 2}, pending_payments=1)
     assert len(errs) == 3
     assert eng.settle_blockers(eng.booking_money(1000, 0, 0, {"fee": 1000}), {"posted": 1, "verified": 2}) == []
-    assert eng.deliver_blockers({"videos": 2, "lives": 1}, {"video": 1, "live": 1}) == ["Mới có 1/2 Video đã đăng."]
 
 
 # ------------------------------------------------------------------ budget helpers

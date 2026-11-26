@@ -10,13 +10,15 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from .. import models as m
 from .. import models_marketing as mk
 from ..core.deps import Ctx, audit
 from ..engines import marketing as eng
-from ..engines.marketing_import import normalize_handle
+from ..engines.marketing_costs import SAMPLE_CANCELLED
+from ..engines.marketing_koc import extract_username
 
 ZERO_COUNTS = {"count": 0, "views": 0, "likes": 0, "comments": 0, "shares": 0, "orders": 0, "gmv": 0}
 
@@ -152,9 +154,57 @@ def overdue_agg(db: Session, ws: uuid.UUID, today: date) -> dict[uuid.UUID, dict
     return {bid: {"count": int(n), "amount": int(a)} for bid, n, a in db.execute(stmt)}
 
 
-def sample_agg(db: Session, ws: uuid.UUID) -> dict[uuid.UUID, int]:
-    S = mk.SampleLink
-    return {bid: int(n) for bid, n in db.execute(select(S.booking_id, func.count()).where(S.workspace_id == ws).group_by(S.booking_id))}
+def sample_agg(db: Session, ws: uuid.UUID) -> dict[uuid.UUID, dict]:
+    """Live (not archived, not cancelled) samples per booking: count and recorded cost (goods + shipping + packing + other)."""
+    S, I = mk.Sample, mk.SampleItem
+    live = (S.workspace_id == ws, S.booking_id.is_not(None), S.archived_at.is_(None), S.status != SAMPLE_CANCELLED)
+    out: dict[uuid.UUID, dict] = {}
+    for bid, n, fees in db.execute(select(S.booking_id, func.count(), func.sum(S.ship_cost + S.packing_cost + S.other_cost)).where(*live).group_by(S.booking_id)):
+        out[bid] = {"count": int(n), "cost": int(fees or 0)}
+    for bid, goods in db.execute(select(S.booking_id, func.sum(I.qty * func.coalesce(I.unit_cost, 0))).join(I, I.sample_id == S.id).where(*live).group_by(S.booking_id)):
+        out[bid]["cost"] += int(goods or 0)
+    return out
+
+
+def terms_map(db: Session, ws: uuid.UUID) -> dict[uuid.UUID, mk.BookingTerms]:
+    return {t.booking_id: t for t in db.scalars(select(mk.BookingTerms).where(mk.BookingTerms.workspace_id == ws))}
+
+
+def no_campaign_id(db: Session, ws: uuid.UUID) -> uuid.UUID:
+    """The hidden campaign row that stands for "no campaign" (``mkt_bookings.campaign_id`` is NOT NULL and the table is not altered)."""
+    db.execute(pg_insert(mk.Campaign).values(id=uuid.uuid4(), workspace_id=ws, code=eng.NO_CAMPAIGN_CODE, name="Không thuộc chiến dịch",
+                                             start_date=date(2000, 1, 1), end_date=date(2999, 12, 31), budget=0, status="active",
+                                             goal="", product_codes=[], note="", version=1)
+               .on_conflict_do_nothing(constraint="uq_mkt_campaign_code"))
+    return db.scalar(select(mk.Campaign.id).where(mk.Campaign.workspace_id == ws, mk.Campaign.code == eng.NO_CAMPAIGN_CODE))
+
+
+def is_placeholder(c: mk.Campaign | None) -> bool:
+    return c is not None and c.code == eng.NO_CAMPAIGN_CODE
+
+
+def own_campaign(db: Session, cid: uuid.UUID, ws: uuid.UUID) -> mk.Campaign:
+    c = own(db, mk.Campaign, cid, ws, "chiến dịch")
+    if is_placeholder(c):
+        raise HTTPException(404, "Không tìm thấy chiến dịch.")
+    return c
+
+
+def campaign_code_of(c: mk.Campaign | None) -> str | None:
+    """Code shown to users; the hidden "no campaign" placeholder has none."""
+    return None if c is None or is_placeholder(c) else c.code
+
+
+def booking_labels(db: Session, ws: uuid.UUID) -> dict[str, str]:
+    """booking id -> short text 'campaign · date · status' for pickers and sample rows."""
+    terms = terms_map(db, ws)
+    camps = {c.id: c for c in db.scalars(select(mk.Campaign).where(mk.Campaign.workspace_id == ws))}
+    out = {}
+    for b in db.scalars(select(mk.Booking).where(mk.Booking.workspace_id == ws)):
+        c, t = camps.get(b.campaign_id), terms.get(b.id)
+        name = (t.campaign_label if t else "") if is_placeholder(c) else (c.code if c else "")
+        out[str(b.id)] = f"{name or 'Booking'} · {b.booked_at.isoformat()} · {eng.BOOKING_LABEL.get(b.status, b.status)}"
+    return out
 
 
 def money_of(b: mk.Booking, cagg: dict | None, pagg: dict | None) -> dict:
@@ -187,30 +237,43 @@ def booking_rows(db: Session, ws: uuid.UUID, *, campaign_id: uuid.UUID | None = 
     ids = [b.id for b in bookings]
     cagg, pagg = content_agg(db, ws, booking_ids=ids), payment_agg(db, ws, ids)
     oagg, sagg = overdue_agg(db, ws, today), sample_agg(db, ws)
+    terms = terms_map(db, ws)
     partners = partner_names(db, ws)
     campaigns = {c.id: c for c in db.scalars(select(mk.Campaign).where(mk.Campaign.workspace_id == ws))}
     accounts = {a.id: a for a in db.scalars(select(mk.KocAccount).where(mk.KocAccount.workspace_id == ws))}
     rows = []
     for b in bookings:
         c, k, ag, acc = campaigns.get(b.campaign_id), partners.get(b.koc_partner_id), partners.get(b.agency_partner_id), accounts.get(b.account_id)
-        r = booking_dict(b, c, k, ag, acc, cagg.get(b.id), pagg.get(b.id), oagg.get(b.id), sagg.get(b.id, 0), today)
+        r = booking_dict(b, c, k, ag, acc, cagg.get(b.id), pagg.get(b.id), oagg.get(b.id), sagg.get(b.id), today, terms.get(b.id))
         if q:
             needle = q.strip().lower()
-            if not any(needle in str(x or "").lower() for x in (r["koc_name"], r["koc_code"], r["handle"], r["campaign_code"], r["campaign_name"], r["agency_name"])):
+            if not any(needle in str(x or "").lower() for x in (r["koc_name"], r["koc_code"], r["handle"], r["campaign_code"], r["campaign_name"], r["agency_name"], r["owner_name"])):
                 continue
         rows.append(r)
     return rows
 
 
 def booking_dict(b: mk.Booking, c: mk.Campaign | None, koc: m.Partner | None, agency: m.Partner | None, acc: mk.KocAccount | None,
-                 cagg: dict | None, pagg: dict | None, oagg: dict | None, samples: int, today: date) -> dict:
+                 cagg: dict | None, pagg: dict | None, oagg: dict | None, samples: dict | None, today: date,
+                 t: mk.BookingTerms | None = None) -> dict:
     money = money_of(b, cagg, pagg)
+    none = is_placeholder(c)
+    label = t.campaign_label if t else ""
+    agency_fee = int(t.agency_fee) if t else 0
+    sample_count, sample_cost = (samples or {}).get("count", 0), (samples or {}).get("cost", 0)
+    cancelled = b.status == "cancelled"
     by = (cagg or {}).get("by_status", {})
     counted_by_type = dict((cagg or {}).get("counted_by_type", {}))
     dl = b.deliverables or {}
     past_due = bool(b.due_date and b.due_date < today and b.status in ("confirmed", "in_progress"))
     pending_amount = int((pagg or {}).get("pending_amount", 0))
-    return {"id": str(b.id), "campaign_id": str(b.campaign_id), "campaign_code": c.code if c else None, "campaign_name": c.name if c else None,
+    return {"id": str(b.id), "campaign_id": None if none else str(b.campaign_id), "campaign_code": None if none or not c else c.code,
+            "campaign_name": (label or None) if none else (c.name if c else None), "campaign_label": label,
+            "booking_type": t.booking_type if t else ("AGENCY" if b.agency_partner_id else "SHOP"), "agency_fee": agency_fee,
+            "owner_name": t.owner_name if t else "", "start_date": iso(t.start_date) if t else None, "end_date": iso(t.end_date) if t else None,
+            "attribution_approved": bool(t and t.attribution_approved), "sample_cost": sample_cost,
+            # recorded cost: fees count as soon as the booking is not cancelled, paid or not
+            "recorded_cost": 0 if cancelled else b.fixed_fee + agency_fee + sample_cost,
             "koc_partner_id": str(b.koc_partner_id), "koc_code": koc.code if koc else None, "koc_name": koc.name if koc else None,
             "account_id": str(b.account_id) if b.account_id else None, "handle": acc.handle if acc else None,
             "agency_partner_id": str(b.agency_partner_id) if b.agency_partner_id else None, "agency_name": agency.name if agency else None,
@@ -225,7 +288,7 @@ def booking_dict(b: mk.Booking, c: mk.Campaign | None, koc: m.Partner | None, ag
                         "imported": int((cagg or {}).get("imported", 0)), "counted": dict((cagg or {}).get("counted", ZERO_COUNTS))},
             "pending_amount": pending_amount, "pending_count": int((pagg or {}).get("pending_count", 0)),
             "overdue_count": int((oagg or {}).get("count", 0)), "overdue_amount": int((oagg or {}).get("amount", 0)),
-            "past_due": past_due, "samples": samples,
+            "past_due": past_due, "samples": sample_count,
             "payments_count": int((pagg or {}).get("count", 0)), "content_count": sum(v["count"] for v in by.values())}
 
 
@@ -241,12 +304,19 @@ def campaign_stats(db: Session, ws: uuid.UUID, campaigns: list[mk.Campaign] | No
     bookings = list(db.scalars(select(B).where(B.workspace_id == ws, B.status != "cancelled")))
     ids = [b.id for b in bookings]
     cagg, pagg = content_agg(db, ws, booking_ids=ids) if ids else {}, payment_agg(db, ws, ids) if ids else {}
-    out: dict[uuid.UUID, dict] = defaultdict(lambda: {"bookings": 0, "committed": 0, "accrued": 0, "spent": 0, "gmv": 0, "orders": 0})
+    terms, sagg = terms_map(db, ws), sample_agg(db, ws)
+    out: dict[uuid.UUID, dict] = defaultdict(lambda: {"bookings": 0, "committed": 0, "agency_fee": 0, "sample_cost": 0, "recorded_cost": 0,
+                                                      "accrued": 0, "spent": 0, "gmv": 0, "orders": 0})
     for b in bookings:
         s = out[b.campaign_id]
         mo = money_of(b, cagg.get(b.id), pagg.get(b.id))
         s["bookings"] += 1
         s["committed"] += b.fixed_fee
+        agency_fee = int(terms[b.id].agency_fee) if b.id in terms else 0
+        sample_cost = sagg.get(b.id, {}).get("cost", 0)
+        s["agency_fee"] += agency_fee
+        s["sample_cost"] += sample_cost
+        s["recorded_cost"] += b.fixed_fee + agency_fee + sample_cost
         s["accrued"] += mo["total_due"]
         s["spent"] += mo["paid"]
         cc = (cagg.get(b.id) or {}).get("counted", ZERO_COUNTS)
@@ -259,11 +329,13 @@ def campaign_stats(db: Session, ws: uuid.UUID, campaigns: list[mk.Campaign] | No
 
 
 def campaign_view(c: mk.Campaign, st: dict | None) -> dict:
-    st = st or {"bookings": 0, "committed": 0, "accrued": 0, "spent": 0, "gmv": 0, "orders": 0, "cancelled": 0}
+    st = {"bookings": 0, "committed": 0, "agency_fee": 0, "sample_cost": 0, "recorded_cost": 0, "accrued": 0, "spent": 0, "gmv": 0, "orders": 0,
+          "cancelled": 0, **(st or {})}
     d = campaign_dict(c)
     d.update({"bookings_count": st["bookings"], "cancelled_bookings": st.get("cancelled", 0), "committed": st["committed"],
+              "agency_fee": st["agency_fee"], "sample_cost": st["sample_cost"], "recorded_cost": st["recorded_cost"],
               "accrued": st["accrued"], "spent": st["spent"], "gmv": st["gmv"], "orders": st["orders"], "roi": eng.ratio(st["gmv"], st["spent"])})
-    d.update(eng.budget_flags(c.budget, st["committed"], st["spent"]))
+    d.update(eng.budget_flags(c.budget, st["recorded_cost"], st["spent"]))
     return d
 
 
@@ -286,18 +358,14 @@ def change_campaign_status(db: Session, ctx: Ctx, c: mk.Campaign, to: str, versi
 
 
 # ================================================================== bookings: workflow
-def booking_engine_dict(b: mk.Booking) -> dict:
-    return {"fixed_fee": b.fixed_fee, "commission_percent": float(b.commission_percent or 0), "deliverables": b.deliverables or {},
-            "booked_at": iso(b.booked_at), "due_date": iso(b.due_date)}
-
-
-def check_booking_refs(db: Session, ws: uuid.UUID, campaign_id: uuid.UUID, koc_id: uuid.UUID, account_id: uuid.UUID | None,
-                       agency_id: uuid.UUID | None, *, creating: bool, current: mk.Booking | None = None) -> mk.Campaign:
-    camp = db.get(mk.Campaign, campaign_id)
-    if camp is None or camp.workspace_id != ws:
-        raise fail(["Chiến dịch không tồn tại trong workspace."])
-    if creating and camp.status == "closed":
-        raise fail(["Chiến dịch đã đóng: không thêm booking mới."])
+def check_booking_refs(db: Session, ws: uuid.UUID, campaign_id: uuid.UUID | None, koc_id: uuid.UUID, account_id: uuid.UUID | None,
+                       agency_id: uuid.UUID | None, *, creating: bool, current: mk.Booking | None = None) -> None:
+    if campaign_id and (current is None or current.campaign_id != campaign_id):
+        camp = db.get(mk.Campaign, campaign_id)
+        if camp is None or camp.workspace_id != ws or is_placeholder(camp):
+            raise fail(["Chiến dịch không tồn tại trong workspace."])
+        if camp.status == "closed":
+            raise fail(["Chiến dịch đã đóng: không thêm booking mới."])
     koc = get_partner(db, ws, koc_id, "koc", "KOC")
     if koc.status != "active" and (creating or current is None or current.koc_partner_id != koc_id):
         raise fail([f"KOC '{koc.name}' đang ngừng dùng."])
@@ -309,57 +377,54 @@ def check_booking_refs(db: Session, ws: uuid.UUID, campaign_id: uuid.UUID, koc_i
             raise fail(["Tài khoản TikTok không thuộc KOC đã chọn."])
     if agency_id:
         get_partner(db, ws, agency_id, "agency", "Agency")
-    return camp
 
 
 def has_history(db: Session, ws: uuid.UUID, bid: uuid.UUID) -> tuple[int, int, int]:
+    """(content rows and content tasks, payments, sample records and old sample links) that refer to the booking."""
     n_content = db.scalar(select(func.count()).select_from(mk.ContentItem).where(mk.ContentItem.workspace_id == ws, mk.ContentItem.booking_id == bid)) or 0
     n_pay = db.scalar(select(func.count()).select_from(mk.KocPayment).where(mk.KocPayment.workspace_id == ws, mk.KocPayment.booking_id == bid)) or 0
-    n_sample = db.scalar(select(func.count()).select_from(mk.SampleLink).where(mk.SampleLink.workspace_id == ws, mk.SampleLink.booking_id == bid)) or 0
-    return int(n_content), int(n_pay), int(n_sample)
+    n_sample = sum(db.scalar(select(func.count()).select_from(t).where(t.workspace_id == ws, t.booking_id == bid)) or 0 for t in (mk.SampleLink, mk.Sample))
+    n_task = db.scalar(select(func.count()).select_from(mk.ContentTask).where(mk.ContentTask.workspace_id == ws, mk.ContentTask.booking_id == bid)) or 0
+    return int(n_content) + int(n_task), int(n_pay), int(n_sample)
 
 
-def change_booking_status(db: Session, ctx: Ctx, b: mk.Booking, to: str, version: int, reason: str = "", today: date | None = None) -> mk.Booking:
+def change_booking_status(db: Session, ctx: Ctx, b: mk.Booking, to: str, version: int, reason: str = "", today: date | None = None) -> list[str]:
+    """Any status may follow any other (reference behaviour). Only the optional "Đã tất toán" requires that nothing is owed.
+    Returns warnings about the optional payment records."""
     ws, today = ctx.workspace_id, today or date.today()
     check_version(b, version, get_booking_row(db, ws, b.id), "Booking")
     if not eng.can_transition(eng.BOOKING_TRANSITIONS, b.status, to):
-        raise HTTPException(409, f"Không thể chuyển booking từ '{eng.BOOKING_LABEL.get(b.status)}' sang '{eng.BOOKING_LABEL.get(to)}'.")
-    errs = eng.validate_booking(booking_engine_dict(b), to)
+        raise HTTPException(409, f"Booking đã ở trạng thái '{eng.BOOKING_LABEL.get(b.status)}'.")
     cagg = content_agg(db, ws, booking_ids=[b.id]).get(b.id)
     pagg = payment_agg(db, ws, [b.id]).get(b.id)
-    if to == "confirmed" or (to in ("in_progress", "delivered")):
-        camp = db.get(mk.Campaign, b.campaign_id)
-        if b.status == "draft" and camp is not None and camp.status != "active":
-            errs.append(f"Chiến dịch {camp.code} đang ở trạng thái '{eng.CAMPAIGN_LABEL.get(camp.status)}': chỉ chốt booking khi chiến dịch đang chạy.")
-    if to == "draft":
-        n_c, n_p, n_s = has_history(db, ws, b.id)
-        if n_c or n_p:
-            errs.append("Booking đã có nội dung hoặc thanh toán: không đưa về Nháp được.")
-    if to == "delivered":
-        errs += eng.deliver_blockers(b.deliverables or {}, dict((cagg or {}).get("counted_by_type", {})))
+    warnings: list[str] = []
     if to == "settled":
-        errs += eng.settle_blockers(money_of(b, cagg, pagg), {k: v["count"] for k, v in (cagg or {}).get("by_status", {}).items()},
+        errs = eng.settle_blockers(money_of(b, cagg, pagg), {k: v["count"] for k, v in (cagg or {}).get("by_status", {}).items()},
                                     int((pagg or {}).get("pending_count", 0)))
-    if to == "cancelled":
-        net = money_of(b, cagg, pagg)["paid"]
-        if net != 0:
-            errs.append(f"Booking đã chi net {net:,} ₫: hãy ghi nhận hoàn tiền (refund) về 0 trước khi hủy; không xóa lịch sử thanh toán.".replace(",", "."))
-    if errs:
-        raise fail(errs, "Chưa đủ điều kiện chuyển trạng thái.")
+        if errs:
+            raise fail(errs, "Chưa đủ điều kiện tất toán.")
     prev = b.status
     if to == "cancelled":
-        for p in db.scalars(select(mk.KocPayment).where(mk.KocPayment.workspace_id == ws, mk.KocPayment.booking_id == b.id, mk.KocPayment.status == "pending")):
+        net = money_of(b, cagg, pagg)["paid"]
+        pending = list(db.scalars(select(mk.KocPayment).where(mk.KocPayment.workspace_id == ws, mk.KocPayment.booking_id == b.id,
+                                                              mk.KocPayment.status == "pending")))
+        for p in pending:
             p.status, p.version = "cancelled", p.version + 1
+        if pending:
+            warnings.append(f"Đã hủy {len(pending)} khoản đang chờ trả của booking (mở lại booking không khôi phục các khoản này).")
+        if net != 0:
+            warnings.append(f"Booking đã trả net {net:,} ₫: lịch sử thanh toán được giữ, hãy ghi nhận hoàn tiền nếu thu lại.".replace(",", "."))
         b.cancel_reason = (reason or "").strip()[:300]
-    if to == "delivered":
+    elif prev == "cancelled":
+        b.cancel_reason = ""
+    if to == "delivered" and b.delivered_at is None:
         b.delivered_at = today
-    if prev == "delivered" and to == "in_progress":
+    elif to not in ("delivered", "settled", "cancelled"):
         b.delivered_at = None
-    if to == "settled":
-        b.settled_at = today
+    b.settled_at = today if to == "settled" else None
     b.status, b.version = to, b.version + 1
-    audit(db, ctx, "marketing.booking.status", "booking", b.id, {"from": prev, "to": to, "reason": reason})
-    return b
+    audit(db, ctx, "marketing.booking.status", "booking", b.id, {"koc_id": str(b.koc_partner_id), "from": prev, "to": to, "reason": reason})
+    return warnings
 
 
 # ================================================================== content
@@ -448,15 +513,15 @@ def payment_rows(db: Session, ws: uuid.UUID, *, booking_id: uuid.UUID | None = N
     for p, b in db.execute(stmt.order_by(func.coalesce(P.paid_date, P.due_date).desc().nullslast(), P.created_at.desc()).limit(1500)):
         d = payment_dict(p, today)
         k, c = partners.get(b.koc_partner_id), camps.get(b.campaign_id)
-        d.update({"koc_partner_id": str(b.koc_partner_id), "koc_name": k.name if k else None, "campaign_id": str(b.campaign_id),
-                  "campaign_code": c.code if c else None, "booking_status": b.status})
+        d.update({"koc_partner_id": str(b.koc_partner_id), "koc_name": k.name if k else None,
+                  "campaign_id": None if is_placeholder(c) else str(b.campaign_id), "campaign_code": campaign_code_of(c), "booking_status": b.status})
         out.append(d)
     return out
 
 
 # ================================================================== KOC accounts
 def clean_handle(raw: str) -> str:
-    h = normalize_handle(raw)
+    h = extract_username(raw)  # accepts a tiktok.com/@name link; a name with spaces is rejected, not silently glued
     if not h or len(h) > 100 or not all(ch.isalnum() or ch in "._-" for ch in h):
         raise fail(["Handle chỉ gồm chữ, số, dấu chấm, gạch dưới hoặc gạch ngang (bỏ @)."], "Handle không hợp lệ.")
     return h

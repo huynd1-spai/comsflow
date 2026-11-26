@@ -26,21 +26,16 @@ CAMPAIGN_EDITABLE = ("draft", "active")
 CAMPAIGN_LABEL = {"draft": "Nháp", "active": "Đang chạy", "closed": "Đã đóng"}
 
 # ---------------------------------------------------------------- bookings
+# Reference flow: Chờ xác nhận / Đã xác nhận / Đang triển khai / Hoàn thành / Đã hủy, changed FREELY (no preconditions).
+# "settled" (Đã tất toán) is the optional payments extra; only entering it has conditions (nothing owed).
 BOOKING_STATUSES = ("draft", "confirmed", "in_progress", "delivered", "settled", "cancelled")
-BOOKING_TRANSITIONS: dict[str, tuple[str, ...]] = {
-    "draft": ("confirmed", "cancelled"),
-    "confirmed": ("draft", "in_progress", "cancelled"),
-    "in_progress": ("delivered", "cancelled"),
-    "delivered": ("in_progress", "settled", "cancelled"),
-    "settled": (),
-    "cancelled": (),
-}
-BOOKING_FULL_EDIT = ("draft", "confirmed")      # fee, commission, KOC, deliverables ...
-BOOKING_LIMITED_EDIT = ("in_progress", "delivered")  # only note, due date, deliverables
+BOOKING_TRANSITIONS: dict[str, tuple[str, ...]] = {a: tuple(b for b in BOOKING_STATUSES if b != a) for a in BOOKING_STATUSES}
 BOOKING_LIVE = ("confirmed", "in_progress", "delivered")  # money may move
 BOOKING_OPEN = ("draft", "confirmed", "in_progress", "delivered")
-BOOKING_LABEL = {"draft": "Nháp", "confirmed": "Đã chốt", "in_progress": "Đang thực hiện", "delivered": "Đã giao",
+BOOKING_LABEL = {"draft": "Chờ xác nhận", "confirmed": "Đã xác nhận", "in_progress": "Đang triển khai", "delivered": "Hoàn thành",
                  "settled": "Đã tất toán", "cancelled": "Đã hủy"}
+BOOKING_TYPES = ("SHOP", "AGENCY")
+NO_CAMPAIGN_CODE = "~NONE"  # hidden placeholder row: a booking needs no campaign ("~" cannot be typed as a campaign code)
 
 # ---------------------------------------------------------------- content
 CONTENT_TYPES = ("video", "live", "followup")
@@ -131,15 +126,24 @@ def validate_campaign(d: dict) -> list[str]:
     return errs
 
 
-def total_deliverables(deliverables: dict) -> int:
-    return sum(int(deliverables.get(k) or 0) for k in ("videos", "lives", "followups"))
-
-
-def validate_booking(d: dict, to_status: str | None = None) -> list[str]:
+def validate_booking(d: dict) -> list[str]:
+    """Basic data checks only: a booking can be saved and moved between statuses without deliverables, due date or campaign."""
     errs: list[str] = []
     fee = d.get("fixed_fee")
     if not _is_int(fee) or fee < 0 or fee > MAX_MONEY:
-        errs.append("Phí cố định phải là số nguyên VND không âm.")
+        errs.append("Phí booking phải là số nguyên VND không âm.")
+    agency_fee = d.get("agency_fee", 0)
+    if not _is_int(agency_fee) or agency_fee < 0 or agency_fee > MAX_MONEY:
+        errs.append("Phí Agency phải là số nguyên VND không âm.")
+    booking_type = d.get("booking_type") or ("AGENCY" if d.get("has_agency") else "SHOP")
+    if booking_type not in BOOKING_TYPES:
+        errs.append("Booking phải thuộc Shop hoặc Agency.")
+    elif booking_type == "AGENCY" and not d.get("has_agency"):
+        errs.append("Agency booking cần chọn Agency.")
+    elif booking_type == "SHOP" and d.get("has_agency"):
+        errs.append("Shop booking không gắn Agency; hãy chọn loại Agency booking.")
+    if agency_fee and booking_type == "SHOP":
+        errs.append("Shop booking không có phí Agency.")
     pct = d.get("commission_percent")
     try:
         ok = pct is not None and 0 <= float(pct) <= 100
@@ -156,11 +160,8 @@ def validate_booking(d: dict, to_status: str | None = None) -> list[str]:
         errs.append("Thiếu ngày booking.")
     elif d.get("due_date") and d["due_date"] < d["booked_at"]:
         errs.append("Hạn giao phải sau hoặc bằng ngày booking.")
-    if to_status in ("confirmed", "in_progress", "delivered", "settled"):
-        if total_deliverables(dl) < 1:
-            errs.append("Cần cam kết ít nhất 1 video / LIVE / follow-up trước khi chốt booking.")
-        if not d.get("due_date"):
-            errs.append("Cần đặt hạn giao trước khi chốt booking.")
+    if d.get("start_date") and d.get("end_date") and d["end_date"] < d["start_date"]:
+        errs.append("Ngày kết thúc booking phải sau hoặc bằng ngày bắt đầu.")
     return errs
 
 
@@ -182,16 +183,6 @@ def validate_content(d: dict, status: str | None = None) -> list[str]:
         errs.append("Nội dung đã đăng / xác minh cần có ngày đăng.")
     if status == "verified" and not any(int(d.get(k) or 0) > 0 for k in ("views", "orders", "gmv", "likes")):
         errs.append("Chỉ xác minh được nội dung có số liệu (lượt xem, đơn hàng hoặc GMV từ file/nhập tay).")
-    return errs
-
-
-def deliver_blockers(planned: dict, counted_by_type: dict[str, int]) -> list[str]:
-    """Delivered needs at least the committed number of posted/verified items of each type."""
-    errs = []
-    for typ, key in DELIVERABLE_KEY.items():
-        need, have = int(planned.get(key) or 0), int(counted_by_type.get(typ, 0))
-        if have < need:
-            errs.append(f"Mới có {have}/{need} {CONTENT_TYPE_LABEL[typ]} đã đăng.")
     return errs
 
 

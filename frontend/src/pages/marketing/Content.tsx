@@ -5,12 +5,14 @@ import { CONTENT_LABEL, CONTENT_TYPE_LABEL, type ContentItem, type ContentList }
 import { ContentFormModal } from '../../components/marketing-money-forms'
 import { ContentTable } from '../../components/marketing-tables'
 import { DataNote, Flash, ReadOnlyNote, useBookingList, useCampaignList, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Card, ErrorBox, Button, PageHeader, Spinner, Stat } from '../../components/ui'
+import { MarketingTasks } from '../../components/marketing-tasks'
+import { Card, ErrorBox, Button, PageHeader, PeriodPicker, Spinner, Stat } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtNum, fmtVnd } from '../../lib/format'
 
-export default function Content() {
+/** Optional extra: per-video numbers (manual or file) with verification, used only by the optional commission. */
+export function VideoMetrics() {
   const canWrite = useMkWrite()
   const { from, to } = usePeriod()
   const invalidate = useInvalidateMk()
@@ -34,8 +36,7 @@ export default function Content() {
 
   return (
     <>
-      <PageHeader title="Video / LIVE / Follow-up" subtitle="Nội dung KOC đã cam kết: nhập tay hoặc cập nhật từ file ở TikTok Data Center, sau đó xác minh để tính hoa hồng."
-        actions={canWrite ? <Button onClick={() => setForm({ item: null })}><Plus className="h-4 w-4" />Thêm nội dung</Button> : undefined} />
+      {canWrite && <div className="flex justify-end"><Button onClick={() => setForm({ item: null })}><Plus className="h-4 w-4" />Thêm số liệu video</Button></div>}
       <div className="space-y-4">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
@@ -43,7 +44,7 @@ export default function Content() {
           <Stat label="Dự kiến / Đã đăng / Đã xác minh" value={`${d?.counts.planned ?? 0} / ${d?.counts.posted ?? 0} / ${d?.counts.verified ?? 0}`} />
           <Stat label="Lượt xem (đã đăng + xác minh)" value={fmtNum(d?.totals.views ?? 0)} sub="Từ dữ liệu nhập / nhập tay" />
           <Stat label="Đơn hàng" value={fmtNum(d?.totals.orders ?? 0)} />
-          <Stat label="GMV" value={fmtVnd(d?.totals.gmv ?? 0)} sub="Hoa hồng chỉ tính trên nội dung đã xác minh" />
+          <Stat label="GMV" value={fmtVnd(d?.totals.gmv ?? 0)} sub="Hoa hồng (tùy chọn) chỉ tính trên video đã xác minh" />
         </div>
         <Card padded={false}>
           <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -53,6 +54,7 @@ export default function Content() {
             <label className="field block"><span>Chiến dịch</span><select value={f.campaign_id} onChange={(e) => set('campaign_id', e.target.value)}><option value="">Tất cả</option>{(camps.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}</select></label>
             <label className="field block"><span>Nguồn số liệu</span><select value={f.source} onChange={(e) => set('source', e.target.value)}><option value="">Tất cả</option><option value="manual">Nhập tay</option><option value="import">Từ file đã nhập</option></select></label>
           </div>
+          {f.inPeriod && <div className="px-4 pb-2"><PeriodPicker /></div>}
           <label className="flex items-center gap-2 px-4 pb-3 text-sm"><input type="checkbox" checked={f.inPeriod} onChange={(e) => set('inPeriod', e.target.checked)} />Chỉ nội dung đăng trong kỳ đang chọn (nội dung Dự kiến chưa có ngày đăng sẽ bị ẩn)</label>
           {list.isLoading && <Spinner />}
           <div className="px-4 pb-3"><ErrorBox error={list.error} onRetry={() => list.refetch()} /></div>
@@ -61,6 +63,22 @@ export default function Content() {
         <DataNote>{d?.note}</DataNote>
       </div>
       {form && <ContentFormModal item={form.item} bookings={bookings.data ?? []} onClose={() => setForm(null)} onSaved={() => { setForm(null); flash.ok('Đã lưu nội dung.'); invalidate() }} />}
+    </>
+  )
+}
+
+export default function Content() {
+  const [tab, setTab] = useState<'tasks' | 'videos'>('tasks')
+  return (
+    <>
+      <PageHeader title="Video / LIVE / Follow-up" subtitle="Việc cần làm với KOC: hạn, người phụ trách, trạng thái và link bài đăng. Không bắt buộc có booking hay số liệu." />
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Chế độ xem">
+          <Button size="sm" role="tab" aria-selected={tab === 'tasks'} variant={tab === 'tasks' ? 'primary' : 'secondary'} onClick={() => setTab('tasks')}>Công việc</Button>
+          <Button size="sm" role="tab" aria-selected={tab === 'videos'} variant={tab === 'videos' ? 'primary' : 'secondary'} onClick={() => setTab('videos')}>Số liệu theo video (tùy chọn)</Button>
+        </div>
+        {tab === 'tasks' ? <MarketingTasks /> : <VideoMetrics />}
+      </div>
     </>
   )
 }

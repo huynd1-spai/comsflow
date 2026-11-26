@@ -1,74 +1,70 @@
+// "Lịch sử & giao nhận": every live order with its delivery progress, recent deliveries and the activity log.
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { OrderStatusBadge } from '../../components/production-parts'
-import { EVENT_LABEL, ORDER_STATUS_LABEL, fmtDateTime, fmtDec, type DeliveryStats, type History, type OrderStatus } from '../../components/production-model'
-import { Badge, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { OrderList } from '../../components/production-order-list'
+import { REVISION_LABEL, fmtDateTime, type Activity, type Order, type Receipt } from '../../components/production-model'
+import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
-import { fmtDate, fmtNum, fmtPct, fmtVnd } from '../../lib/format'
+import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
 
-function rateTone(v: number | null, good = 0.9, ok = 0.7): 'good' | 'bad' | 'neutral' { return v == null ? 'neutral' : v >= good ? 'good' : v < ok ? 'bad' : 'neutral' }
-
-function describe(t: History['timeline'][number]): string {
-  const d = t.data as Record<string, unknown>
-  const st = (v: unknown) => ORDER_STATUS_LABEL[v as OrderStatus] ?? String(v)
-  if (t.type === 'receipt') return `${d.order ? `Lệnh ${d.order} · ` : ''}nhận ${fmtNum(Number(d.received))}, lỗi ${fmtNum(Number(d.rejected))}`
-  if (t.action === 'status' || t.action === 'receipt' || t.action === 'receipt_void') return [d.from ? `${st(d.from)} → ${st(d.to)}` : '', d.reason ? `lý do: ${d.reason}` : ''].filter(Boolean).join(' · ')
-  if (t.action === 'amend') return 'Đổi hạn giao / ghi chú' + (d.reason ? ` · ${d.reason}` : '')
-  return ''
-}
+interface Costs { finance_visible: boolean; note: string; items: { product_code: string; qty: number; avg_cost: number; finance_cost: number | null; diff: number | null }[] }
 
 export default function ProductionHistory() {
   const { from, to } = usePeriod()
-  const q = useQuery({ queryKey: ['production', 'history', from, to], queryFn: () => get<History>('/production/history', { date_from: from, date_to: to }) })
-  const h = q.data
-  const rate = (s: DeliveryStats) => fmtPct(s.on_time_rate, 0)
+  const [params, setParams] = useSearchParams()
+  const [showCosts, setShowCosts] = useState(false)
+  const openId = params.get('order')
+  const setOpen = (id: string | null) => setParams(id ? { order: id } : {}, { replace: true })
+  const orders = useQuery({ queryKey: ['production', 'orders'], queryFn: () => get<Order[]>('/production/orders') })
+  const receipts = useQuery({ queryKey: ['production', 'receipts', from, to], queryFn: () => get<Receipt[]>('/production/receipts', { date_from: from, date_to: to }) })
+  const activity = useQuery({ queryKey: ['production', 'activity', from, to], queryFn: () => get<Activity[]>('/production/activity', { date_from: from, date_to: to }) })
+  const costs = useQuery({ queryKey: ['production', 'costs'], queryFn: () => get<Costs>('/production/cost-suggestions'), enabled: showCosts })
+
   return (
     <>
-      <PageHeader title="Lịch sử & giao nhận" subtitle={`Hiệu quả giao hàng của nhà cung cấp trong kỳ ${fmtDate(from)} – ${fmtDate(to)} (đổi kỳ ở thanh trên cùng).`} />
+      <PageHeader title="Lịch sử & giao nhận" subtitle={`Tiến độ mọi lệnh; đợt giao và nhật ký trong kỳ ${fmtDate(from)} – ${fmtDate(to)} (đổi kỳ ở thanh trên cùng).`} />
       <div className="space-y-4">
-        <ErrorBox error={q.error} onRetry={() => q.refetch()} />
-        {q.isLoading && <Spinner />}
-        {h && (
-          <>
-            <Notice tone="info">{h.note} Chỉ tính lệnh có ngày hoàn tất (nhận đủ hoặc đóng) trong kỳ; lệnh quá hạn luôn tính theo hôm nay.</Notice>
-            <section aria-label="Chỉ số giao nhận" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Giao đúng hạn" value={rate(h.overall)} tone={rateTone(h.overall.on_time_rate)} sub={`${h.overall.on_time}/${h.overall.orders_completed} lệnh hoàn tất`} />
-              <Stat label="Trễ trung bình" value={h.overall.avg_delay_days == null ? '—' : `${fmtDec(h.overall.avg_delay_days)} ngày`} sub="Tính trên mọi lệnh hoàn tất (đúng hạn = 0)" />
-              <Stat label="Tỷ lệ đáp ứng" value={fmtPct(h.overall.fill_rate, 0)} tone={rateTone(h.overall.fill_rate, 0.95, 0.85)} sub="Hàng nhận ÷ hàng đặt" />
-              <Stat label="Lệnh quá hạn" value={h.overall.overdue_open} tone={h.overall.overdue_open ? 'bad' : 'neutral'} sub="Đang mở, đã quá hạn giao" />
-            </section>
+        <ErrorBox error={orders.error} onRetry={() => orders.refetch()} />
+        {orders.isLoading && <Spinner />}
+        {orders.data && <OrderList orders={orders.data} mode="history" openId={openId} onOpen={setOpen} />}
 
-            <Card title="Lệnh đang mở và quá hạn giao" padded={false}>
-              {h.overdue.length === 0 ? <div className="p-4"><Empty>Không có lệnh nào quá hạn.</Empty></div> : (
-                <Table head={[{ label: 'Lệnh' }, { label: 'Nhà cung cấp' }, { label: 'Hạn giao' }, { label: 'Trễ', right: true }, { label: 'Còn thiếu', right: true }, { label: 'Giá trị còn thiếu', right: true }, { label: 'Trạng thái' }]}>
-                  {h.overdue.map((o) => <tr key={o.id}><Td><Link to="/production/orders" className="font-medium text-brand-700 hover:underline">{o.number}</Link></Td><Td>{o.supplier_name ?? '—'}</Td><Td>{fmtDate(o.due_date)}</Td>
-                    <Td right className="text-rose-600">{o.days_overdue} ngày</Td><Td right>{fmtNum(o.qty_remaining)}</Td><Td right>{fmtVnd(o.value_remaining)}</Td><Td><OrderStatusBadge status={o.status} /></Td></tr>)}
+        <Card title="Đợt giao trong kỳ" padded={false}>
+          <ErrorBox error={receipts.error} />
+          {receipts.data && (receipts.data.length === 0 ? <div className="p-4"><Empty>Chưa có đợt giao nào trong kỳ.</Empty></div> : (
+            <Table head={[{ label: 'Phiếu' }, { label: 'Ngày nhận' }, { label: 'Lệnh' }, { label: 'Xưởng (lúc nhận)' }, { label: 'Số lượng', right: true }, { label: 'Người ghi nhận' }, { label: 'Ghi chú' }]}>
+              {receipts.data.map((r) => (
+                <tr key={r.id}><Td><b>{r.number}</b> {r.void && <Badge tone="red">Đã đảo</Badge>}</Td><Td>{fmtDate(r.date)}</Td>
+                  <Td><button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setOpen(r.order_id)}>{r.order_code}</button></Td>
+                  <Td>{r.supplier}</Td><Td right className={r.void ? 'line-through' : ''}>{fmtNum(r.total)}</Td><Td>{r.actor}</Td><Td className="max-w-xs text-xs text-ink-500">{r.note}</Td></tr>
+              ))}
+            </Table>
+          ))}
+        </Card>
+
+        <Card title="Nhật ký thao tác trong kỳ" padded={false}>
+          <ErrorBox error={activity.error} />
+          {activity.data && (activity.data.length === 0 ? <div className="p-4"><Empty>Không có thao tác nào trong kỳ.</Empty></div> : (
+            <ul className="max-h-96 divide-y divide-ink-100 overflow-y-auto text-sm">
+              {activity.data.map((a) => <li key={a.id} className="px-4 py-2"><b>{REVISION_LABEL[a.action] ?? a.action}</b> <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setOpen(a.order_id)}>{a.code}</button> <span className="text-ink-500">· {a.actor} · {fmtDateTime(a.at)}{a.reason && ` · ${a.reason}`}</span></li>)}
+            </ul>
+          ))}
+        </Card>
+
+        <Card title="Giá nhập (tùy chọn)" actions={<Button size="sm" variant="secondary" aria-expanded={showCosts} onClick={() => setShowCosts(!showCosts)}>{showCosts ? 'Ẩn' : 'Xem'}</Button>}>
+          {!showCosts && <p className="text-sm text-ink-500">Chỉ dùng khi lệnh có nhập đơn giá. Không ảnh hưởng quy trình đặt và nhận hàng.</p>}
+          {showCosts && costs.data && (
+            <div className="space-y-2">
+              <p className="text-sm text-ink-500">{costs.data.note}</p>
+              {costs.data.items.length === 0 ? <Empty>Chưa có đợt giao nào có đơn giá.</Empty> : (
+                <Table head={[{ label: 'Mã' }, { label: 'SL có giá', right: true }, { label: 'Giá nhập bình quân', right: true }, { label: 'Giá vốn Tài chính', right: true }, { label: 'Chênh lệch', right: true }]}>
+                  {costs.data.items.map((c) => <tr key={c.product_code}><Td>{c.product_code}</Td><Td right>{fmtNum(c.qty)}</Td><Td right>{fmtVnd(c.avg_cost)}</Td><Td right>{c.finance_cost != null ? fmtVnd(c.finance_cost) : costs.data!.finance_visible ? 'Chưa có' : 'Ẩn theo quyền'}</Td><Td right>{c.diff == null ? '—' : fmtVnd(c.diff)}</Td></tr>)}
                 </Table>
               )}
-            </Card>
-
-            <Card title="Bảng điểm nhà cung cấp" padded={false}>
-              {h.suppliers.length === 0 ? <div className="p-4"><Empty>Chưa có lệnh nào hoàn tất hoặc đang mở trong kỳ.</Empty></div> : (
-                <Table head={[{ label: 'Nhà cung cấp' }, { label: 'Hoàn tất', right: true }, { label: 'Đúng hạn', right: true }, { label: 'Trễ TB (ngày)', right: true }, { label: 'Đáp ứng', right: true }, { label: 'Đang mở', right: true }, { label: 'Quá hạn', right: true }]}>
-                  {h.suppliers.map((s) => <tr key={s.supplier_id ?? 'none'}><Td className="font-medium">{s.supplier_name}</Td><Td right>{s.orders_completed}</Td>
-                    <Td right className={s.on_time_rate != null && s.on_time_rate < 0.7 ? 'text-rose-600' : ''}>{rate(s)}</Td><Td right>{s.avg_delay_days == null ? '—' : fmtDec(s.avg_delay_days)}</Td>
-                    <Td right>{fmtPct(s.fill_rate, 0)}</Td><Td right>{s.orders_open}</Td><Td right>{s.overdue_open ? <Badge tone="red">{s.overdue_open}</Badge> : 0}</Td></tr>)}
-                </Table>
-              )}
-            </Card>
-
-            <Card title="Dòng thời gian lệnh & phiếu nhập" padded={false}>
-              {h.timeline.length === 0 ? <div className="p-4"><Empty>Không có hoạt động nào trong kỳ.</Empty></div> : (
-                <Table head={[{ label: 'Thời điểm' }, { label: 'Loại' }, { label: 'Số' }, { label: 'Nhà cung cấp' }, { label: 'Chi tiết' }]}>
-                  {h.timeline.map((t, i) => <tr key={`${t.ref_id}-${i}`}><Td className="whitespace-nowrap">{fmtDateTime(t.at)}</Td>
-                    <Td>{t.type === 'receipt' ? <Badge tone={t.action === 'receipt' ? 'green' : 'red'}>{t.action === 'receipt' ? 'Phiếu nhập' : 'Hủy phiếu nhập'}</Badge> : <Badge tone="blue">{EVENT_LABEL[t.action] ?? t.action}</Badge>}</Td>
-                    <Td className="font-medium">{t.number}</Td><Td>{t.supplier_name ?? '—'}</Td><Td className="text-ink-500">{describe(t)}</Td></tr>)}
-                </Table>
-              )}
-            </Card>
-          </>
-        )}
+            </div>
+          )}
+        </Card>
       </div>
     </>
   )

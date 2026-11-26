@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { HandoverWorkspace } from '../../components/wms-handover'
-import { CarrierSelect, HandoverStatusBadge, MutationError, ReadOnlyNotice, WarehouseSelect, useWmsAccess } from '../../components/wms-ui'
+import { CarrierSelect, HandoverStatusBadge, MutationError, OfficeOnly, ReadOnlyNotice, WarehouseSelect, useWmsAccess } from '../../components/wms-ui'
 import { HANDOVER_NAME, fmtDateTime, type Handover } from '../../components/wms-model'
 import { post, get } from '../../lib/api'
 import { fmtNum } from '../../lib/format'
@@ -12,8 +12,12 @@ import { fmtNum } from '../../lib/format'
 const PAGE = 50
 
 export default function WmsHandovers() {
+  return <OfficeOnly><HandoversPage /></OfficeOnly>
+}
+
+function HandoversPage() {
   const qc = useQueryClient()
-  const { canWrite } = useWmsAccess()
+  const { canManage: canWrite } = useWmsAccess()
   const [params, setParams] = useSearchParams()
   const id = params.get('id')
   const [status, setStatus] = useState('')

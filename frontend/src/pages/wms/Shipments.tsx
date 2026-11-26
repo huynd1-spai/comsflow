@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
 import {
-  CarrierSelect, OrderCell, ReadOnlyNotice, ShipmentDrawer, ShipmentFormModal, ShipmentStatusBadge, WarehouseSelect, useWmsAccess,
+  CarrierSelect, OfficeOnly, OrderCell, ReadOnlyNotice, ShipmentDrawer, ShipmentFormModal, ShipmentStateBadge, WarehouseSelect, useWmsAccess,
 } from '../../components/wms-ui'
-import { STATUS_NAME, STATUS_ORDER, downloadText, exportShipmentsCsv, fmtDateTime, localToday, type ShipmentStatus, type ShipmentsPage } from '../../components/wms-model'
+import { STATUS_FILTERS, STATUS_NAME, STATUS_ORDER, downloadText, exportShipmentsCsv, fmtDateTime, localToday, type ShipmentsPage } from '../../components/wms-model'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
@@ -14,10 +14,14 @@ import { fmtDate, fmtNum } from '../../lib/format'
 const PAGE = 50
 
 export default function WmsShipments() {
+  return <OfficeOnly><ShipmentsList /></OfficeOnly>
+}
+
+function ShipmentsList() {
   const { from, to } = usePeriod()
-  const { canWrite } = useWmsAccess()
+  const { canManage: canWrite } = useWmsAccess()
   const [params, setParams] = useSearchParams()
-  const [statuses, setStatuses] = useState<ShipmentStatus[]>([])
+  const [statuses, setStatuses] = useState<string[]>([])
   const [carrier, setCarrier] = useState('')
   const [warehouse, setWarehouse] = useState('')
   const [unlinked, setUnlinked] = useState(false)
@@ -51,7 +55,7 @@ export default function WmsShipments() {
   const total = data?.total ?? 0
   const filtered = !!(statusParam || carrier || warehouse || q || unlinked)
   const go = (o: number) => setPageState({ key: filterKey, offset: o })
-  const toggle = (s: ShipmentStatus) => setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]))
+  const toggle = (s: string) => setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]))
 
   async function doExport() {
     setExporting(true)
@@ -67,7 +71,7 @@ export default function WmsShipments() {
     <>
       <PageHeader
         title="Danh sách vận đơn"
-        subtitle="Mọi vận đơn: tạo tay, nhập từ file, hoặc tạo khi quét. Bấm vào một dòng để xem chi tiết và lịch sử quét."
+        subtitle="Mọi vận đơn: nhập từ tem PDF, file đơn hàng, danh sách rút gọn hoặc tạo tay. Bấm vào một dòng để xem sản phẩm, lịch sử quét và điều chỉnh."
         actions={(
           <>
             <Button variant="secondary" loading={exporting} disabled={!total} onClick={doExport}><Download className="h-4 w-4" />Xuất CSV (theo bộ lọc)</Button>
@@ -88,9 +92,9 @@ export default function WmsShipments() {
               <div role="group" aria-labelledby="wms-status-filter" className="flex flex-wrap gap-2">
                 <button type="button" aria-pressed={statuses.length === 0} onClick={() => setStatuses([])}
                   className={`rounded-full border px-3 py-1 text-sm ${statuses.length === 0 ? 'border-brand-500 bg-brand-50 font-medium text-brand-700' : 'border-ink-100 bg-white text-ink-700 hover:bg-ink-50'}`}>Tất cả</button>
-                {STATUS_ORDER.map((s) => (
-                  <button key={s} type="button" aria-pressed={statuses.includes(s)} onClick={() => toggle(s)}
-                    className={`rounded-full border px-3 py-1 text-sm ${statuses.includes(s) ? 'border-brand-500 bg-brand-50 font-medium text-brand-700' : 'border-ink-100 bg-white text-ink-700 hover:bg-ink-50'}`}>{STATUS_NAME[s]}</button>
+                {STATUS_FILTERS.map((f) => (
+                  <button key={f.id} type="button" aria-pressed={statuses.includes(f.id)} onClick={() => toggle(f.id)}
+                    className={`rounded-full border px-3 py-1 text-sm ${statuses.includes(f.id) ? 'border-brand-500 bg-brand-50 font-medium text-brand-700' : 'border-ink-100 bg-white text-ink-700 hover:bg-ink-50'}`}>{f.name}</button>
                 ))}
               </div>
             </div>
@@ -115,7 +119,7 @@ export default function WmsShipments() {
           <div className="p-4">
             {list.isLoading && <Spinner />}
             <ErrorBox error={list.error} onRetry={() => list.refetch()} />
-            {data && data.items.length === 0 && <Empty>{filtered ? 'Không có vận đơn nào khớp bộ lọc.' : 'Chưa có vận đơn trong kỳ này. Quét mã vận đơn, thêm tay hoặc nhập từ file ở trang "Nhập dữ liệu".'}</Empty>}
+            {data && data.items.length === 0 && <Empty>{filtered ? 'Không có vận đơn nào khớp bộ lọc.' : 'Chưa có vận đơn trong kỳ này. Nhập file nguồn ở trang "Nhập dữ liệu" hoặc thêm tay.'}</Empty>}
             {data && data.items.length > 0 && (
               <div className={list.isPlaceholderData ? 'opacity-60 transition' : 'transition'} aria-busy={list.isPlaceholderData}>
                 <Table head={[{ label: 'Mã vận đơn' }, { label: 'ĐVVC' }, { label: 'Đơn hàng' }, { label: 'Kho' }, { label: 'Trạng thái' }, { label: 'Quét lúc' }, { label: 'Người quét' }, { label: 'Phiếu BG' }]}>
@@ -127,7 +131,7 @@ export default function WmsShipments() {
                       <Td>{s.carrier_name || '—'}</Td>
                       <Td><OrderCell s={s} /></Td>
                       <Td>{s.warehouse_name || '—'}</Td>
-                      <Td><ShipmentStatusBadge status={s.status} /></Td>
+                      <Td><ShipmentStateBadge state={s.state} /></Td>
                       <Td className="num whitespace-nowrap">{fmtDateTime(s.scanned_at)}</Td>
                       <Td>{s.scanned_by_name || '—'}</Td>
                       <Td className="whitespace-nowrap">{s.handover_number || '—'}</Td>

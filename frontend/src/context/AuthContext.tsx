@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { get, post, session } from '../lib/api'
+import { TOKEN_STORAGE_KEY, get, post, session } from '../lib/api'
 import type { Me, Workspace } from '../lib/types'
 
 interface AuthState {
@@ -41,6 +41,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const h = () => { setMe(null) }
     window.addEventListener('comsflow:unauthorized', h)
     return () => window.removeEventListener('comsflow:unauthorized', h)
+  }, [])
+
+  useEffect(() => {
+    // Sign-in is shared by all tabs. When another tab logs out or signs in as someone else, reload so no stale user data stays on screen.
+    const h = (e: StorageEvent) => { if (e.key === TOKEN_STORAGE_KEY || e.key === null) window.location.reload() }
+    window.addEventListener('storage', h)
+    return () => window.removeEventListener('storage', h)
   }, [])
 
   const value = useMemo<AuthState>(() => ({

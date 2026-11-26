@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts'
 import { Link } from 'react-router-dom'
 import { fmtRoi, type Overview as OverviewData, type PerfGroup } from '../../components/marketing-model'
 import { DataNote } from '../../components/marketing-ui'
-import { Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { MarketingDashboard } from '../../components/marketing-dashboard'
+import { Button, Card, Empty, ErrorBox, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtNum, fmtPct, fmtVnd } from '../../lib/format'
@@ -25,7 +27,8 @@ function Ranking({ title, rows, empty, metric }: { title: string; rows: PerfGrou
   )
 }
 
-export default function Overview() {
+/** Optional extra: numbers from per-video content and cash payments in the period of the top bar. */
+function VideoPerformance() {
   const { from, to } = usePeriod()
   const q = useQuery({ queryKey: ['marketing', 'overview', from, to], queryFn: () => get<OverviewData>('/marketing/reports/overview', { date_from: from, date_to: to }) })
   const d = q.data
@@ -35,19 +38,19 @@ export default function Overview() {
 
   return (
     <>
-      <PageHeader title="Tổng quan & hiệu quả" subtitle="Hiệu quả KOC trong kỳ đang chọn: chi phí thực chi, GMV từ dữ liệu nhập, ROI, công nợ và xếp hạng." />
+      <div className="mb-3"><PeriodPicker /></div>
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && k && (
         <div className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Stat label="Chiến dịch đang chạy" value={String(k.active_campaigns)} sub={<Link to="/marketing/campaigns" className="underline">Xem chiến dịch</Link>} />
-            <Stat label="Chi phí Marketing đã chi" value={fmtVnd(k.spend)} sub="Thanh toán đã trả trong kỳ (trừ hoàn lại)" />
-            <Stat label="GMV từ KOC" value={fmtVnd(k.gmv)} sub={`${fmtNum(k.orders)} đơn · từ dữ liệu nhập / nhập tay`} />
-            <Stat label="ROI (GMV / chi phí)" value={fmtRoi(k.roi)} tone={k.roi == null ? undefined : k.roi >= 1 ? 'good' : 'bad'} sub={k.cpo != null ? `CPO ${fmtVnd(k.cpo)} / đơn` : 'Chưa tính được (chưa chi hoặc chưa có đơn)'} />
+            <Stat label="Chi phí đã trả" value={fmtVnd(k.spend)} sub="Thanh toán đã trả trong kỳ (trừ hoàn lại)" />
+            <Stat label="GMV theo video" value={fmtVnd(k.gmv)} sub={`${fmtNum(k.orders)} đơn · từ dữ liệu nhập / nhập tay`} />
+            <Stat label="ROI video (GMV / đã trả)" value={fmtRoi(k.roi)} tone={k.roi == null ? undefined : k.roi >= 1 ? 'good' : 'bad'} sub={k.cpo != null ? `CPO ${fmtVnd(k.cpo)} / đơn` : 'Chưa tính được (chưa chi hoặc chưa có đơn)'} />
             <Stat label="Công nợ KOC còn phải trả" value={fmtVnd(k.outstanding_payables)} sub={<Link to="/marketing/payments" className="underline">Đối soát</Link>} />
             <Stat label="Khoản quá hạn" value={String(k.overdue_payments)} tone={k.overdue_payments ? 'bad' : 'good'} sub={k.overdue_payments ? fmtVnd(k.overdue_amount) : 'Không có khoản quá hạn'} />
-            <Stat label="Booking giao đúng hạn" value={k.on_time_rate == null ? '—' : fmtPct(k.on_time_rate, 0)} sub={k.on_time_total ? `${k.on_time}/${k.on_time_total} booking có hạn giao trong kỳ` : 'Chưa có booking giao trong kỳ'} />
+            <Stat label="Booking hoàn thành đúng hạn" value={k.on_time_rate == null ? '—' : fmtPct(k.on_time_rate, 0)} sub={k.on_time_total ? `${k.on_time}/${k.on_time_total} booking có hạn giao trong kỳ` : 'Chưa có booking giao trong kỳ'} />
             <Stat label="Nội dung được tính" value={fmtNum(d.data_basis.content_counted)} sub={`${d.data_basis.from_import} từ file đã nhập · ${d.data_basis.manual} nhập tay`} />
           </div>
           <DataNote>{d.data_basis.note} ROI theo kỳ: chi phí tính theo ngày trả, GMV tính theo ngày đăng, nên một kỳ ngắn có thể lệch nhau.</DataNote>
@@ -92,6 +95,22 @@ export default function Overview() {
           </Card>
         </div>
       )}
+    </>
+  )
+}
+
+export default function Overview() {
+  const [tab, setTab] = useState<'hub' | 'video'>('hub')
+  return (
+    <>
+      <PageHeader title="Tổng quan & hiệu quả" subtitle="KOC, đơn hàng mẫu và GMV Affiliate theo kỳ báo cáo." />
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Chế độ xem">
+          <Button size="sm" role="tab" aria-selected={tab === 'hub'} variant={tab === 'hub' ? 'primary' : 'secondary'} onClick={() => setTab('hub')}>Điều hành KOC</Button>
+          <Button size="sm" role="tab" aria-selected={tab === 'video'} variant={tab === 'video' ? 'primary' : 'secondary'} onClick={() => setTab('video')}>Hiệu quả theo video và thanh toán (tùy chọn)</Button>
+        </div>
+        {tab === 'hub' ? <MarketingDashboard /> : <VideoPerformance />}
+      </div>
     </>
   )
 }

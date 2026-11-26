@@ -1,32 +1,121 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+// Order editor: one row per code + colour, S/M/L/XL columns. New codes/colours can be typed right here;
+// the new SKUs are only saved together with the order.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
-import { Button, ErrorBox, Field, Modal } from './ui'
-import { addDays, toInt, today, useLookups } from './production-parts'
-import type { OrderInput, ProductionOrder } from './production-model'
-import { ApiError, post, put } from '../lib/api'
-import { fmtVnd } from '../lib/format'
+import { useMemo, useState } from 'react'
+import { ApiError, get, post, put } from '../lib/api'
+import { fmtNum, fmtVnd } from '../lib/format'
+import {
+  GOODS_TYPES, PRIORITIES, SIZES, STATUSES, type ForecastTable, type Order, type Priority, type QuickLine, type Size,
+} from './production-model'
+import { ProductThumb, useLookups } from './production-parts'
+import { Button, ErrorBox, Field, Modal, Notice } from './ui'
 
-interface Row { product_code: string; variation: string; qty: string; cost: string; note: string }
-const blank = (): Row => ({ product_code: '', variation: '', qty: '', cost: '0', note: '' })
+interface Cell { lineId: number | null; variantId: number | null; qty: string; received: number; ordered: number; cost: number | null }
+interface Group { key: string; sku: string; color: string; priority: Priority; goods: string; cells: Partial<Record<Size, Cell>> }
 
-/** Create / edit a DRAFT production order. Issued orders cannot be edited here (they only accept 'Điều chỉnh'). */
-export function OrderFormModal({ order, onClose, onSaved }: { order: ProductionOrder | null; onClose: () => void; onSaved: (o: ProductionOrder, created: boolean) => void }) {
+const groupKey = (sku: string, color: string) => `${sku.trim().toUpperCase()}\u0000${color.trim().toLowerCase()}`
+const blankCell = (): Cell => ({ lineId: null, variantId: null, qty: '', received: 0, ordered: 0, cost: null })
+const highest = (a: Priority, b: Priority) => (PRIORITIES.indexOf(a) >= PRIORITIES.indexOf(b) ? a : b)
+const goodsOf = (a: string, b: string) => (a === b ? a : '__mixed__')
+
+/** ISO instant <-> the Vietnam-time value of a datetime-local input. */
+const toVnInput = (iso: string) => new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString().slice(0, 16)
+const fromVnInput = (v: string) => `${v}:00+07:00`
+
+function initialGroups(order: Order | null, quick: QuickLine[]): Group[] {
+  const groups = new Map<string, Group>()
+  const put_ = (sku: string, color: string, size: Size, cell: Cell, priority: Priority, goods: string) => {
+    const key = groupKey(sku, color)
+    const g = groups.get(key)
+    if (!g) groups.set(key, { key, sku, color, priority, goods, cells: { [size]: cell } })
+    else { g.cells[size] = cell; g.priority = highest(g.priority, priority); g.goods = goodsOf(g.goods, goods) }
+  }
+  if (order) {
+    for (const l of order.lines) put_(l.sku, l.color, l.size as Size, { lineId: l.id, variantId: l.variant_id, qty: String(l.qty), received: l.received, ordered: l.qty, cost: l.unit_cost || null }, l.priority, l.goods_type ?? '')
+  } else {
+    for (const l of quick) put_(l.sku, l.color, l.size, { ...blankCell(), variantId: l.variant_id, qty: String(l.qty) }, l.priority, l.goods_type ?? '')
+  }
+  return [...groups.values()]
+}
+
+export function OrderFormModal({ order, quick = [], onClose, onSaved }:
+  { order: Order | null; quick?: QuickLine[]; onClose: () => void; onSaved: (o: Order, created: boolean) => void }) {
   const qc = useQueryClient()
   const lk = useLookups()
-  const [supplier, setSupplier] = useState(order?.supplier_partner_id ?? '')
-  const [warehouse, setWarehouse] = useState(order?.warehouse_id ? String(order.warehouse_id) : '')
-  const [start, setStart] = useState(order?.planned_start ?? today())
-  const [due, setDue] = useState(order?.due_date ?? addDays(today(), 14))
-  const [note, setNote] = useState(order?.note ?? '')
-  const [rows, setRows] = useState<Row[]>(order ? order.lines.map((l) => ({ product_code: l.product_code, variation: l.variation, qty: String(l.qty_ordered), cost: String(l.unit_cost), note: l.note })) : [blank()])
-  const [localErr, setLocalErr] = useState<string[]>([])
+  const table = useQuery({ queryKey: ['production', 'forecast'], queryFn: () => get<ForecastTable>('/production/forecast') })
+  const catalogue = useMemo(() => table.data?.items ?? [], [table.data])
+  const [code, setCode] = useState(order?.code ?? '')
+  const [orderedAt, setOrderedAt] = useState(toVnInput(order?.ordered_at ?? new Date().toISOString()))
+  const [supplier, setSupplier] = useState(order?.supplier ?? '')
+  const [delivery, setDelivery] = useState(order?.delivery ?? '')
+  const [requestedBy, setRequestedBy] = useState(order?.requested_by ?? '')
+  const [status, setStatus] = useState(order?.status ?? 'Nháp')
+  const [notes, setNotes] = useState(order?.notes ?? '')
+  const [groups, setGroups] = useState<Group[]>(() => initialGroups(order, quick))
+  const [reason, setReason] = useState('')
+  const [reopen, setReopen] = useState(false)
+  const [showCost, setShowCost] = useState(false)
+  const [addCode, setAddCode] = useState('')
+  const [addColors, setAddColors] = useState('')
+  const [addQty, setAddQty] = useState<Record<Size, string>>({ S: '', M: '', L: '', XL: '' })
+  const [addPriority, setAddPriority] = useState<Priority>('THƯỜNG')
+  const [errors, setErrors] = useState<string[]>([])
 
-  const parsed = rows.map((r) => ({ ...r, q: toInt(r.qty), c: toInt(r.cost || '0') }))
-  const total = parsed.reduce((a, r) => a + (Number.isFinite(r.q) && Number.isFinite(r.c) ? r.q * r.c : 0), 0)
+  const requester = requestedBy || (order ? '' : lk.data?.user_name ?? '')
+  const frozen = !!order?.cancelled && !reopen
+  const codes = [...new Set(catalogue.map((v) => v.product_code))]
+  const knownColors = [...new Set(catalogue.filter((v) => v.product_code === addCode.trim().toUpperCase()).map((v) => v.color))]
+  const find = (sku: string, color: string, size: Size) => catalogue.find((v) => v.product_code === sku.toUpperCase() && v.color.toLowerCase() === color.toLowerCase() && v.size === size)
+
+  const patchGroup = (key: string, p: Partial<Group>) => setGroups((gs) => gs.map((g) => (g.key === key ? { ...g, ...p } : g)))
+  const setQty = (g: Group, size: Size, qty: string) => patchGroup(g.key, { cells: { ...g.cells, [size]: { ...(g.cells[size] ?? blankCell()), qty } } })
+  const total = (size?: Size) => groups.reduce((n, g) => n + SIZES.filter((s) => !size || s === size).reduce((m, s) => m + (Number(g.cells[s]?.qty) || 0), 0), 0)
+  const value = groups.reduce((n, g) => n + SIZES.reduce((m, s) => m + (Number(g.cells[s]?.qty) || 0) * (g.cells[s]?.cost ?? 0), 0), 0)
+
+  function add() {
+    const sku = addCode.trim().toUpperCase()
+    const colors = [...new Map(addColors.split('\n').map((c) => c.trim()).filter(Boolean).map((c) => [c.toLowerCase(), c])).values()]
+    const quantities = SIZES.filter((s) => addQty[s].trim() !== '' && addQty[s].trim() !== '0')
+    if (!sku || !colors.length) return setErrors(['Nhập mã và ít nhất một màu (mỗi màu một dòng).'])
+    if (!quantities.length || quantities.some((s) => !/^\d+$/.test(addQty[s].trim()))) return setErrors(['Nhập số lượng nguyên cho ít nhất một size.'])
+    setErrors([])
+    setGroups((current) => {
+      const next = current.map((g) => ({ ...g, cells: { ...g.cells } }))
+      for (const raw of colors) {
+        const existing = catalogue.find((v) => v.product_code === sku && v.color.toLowerCase() === raw.toLowerCase())
+        const color = existing?.color ?? raw
+        let g = next.find((x) => x.key === groupKey(sku, color))
+        if (!g) { g = { key: groupKey(sku, color), sku, color, priority: addPriority, goods: catalogue.find((v) => v.product_code === sku)?.goods_type ?? '', cells: {} }; next.push(g) }
+        else g.priority = highest(g.priority, addPriority)
+        for (const s of quantities) {
+          const cell = g.cells[s] ?? blankCell()
+          g.cells[s] = { ...cell, qty: String((Number(cell.qty) || 0) + Number(addQty[s])) }
+        }
+      }
+      return next
+    })
+    setAddQty({ S: '', M: '', L: '', XL: '' })
+    setAddColors('')
+  }
 
   const save = useMutation({
-    mutationFn: (body: OrderInput) => (order ? put<ProductionOrder>(`/production/orders/${order.id}`, { ...body, version: order.version }) : post<ProductionOrder>('/production/orders', body)),
+    mutationFn: () => {
+      const lines = groups.flatMap((g) => SIZES.flatMap((s) => {
+        const c = g.cells[s]
+        const qty = Number(c?.qty) || 0
+        if (!c || (qty === 0 && c.received === 0)) return []
+        const variantId = c.variantId ?? find(g.sku, g.color, s)?.id ?? null
+        return [{
+          id: c.lineId, variant_id: variantId, sku: g.sku, color: g.color, size: s, qty, priority: g.priority,
+          // a row whose sizes differ keeps each saved value (field omitted)
+          ...(g.goods === '__mixed__' ? {} : { goods_type: g.goods || null }),
+          ...(c.cost != null ? { unit_cost: c.cost } : {}),
+        }]
+      }))
+      const body = { code: code.trim() || null, ordered_at: fromVnInput(orderedAt), supplier, delivery: delivery || null, requested_by: requester, notes, status, lines }
+      return order ? put<Order>(`/production/orders/${order.id}`, { version: order.version, reason, reopen, order: body }) : post<Order>('/production/orders', body)
+    },
     onSuccess: (o) => { void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(o, !order) },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
@@ -34,63 +123,98 @@ export function OrderFormModal({ order, onClose, onSaved }: { order: ProductionO
   function submit(ev: React.FormEvent) {
     ev.preventDefault()
     const errs: string[] = []
-    parsed.forEach((r, i) => {
-      if (!r.product_code.trim()) errs.push(`Dòng ${i + 1}: chọn hoặc nhập mã sản phẩm.`)
-      if (!Number.isFinite(r.q) || r.q < 1) errs.push(`Dòng ${i + 1}: số lượng phải là số nguyên từ 1.`)
-      if (!Number.isFinite(r.c) || r.c < 0) errs.push(`Dòng ${i + 1}: đơn giá không hợp lệ.`)
-    })
-    if (due && start && due < start) errs.push('Hạn giao phải sau hoặc bằng ngày bắt đầu.')
-    setLocalErr(errs)
-    if (errs.length) return
-    save.mutate({
-      supplier_partner_id: supplier || null, warehouse_id: warehouse ? Number(warehouse) : null, planned_start: start || null, due_date: due || null, note,
-      lines: parsed.map((r) => ({ product_code: r.product_code.trim().toUpperCase(), variation: r.variation, qty_ordered: r.q, unit_cost: r.c, note: r.note })),
-    })
+    if (!supplier.trim()) errs.push('Nhập nhà xưởng.')
+    if (!requester.trim()) errs.push('Nhập người đặt lệnh.')
+    if (!orderedAt) errs.push('Nhập ngày giờ lập lệnh.')
+    let any = false
+    for (const g of groups) for (const s of SIZES) {
+      const c = g.cells[s]
+      if (!c || c.qty.trim() === '') continue
+      if (!/^\d+$/.test(c.qty.trim()) || Number(c.qty) > 1_000_000) errs.push(`${g.sku} ${g.color} ${s}: số lượng phải là số nguyên đến 1.000.000.`)
+      else if (c.received > 0 && Number(c.qty) < Math.min(c.ordered, c.received)) errs.push(`${g.sku} ${g.color} ${s}: không giảm dưới ${Math.min(c.ordered, c.received)} (đã nhận).`)
+      if (Number(c.qty) > 0) any = true
+    }
+    if (!any) errs.push('Lệnh cần ít nhất một mã–màu–size có số lượng lớn hơn 0.')
+    if (order && reason.trim().length < 3) errs.push('Nhập lý do chỉnh sửa (ít nhất 3 ký tự).')
+    setErrors(errs)
+    if (!errs.length) save.mutate()
   }
-  const set = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)))
 
   return (
-    <Modal open wide title={order ? `Sửa lệnh ${order.number}` : 'Tạo lệnh sản xuất'} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu thay đổi' : 'Lưu lệnh Nháp'}</Button></>}>
+    <Modal open wide title={order ? `Chỉnh sửa ${order.code}` : 'Lập lệnh sản xuất'} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh vào lịch sử'}</Button></>}>
       <form id="po-form" onSubmit={submit} className="space-y-4" noValidate>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Nhà cung cấp / xưởng" hint={lk.data && lk.data.suppliers.length === 0 ? 'Chưa có NCC: thêm đối tác loại NCC ở Dữ liệu gốc. Bắt buộc có NCC khi phát hành.' : 'Đối tác loại NCC trong Dữ liệu gốc.'}>
-            <select value={supplier} onChange={(e) => setSupplier(e.target.value)}>
-              <option value="">— Chưa chọn —</option>
-              {lk.data?.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
-            </select>
-          </Field>
-          <Field label="Kho nhận hàng">
-            <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
-              <option value="">— Chưa chọn —</option>
-              {lk.data?.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Ngày bắt đầu dự kiến"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
-          <Field label="Hạn giao" hint="Bắt buộc khi phát hành."><input type="date" value={due} min={start} onChange={(e) => setDue(e.target.value)} /></Field>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
+          <Field label="Ngày giờ lập lệnh (giờ Việt Nam)"><input type="datetime-local" value={orderedAt} onChange={(e) => setOrderedAt(e.target.value)} /></Field>
+          <Field label="Nhà xưởng" hint="Gõ tên mới sẽ tạo đối tác loại NCC khi lưu."><input list="po-suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={200} /></Field>
+          <Field label="Ngày yêu cầu giao"><input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
+          <Field label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
+          <Field label="Trạng thái nội bộ"><select value={status} onChange={(e) => setStatus(e.target.value)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
         </div>
-        <Field label="Ghi chú"><textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        <datalist id="po-suppliers">{lk.data?.suppliers.map((s) => <option key={s.id} value={s.name} />)}</datalist>
+        {order?.cancelled && <Notice tone="warning"><label className="flex items-center gap-2"><input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />Khôi phục phần chưa nhận trước khi sửa số lượng</label></Notice>}
 
-        <div>
-          <div className="mb-1 flex items-center justify-between"><h4 className="text-sm font-semibold">Sản phẩm đặt sản xuất</h4>
-            <Button type="button" size="sm" variant="secondary" onClick={() => setRows((r) => [...r, blank()])}><Plus className="h-4 w-4" />Thêm dòng</Button></div>
-          <datalist id="po-products">{lk.data?.products.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</datalist>
-          <div className="space-y-2">
-            {rows.map((r, i) => (
-              <div key={i} className="grid grid-cols-2 gap-2 rounded-lg border border-ink-100 p-2 sm:grid-cols-[1.2fr_1fr_0.8fr_1fr_1.2fr_auto]">
-                <label className="field block"><span>Mã sản phẩm</span><input list="po-products" value={r.product_code} onChange={(e) => set(i, { product_code: e.target.value })} aria-label={`Mã sản phẩm dòng ${i + 1}`} /></label>
-                <label className="field block"><span>Phân loại</span><input value={r.variation} onChange={(e) => set(i, { variation: e.target.value })} aria-label={`Phân loại dòng ${i + 1}`} /></label>
-                <label className="field block"><span>Số lượng</span><input inputMode="numeric" className="num text-right" value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} aria-label={`Số lượng dòng ${i + 1}`} /></label>
-                <label className="field block"><span>Đơn giá thỏa thuận</span><input inputMode="numeric" className="num text-right" value={r.cost} onChange={(e) => set(i, { cost: e.target.value })} aria-label={`Đơn giá dòng ${i + 1}`} /></label>
-                <label className="field block"><span>Ghi chú</span><input value={r.note} onChange={(e) => set(i, { note: e.target.value })} aria-label={`Ghi chú dòng ${i + 1}`} /></label>
-                <div className="flex items-end"><Button type="button" size="sm" variant="ghost" aria-label={`Xóa dòng ${i + 1}`} disabled={rows.length === 1} onClick={() => setRows((rs) => rs.filter((_, k) => k !== i))}><Trash2 className="h-4 w-4" /></Button></div>
-              </div>
-            ))}
+        <div className="overflow-x-auto rounded-lg border border-ink-100">
+          <table className="w-full min-w-[720px] text-sm">
+            <thead><tr className="border-b border-ink-100 text-xs uppercase text-ink-500">
+              {['Ảnh', 'Mã SP', 'Màu', 'Loại hàng', ...SIZES, 'Tổng', 'Ưu tiên', ''].map((h, i) => <th key={i} className="px-2 py-2 text-left">{h}</th>)}
+            </tr></thead>
+            <tbody className="divide-y divide-ink-100">
+              {groups.length === 0 && <tr><td colSpan={11} className="px-3 py-4 text-ink-500">Lệnh chưa có sản phẩm. Thêm mã / màu ở khung bên dưới.</td></tr>}
+              {groups.map((g) => {
+                const sample = catalogue.find((v) => v.product_code === g.sku && v.color.toLowerCase() === g.color.toLowerCase())
+                return (
+                  <tr key={g.key}>
+                    <td className="px-2 py-1"><ProductThumb url={sample?.photo_url} source={sample?.photo_source} label={`${g.sku} ${g.color}`} /></td>
+                    <td className="px-2 py-1 font-semibold">{g.sku}</td>
+                    <td className="px-2 py-1">{g.color}</td>
+                    <td className="px-2 py-1"><select disabled={frozen} aria-label={`Loại hàng ${g.sku} ${g.color}`} className="!w-28" value={g.goods} onChange={(e) => patchGroup(g.key, { goods: e.target.value })}>
+                      <option value="">Chưa chọn</option>{g.goods === '__mixed__' && <option value="__mixed__">Khác nhau theo size</option>}{GOODS_TYPES.map((t) => <option key={t}>{t}</option>)}</select></td>
+                    {SIZES.map((s) => (
+                      <td key={s} className="px-1 py-1 align-top">
+                        <input disabled={frozen} inputMode="numeric" className="num !w-16 text-right" aria-label={`${g.sku} ${g.color} ${s}`} value={g.cells[s]?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
+                        {!!g.cells[s]?.received && <div className="text-[11px] text-ink-500">đã nhận {fmtNum(g.cells[s]!.received)}</div>}
+                        {showCost && !!(Number(g.cells[s]?.qty) || 0) && <input disabled={frozen} inputMode="numeric" className="num mt-1 !w-16 text-right text-xs" placeholder="đơn giá" aria-label={`Đơn giá ${g.sku} ${g.color} ${s}`} value={g.cells[s]?.cost ?? ''}
+                          onChange={(e) => patchGroup(g.key, { cells: { ...g.cells, [s]: { ...g.cells[s]!, cost: e.target.value.trim() === '' ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) } } })} />}
+                      </td>
+                    ))}
+                    <td className="num px-2 py-1 font-semibold">{fmtNum(SIZES.reduce((n, s) => n + (Number(g.cells[s]?.qty) || 0), 0))}</td>
+                    <td className="px-2 py-1"><select disabled={frozen} aria-label={`Ưu tiên ${g.sku} ${g.color}`} className="!w-32" value={g.priority} onChange={(e) => patchGroup(g.key, { priority: e.target.value as Priority })}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></td>
+                    <td className="px-2 py-1"><Button type="button" size="sm" variant="ghost" aria-label={`Bỏ dòng ${g.sku} ${g.color}`} disabled={frozen || SIZES.some((s) => (g.cells[s]?.received ?? 0) > 0)} onClick={() => setGroups((gs) => gs.filter((x) => x.key !== g.key))}><Trash2 className="h-4 w-4 text-rose-600" /></Button></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            <tfoot><tr className="border-t border-ink-100 font-semibold"><td className="px-2 py-2" colSpan={4}>TỔNG CỘNG</td>{SIZES.map((s) => <td key={s} className="num px-2 py-2">{fmtNum(total(s))}</td>)}<td className="num px-2 py-2">{fmtNum(total())}</td><td colSpan={2} /></tr></tfoot>
+          </table>
+        </div>
+        {!!order && <p className="text-xs text-ink-500">Dòng đã có biên nhận giữ nguyên mã–màu–size; không giảm số đặt dưới số đã nhận và không xóa được.</p>}
+
+        <fieldset disabled={frozen} className="rounded-lg border border-dashed border-ink-300 p-3">
+          <legend className="px-1 text-sm font-semibold">Thêm sản phẩm vào lệnh</legend>
+          <datalist id="po-codes">{codes.map((c) => <option key={c} value={c} />)}</datalist>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Mã sản phẩm (đã có hoặc mới)"><input list="po-codes" value={addCode} onChange={(e) => setAddCode(e.target.value)} placeholder="MIU66" maxLength={90} /></Field>
+            <Field label="Màu / phối màu — mỗi màu một dòng"><textarea rows={2} value={addColors} onChange={(e) => setAddColors(e.target.value)} /></Field>
+            <Field label="Ưu tiên"><select value={addPriority} onChange={(e) => setAddPriority(e.target.value as Priority)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></Field>
           </div>
-          <div className="mt-2 text-right text-sm">Giá trị đặt hàng: <b className="num">{fmtVnd(total)}</b></div>
-        </div>
+          {knownColors.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{knownColors.map((c) => <Button key={c} type="button" size="sm" variant="ghost" onClick={() => setAddColors((v) => (v.split('\n').map((x) => x.trim()).includes(c) ? v : `${v.trim()}\n${c}`.trim()))}>+ {c}</Button>)}</div>}
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className="num !w-20 text-right" value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
+            <Button type="button" variant="secondary" onClick={add}><Plus className="h-4 w-4" />Thêm các màu đã chọn</Button>
+          </div>
+          <p className="mt-1 text-xs text-ink-500">SKU mới chỉ được ghi vào danh mục khi lưu lệnh thành công; mặc định "Mở bán" và chưa nhập tồn.</p>
+        </fieldset>
 
-        {localErr.length > 0 && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><ul className="list-disc pl-5">{localErr.map((e) => <li key={e}>{e}</li>)}</ul></div>}
+        <Field label="Ghi chú gửi xưởng"><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={3000} /></Field>
+        {order && <Field label="Lý do chỉnh sửa (bắt buộc)"><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={450} /></Field>}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <label className="flex items-center gap-2 text-ink-500"><input type="checkbox" checked={showCost} onChange={(e) => setShowCost(e.target.checked)} />Nhập đơn giá (tùy chọn)</label>
+          {showCost && value > 0 && <span>Giá trị theo đơn giá đã nhập: <b className="num">{fmtVnd(value)}</b></span>}
+        </div>
+        <Notice tone="info">Lưu lệnh giữ đúng trạng thái đã chọn. Ứng dụng không gửi email hay tin nhắn cho xưởng.</Notice>
+        {errors.length > 0 && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><ul className="list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
         <ErrorBox error={save.error} />
       </form>
     </Modal>

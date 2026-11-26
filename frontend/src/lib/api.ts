@@ -4,9 +4,15 @@ const WS_KEY = 'comsflow.workspace'
 export const session = {
   get token() { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } },
   set token(v: string | null) { try { v ? localStorage.setItem(TOKEN_KEY, v) : localStorage.removeItem(TOKEN_KEY) } catch { /* private mode */ } },
-  get workspace() { try { return localStorage.getItem(WS_KEY) } catch { return null } },
-  set workspace(v: string | null) { try { v ? localStorage.setItem(WS_KEY, v) : localStorage.removeItem(WS_KEY) } catch { /* private mode */ } },
+  /** Per tab (sessionStorage) so switching workspace in one tab never redirects another tab's requests; localStorage only seeds new tabs. */
+  get workspace() { try { return sessionStorage.getItem(WS_KEY) ?? localStorage.getItem(WS_KEY) } catch { return null } },
+  set workspace(v: string | null) {
+    try {
+      if (v) { sessionStorage.setItem(WS_KEY, v); localStorage.setItem(WS_KEY, v) } else { sessionStorage.removeItem(WS_KEY); localStorage.removeItem(WS_KEY) }
+    } catch { /* private mode */ }
+  },
 }
+export const TOKEN_STORAGE_KEY = TOKEN_KEY
 
 export class ApiError extends Error {
   status: number
