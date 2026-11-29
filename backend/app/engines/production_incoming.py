@@ -73,7 +73,8 @@ def allocate(form: dict, orders: list[dict]) -> dict[str, Any]:
         before = max(0, left_on(i))
         allocations.append({"row_id": r["id"], "order_id": o["id"], "code": o["code"], "supplier": o["supplier"], "line_id": i["id"],
                             "variant_id": i["variant_id"], "sku": i["sku"], "color": i["color"], "size": i["size"], "qty": qty,
-                            "pending_before": before, "pending_after": max(0, before - qty), "excess": max(0, qty - before)})
+                            "pending_before": before, "pending_after": max(0, before - qty), "excess": max(0, qty - before),
+                            "standard": i.get("standard") or "", "standard_label": i.get("standard_label") or ""})
         reserved[i["id"]] = reserved.get(i["id"], 0) + qty
 
     def missing(r: dict, qty: int, reason: str, can_record: bool = True) -> None:
@@ -93,6 +94,13 @@ def allocate(form: dict, orders: list[dict]) -> dict[str, Any]:
         pending = [o for o in candidates if left_on(_matching(o, r)) > 0]
         if not supplier and len({o["supplier"] for o in pending}) > 1:
             missing(r, r["qty"], "SKU có lệnh ở nhiều xưởng. Chọn Nhà xưởng trả hàng trước khi tự động cộng dồn.", False)
+            continue
+        # standard-version guard: the same SKU produced against different locked samples is never merged by guessing
+        versions = {_matching(o, r).get("standard") or "" for o in pending}
+        if len(versions) > 1 and not (r.get("split_by_standard") or form.get("split_by_standard")):
+            names = sorted({_matching(o, r).get("standard_label") or "chưa có chuẩn" for o in pending})
+            missing(r, r["qty"], "SKU đang chờ ở các lệnh dùng chuẩn mẫu khác nhau (" + ", ".join(names) + "). Chọn lệnh cho từng "
+                    "phần (tách dòng), xác nhận tách lô QC theo chuẩn, hoặc ghi 'chưa đối chiếu lệnh'.", False)
             continue
         left = r["qty"]
         for o in pending:
@@ -151,7 +159,8 @@ def allocation_snapshot(form: dict, orders: list[dict]) -> list[dict]:
 
     return [{"id": str(o["id"]), "version": o["version"], "supplier": o["supplier"], "status": o["status"], "cancelled": o["cancelled"],
              "deleted": o["deleted"], "time": str(o["time"]),
-             "items": sorted(([str(i["id"]), i["variant_id"], i["qty"], i["received"], i["sku"], i["color"], i["size"]] for i in o["items"]))}
+             "items": sorted(([str(i["id"]), i["variant_id"], i["qty"], i["received"], i["sku"], i["color"], i["size"],
+                               i.get("standard") or ""] for i in o["items"]))}
             for o in sorted(orders, key=lambda o: str(o["id"])) if relevant(o)]
 
 

@@ -17,6 +17,7 @@ from .. import models as m
 from ..core.deps import Ctx, audit
 from ..engines import production as eng
 from ..models_production import (OrderLine, Order, PlanningPolicy, Preview, ProductPhoto, ReceiptLine, Variant, VariantSnapshot)
+from ..models_production_quality import FormulaVersion
 
 PREVIEW_MINUTES: dict[str, int] = {"inbound": 15, "stock": 15, "incoming-allocation": 15, "incoming-json": 30}
 SALES_SOURCE_NOTE = ("Số bán dùng cho dự kiến sản xuất CHỈ lấy từ file xuất đơn hàng theo SKU của TikTok Shop đã nhập ở trang Phân tích bán hàng "
@@ -87,15 +88,20 @@ def finish_preview(p: Preview, result: dict) -> None:
 # ---------------------------------------------------------------- planning policy
 
 def get_policy(db: Session, ws: uuid.UUID) -> dict[str, Any]:
-    row = db.get(PlanningPolicy, ws)
-    return {**eng.DEFAULT_POLICY, **(row.body if row else {}), "version": row.version if row else 0}
+    """The latest formula version; before one is saved, the earlier single policy row (or the defaults)."""
+    latest = db.scalar(select(FormulaVersion).where(FormulaVersion.workspace_id == ws).order_by(FormulaVersion.version.desc()).limit(1))
+    row = latest or db.get(PlanningPolicy, ws)
+    return {**eng.DEFAULT_POLICY, **eng.FORMULA_EXTRAS, **(row.body if row else {}), "version": row.version if row else 0}
 
 
 def policy_body(p: dict) -> dict:
-    return {k: p[k] for k in eng.DEFAULT_POLICY}
+    return {k: p[k] for k in (*eng.DEFAULT_POLICY, *eng.FORMULA_EXTRAS)}
 
 
 def save_policy(db: Session, ctx: Ctx, body: dict, version: int) -> dict:
+    """Every save is a new, kept version (settings left out keep their current value)."""
+    current = get_policy(db, ctx.workspace_id)
+    body = {**policy_body(current), **{k: v for k, v in body.items() if v is not None}}
     errs = eng.policy_errors(body)
     if errs:
         bad("Chính sách tồn không hợp lệ.", errs)
@@ -103,11 +109,8 @@ def save_policy(db: Session, ctx: Ctx, body: dict, version: int) -> dict:
     before = get_policy(db, ctx.workspace_id)
     if version != before["version"]:
         conflict("Chính sách đã được người khác thay đổi. Hãy tải lại.", before)
-    row = db.get(PlanningPolicy, ctx.workspace_id)
-    if row is None:
-        db.add(PlanningPolicy(workspace_id=ctx.workspace_id, body=policy_body(body), version=1, updated_by=ctx.user.id))
-    else:
-        row.body, row.version, row.updated_by = policy_body(body), row.version + 1, ctx.user.id
+    db.add(FormulaVersion(workspace_id=ctx.workspace_id, version=before["version"] + 1, body=policy_body(body), user_id=ctx.user.id,
+                          user_name=user_name(ctx)))
     db.flush()
     audit(db, ctx, "production.policy", "production_policy", ctx.workspace_id, {"before": policy_body(before), "after": policy_body(body)})
     return get_policy(db, ctx.workspace_id)
@@ -377,16 +380,32 @@ def default_goods_type(photos: dict[tuple[str, str], ProductPhoto], code: str) -
 # ---------------------------------------------------------------- forecast table
 
 def forecast_table(db: Session, ws: uuid.UUID) -> dict[str, Any]:
+    from . import production_supply as supply  # waiting goods and 5-day sales read the order and sales layers
+
     policy = get_policy(db, ws)
     photos = photo_rows(db, ws)
+    today = eng.vn_today()
+    variants = list_variants(db, ws)
+    waiting = supply.waiting_goods(db, ws, today, today + timedelta(days=eng.effective_days(policy)))
+    five = supply.five_day_rates(db, ws)
     items = []
-    for v in list_variants(db, ws):
+    for v in variants:
         url, source = photo_for(photos, v.product_code, v.color)
-        fc = eng.forecast(forecast_input(v), policy_body(policy))
+        mine = waiting.get(v.id, {"valid": 0, "other": 0, "earliest_eta": None, "sources": []})
+        rate5 = five["rates"].get((v.product_code, v.color_key, v.size)) if five["complete"] else None
+        fc = eng.forecast({**forecast_input(v), "inbound": mine["valid"], "rate5": rate5}, policy_body(policy))
+        warning = ""
+        if mine["earliest_eta"] and fc["cover"] is not None:
+            wait = (date.fromisoformat(mine["earliest_eta"]) - today).days
+            if fc["cover"] < wait:
+                warning = (f"Có thể hết tồn trước ngày hàng về: tồn đủ khoảng {eng.num_text(fc['cover'])} ngày, "
+                           f"hàng sớm nhất về sau {wait} ngày.")
         items.append({**variant_dict(v), "forecast": fc, "priority": eng.suggested_priority(fc["flag"]),
+                      "valid_pending": mine["valid"], "other_pending": mine["other"], "pending_sources": mine["sources"],
+                      "earliest_eta": mine["earliest_eta"], "eta_warning": warning,
                       "goods_type": default_goods_type(photos, v.product_code), "photo_url": url, "photo_source": source})
-    return {"policy": policy, "defaults": eng.DEFAULT_POLICY, "items": items, "today": eng.vn_today().isoformat(),
-            "source_note": SALES_SOURCE_NOTE}
+    return {"policy": policy, "defaults": {**eng.DEFAULT_POLICY, **eng.FORMULA_EXTRAS}, "items": items, "today": today.isoformat(),
+            "five_day": {k: five[k] for k in ("complete", "days", "missing")}, "source_note": SALES_SOURCE_NOTE}
 
 
 # ---------------------------------------------------------------- reconcile incoming quantities with the orders
@@ -400,6 +419,9 @@ def _order_state(db: Session, ws: uuid.UUID, for_share: bool = False) -> tuple[l
 
 
 def preview_inbound(db: Session, ctx: Ctx, ids: list[int], include_drafts: bool, include_paused: bool) -> dict:
+    from . import production_ledger as ledgers
+
+    closed = ledgers.closures(db, ctx.workspace_id)
     if not 1 <= len(ids) <= 2000 or len(set(ids)) != len(ids):
         bad("Chọn từ 1 đến 2.000 SKU, không trùng.")
     variants = list(db.scalars(select(Variant).where(Variant.workspace_id == ctx.workspace_id, Variant.id.in_(ids))))
@@ -408,7 +430,7 @@ def preview_inbound(db: Session, ctx: Ctx, ids: list[int], include_drafts: bool,
     orders, fingerprint = _order_state(db, ctx.workspace_id, for_share=True)
     excluded: dict[uuid.UUID, str] = {}
     for o in orders:
-        reason = ("Đã xóa" if o.deleted_at else "Đã hủy phần còn lại" if o.cancelled
+        reason = ("Đã xóa" if o.deleted_at else "Đã chốt hoàn tất" if o.id in closed else "Đã hủy phần còn lại" if o.cancelled
                   else "Nháp" if o.status == "Nháp" and not include_drafts
                   else "Tạm dừng" if o.status == "Tạm dừng" and not include_paused else "")
         if reason:

@@ -33,6 +33,7 @@ class Row(BaseModel):
     remember: bool = False
     mode: str = Field(default="manual", pattern="^(manual|auto|unmatched)$")
     excess_order_id: str | None = None
+    split_by_standard: bool = False  # the person confirmed: split by FIFO into separate QC lots per standard
 
 
 class Form_(BaseModel):
@@ -42,6 +43,7 @@ class Form_(BaseModel):
     supplier: str = ""
     include_drafts: bool = False
     include_paused: bool = False
+    split_by_standard: bool = False
     rows: list[Row] = Field(max_length=1000)
 
 

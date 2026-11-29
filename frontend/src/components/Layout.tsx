@@ -116,8 +116,8 @@ export default function Layout() {
         </div>
       </div>
 
-      <div className={HEADING}>Chức năng</div>
-      {nav.map((n) => {
+      {!nav[0]?.group && <div className={HEADING}>Chức năng</div>}
+      {nav.map((n, i) => {
         const SIcon = n.icon
         const isOrigin = originItem?.to === n.to
         const on = !linked && isOrigin
@@ -126,6 +126,7 @@ export default function Layout() {
         if (visiting && !related.includes(loc.pathname)) related.push(loc.pathname)
         return (
           <div key={n.to}>
+            {n.group && n.group !== nav[i - 1]?.group && <div className={clsx(HEADING, i > 0 && 'pt-4')}>{n.group}</div>}
             <Link to={n.to} onClick={close} aria-current={on ? 'page' : undefined}
               className={clsx('my-0.5 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition', on ? 'bg-brand-500 text-white' : visiting ? 'bg-brand-50 text-[#c45b09]' : 'text-[#6b6b6b] hover:bg-brand-50 hover:text-[#bc5105]')}>
               <SIcon className="h-[17px] w-[17px] shrink-0" /><span className="truncate">{n.label}</span>

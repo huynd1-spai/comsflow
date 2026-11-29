@@ -1,17 +1,17 @@
 // "Dự kiến sản xuất": one row per code · colour · size. Lifecycle is chosen by people; only "Tăng trưởng" is computed.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ClipboardCheck, ClipboardPlus, Pencil, Plus, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
+import { ClipboardPlus, Pencil, Plus, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { InboundModal, PlannerImportModal, StockImportModal } from '../../components/production-supply'
-import { SIZES, STAGES, fmtDec, matches, type ForecastItem, type ForecastTable, type Policy, type QuickLine, type Variant } from '../../components/production-model'
+import { Link, useNavigate } from 'react-router-dom'
+import { PlannerImportModal, StockImportModal } from '../../components/production-supply'
+import { SIZES, STAGES, fmtDec, matches, type ForecastItem, type ForecastTable, type QuickLine, type Variant } from '../../components/production-model'
 import { ExportButtons, FlagBadge, ProductThumb, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
-import { ApiError, api, del, get, post, put } from '../../lib/api'
+import { del, get, post, put } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 
 const PAGE = 100
-type Dialog = 'policy' | 'add' | 'inbound' | 'stock' | 'planner' | null
+type Dialog = 'add' | 'stock' | 'planner' | null
 
 export default function ProductionForecast() {
   const qc = useQueryClient()
@@ -62,9 +62,9 @@ export default function ProductionForecast() {
 
   return (
     <>
-      <PageHeader title="Dự kiến sản xuất" subtitle="Từng mã · từng màu · từng size. Gối hàng dựa trên vòng đời do bạn quyết định."
+      <PageHeader title="Đề xuất gối hàng" subtitle="Từng mã · từng màu · từng size, theo vòng đời do bạn quyết định. Lên lệnh nhanh chỉ điền sẵn form, chưa tạo lệnh."
         actions={<>
-          <Button variant="secondary" onClick={() => setDialog('policy')}><SlidersHorizontal className="h-4 w-4" />Chính sách tồn</Button>
+          <Link to="/production/formula" className="inline-flex items-center gap-2 rounded-lg border border-ink-100 bg-white px-3.5 py-2 text-sm font-medium text-ink-800 hover:bg-ink-50"><SlidersHorizontal className="h-4 w-4" />Công thức gối</Link>
           {perms.plan && <Button variant="secondary" onClick={() => setDialog('planner')}><Upload className="h-4 w-4" />Nhập file kế hoạch</Button>}
           {perms.plan && <Button onClick={() => setDialog('add')}><Plus className="h-4 w-4" />Thêm SKU / nhiều size</Button>}
         </>} />
@@ -74,7 +74,7 @@ export default function ProductionForecast() {
         {policy && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge tone="brand">CHUẨN {policy.target_days} NGÀY</Badge>
-            <span>{policy.include_lead ? `Cộng ${policy.lead_days} ngày chờ xưởng` : 'Không cộng thời gian chờ'} · An toàn {policy.safe_days} ngày · Bội số {policy.round_to}</span>
+            <span>{policy.include_lead ? `Cộng ${policy.lead_days} ngày chờ xưởng` : 'Không cộng thời gian chờ'} · An toàn {policy.safe_days} ngày · MOQ {policy.moq} · Bội số lô {policy.round_to} · Nhịp bán {policy.window_days} ngày{policy.window_days === 5 && !q.data!.five_day.complete ? ' (chưa đủ dữ liệu, đang tính 2 ngày)' : ''}</span>
             <b>Chỉ tự tính khi TĂNG TRƯỞNG</b>
           </div>
         )}
@@ -93,9 +93,8 @@ export default function ProductionForecast() {
               <div className="space-y-2 border-y border-ink-100 bg-ink-50 px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="secondary" disabled={!chosen.length || chosen.length > 2000} onClick={() => setDialog('stock')}><Upload className="h-4 w-4" />Cập nhật tồn từ file</Button>
-                  <Button size="sm" variant="secondary" disabled={!chosen.length || chosen.length > 2000} onClick={() => setDialog('inbound')}><ClipboardCheck className="h-4 w-4" />Đối soát hàng đang về</Button>
                   {perms.order && <Button size="sm" disabled={!ordering.length} onClick={() => quickOrder(ordering)}><ClipboardPlus className="h-4 w-4" />Lên lệnh nhanh ({ordering.length})</Button>}
-                  <span className="text-xs text-ink-500">Áp dụng cho {chosen.length} SKU {selected.size ? 'đã chọn' : 'đang xem'}. Cập nhật tồn và đối soát đang về trước khi lên lệnh. Lệnh chỉ được tạo khi bạn bấm lưu.</span>
+                  <span className="text-xs text-ink-500">Áp dụng cho {chosen.length} SKU {selected.size ? 'đã chọn' : 'đang xem'}. Cập nhật tồn trước khi lên lệnh. Lệnh chỉ được tạo khi bạn bấm lưu.</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <b>Đổi vòng đời theo mã</b>
@@ -107,7 +106,7 @@ export default function ProductionForecast() {
               </div>
             )}
             {rows.length === 0 ? <div className="p-4"><Empty>Chưa có SKU phù hợp. Thêm SKU, nhập file kế hoạch hoặc chuyển số bán từ trang Phân tích bán hàng.</Empty></div> : (
-              <Table head={[{ label: ' ' }, { label: 'Ảnh' }, { label: 'Mã · màu' }, { label: 'Size' }, { label: 'Bán ngày 1', right: true }, { label: 'Bán ngày 2', right: true }, { label: 'Ngày bất thường' }, { label: 'TB/ngày', right: true }, { label: 'Tồn thực tế', right: true }, { label: 'Đang về', right: true }, { label: 'Tồn mục tiêu', right: true }, { label: 'Cần đặt', right: true }, { label: 'Ngày đủ hàng', right: true }, { label: 'Vòng đời' }, { label: 'SL test', right: true }, { label: 'Cảnh báo' }, { label: '', right: true }]}>
+              <Table head={[{ label: ' ' }, { label: 'Ảnh' }, { label: 'Mã · màu' }, { label: 'Size' }, { label: 'Bán ngày 1', right: true }, { label: 'Bán ngày 2', right: true }, { label: 'Ngày bất thường' }, { label: 'TB/ngày', right: true }, { label: 'Tồn thực tế', right: true }, { label: 'Hàng chờ hợp lệ', right: true }, { label: 'Tồn mục tiêu', right: true }, { label: 'Cần đặt', right: true }, { label: 'Ngày đủ hàng', right: true }, { label: 'Vòng đời' }, { label: 'SL test', right: true }, { label: 'Cảnh báo' }, { label: '', right: true }]}>
                 {rows.slice(0, shown).map((s) => (
                   <tr key={`${s.id}-${s.version}`}>
                     <Td><input type="checkbox" aria-label={`Chọn ${s.product_code} ${s.color} ${s.size}`} checked={selected.has(s.id)} onChange={() => toggle(s.id)} /></Td>
@@ -121,13 +120,15 @@ export default function ProductionForecast() {
                     <Td right>{fmtDec(s.forecast.sale, 2)}</Td>
                     <Td right><NumberCell label={`Tồn ${s.id}`} value={s.stock} nullable integer disabled={!perms.plan} onSave={(v) => save(s, { stock: v })} />
                       <div className="max-w-36 truncate text-[11px] text-ink-500" title={s.inventory_source}>{s.stock == null ? 'CHƯA NHẬP TỒN' : `${fmtDate(s.inventory_date)} · ${s.inventory_source}`}</div></Td>
-                    <Td right><NumberCell label={`Đang về ${s.id}`} value={s.inbound} integer disabled={!perms.plan} onSave={(v) => save(s, { inbound: v ?? 0 })} /></Td>
+                    <Td right><span title={s.pending_sources.map((p) => `${p.code}: ${p.qty} · ${p.basis}${p.eta ? ` ${p.eta}` : ''}${p.counted ? '' : ` (không tính: ${p.reason})`}`).join('\n')}><b>{fmtNum(s.valid_pending)}</b></span>
+                      {s.other_pending > 0 && <div className="text-[11px] text-amber-800">+{fmtNum(s.other_pending)} chưa tính</div>}
+                      {s.earliest_eta && <div className="whitespace-nowrap text-[11px] text-ink-500">sớm nhất {fmtDate(s.earliest_eta)}</div>}</Td>
                     <Td right>{s.forecast.target || '—'}</Td>
                     <Td right><b className="text-base">{fmtNum(s.forecast.need)}</b><div className="min-w-32 text-[11px] text-ink-500">{s.forecast.basis}</div></Td>
                     <Td right>{s.forecast.cover == null ? '—' : fmtDec(s.forecast.cover)}</Td>
                     <Td><select className="!w-32" aria-label={`Vòng đời ${s.id}`} disabled={!perms.plan} value={s.health} onChange={(e) => save(s, { health: e.target.value })}>{STAGES.map((v) => <option key={v}>{v}</option>)}</select></Td>
                     <Td right>{s.health === 'Mở bán' ? <NumberCell label={`SL test ${s.id}`} value={s.pilot_qty} integer disabled={!perms.plan} onSave={(v) => save(s, { pilot_qty: v ?? 0 })} /> : '—'}</Td>
-                    <Td><FlagBadge forecast={s.forecast} /></Td>
+                    <Td className="min-w-32"><FlagBadge forecast={s.forecast} />{s.eta_warning && <div className="text-[11px] text-rose-700">{s.eta_warning}</div>}{s.forecast.window_note && <div className="text-[11px] text-amber-800">{s.forecast.window_note}</div>}</Td>
                     <Td right><span className="inline-flex gap-1">
                       {perms.order && <Button size="sm" variant="ghost" disabled={s.forecast.need <= 0} aria-label={`Lên lệnh nhanh ${s.product_code} ${s.color} ${s.size}`} onClick={() => quickOrder([s])}><ClipboardPlus className="h-4 w-4" /></Button>}
                       {perms.plan && <Button size="sm" variant="ghost" aria-label={`Sửa SKU ${s.product_code} ${s.color} ${s.size}`} onClick={() => setEditing(s)}><Pencil className="h-4 w-4" /></Button>}
@@ -147,12 +148,10 @@ export default function ProductionForecast() {
             </div>
           </Card>
         )}
-        <Notice tone="info">Nhận hàng từ xưởng không tự tăng tồn và không tự giảm "đang về": hãy đối soát hàng đang về sau mỗi lần nhận, và cập nhật tồn từ file kiểm kho. {q.data?.source_note}</Notice>
+        <Notice tone="info">Hàng chờ hợp lệ được tính trực tiếp từ lệnh còn nợ và ngày hẹn (đợt giao, hoặc ngày hẹn của lệnh); lệnh quá hẹn hay chưa hẹn không được trừ. Nhận hàng từ xưởng không tự tăng tồn: hãy cập nhật tồn từ file kiểm kho. {q.data?.source_note}</Notice>
       </div>
 
-      {dialog === 'policy' && q.data && <PolicyModal table={q.data} canWrite={perms.plan} onClose={() => setDialog(null)} onSaved={() => done('Đã lưu chính sách tồn.')} />}
       {dialog === 'add' && <AddSkuModal onClose={() => setDialog(null)} onSaved={done} />}
-      {dialog === 'inbound' && <InboundModal ids={chosen.map((s) => s.id)} onClose={() => setDialog(null)} onDone={done} />}
       {dialog === 'stock' && <StockImportModal ids={chosen.map((s) => s.id)} onClose={() => setDialog(null)} onDone={done} />}
       {dialog === 'planner' && <PlannerImportModal onClose={() => setDialog(null)} onDone={done} />}
       {editing && <EditSkuModal item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setFlash('Đã lưu SKU.') }} />}
@@ -188,28 +187,6 @@ function NumberCell({ value, onSave, label, disabled, nullable, integer }: { val
         onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
       {error && <div role="alert" className="text-[11px] text-rose-700">{error}</div>}
     </>
-  )
-}
-
-function PolicyModal({ table, canWrite, onClose, onSaved }: { table: ForecastTable; canWrite: boolean; onClose: () => void; onSaved: () => void }) {
-  const qc = useQueryClient()
-  const [p, setP] = useState<Policy>(table.policy)
-  const save = useMutation({
-    mutationFn: () => api<Policy>('PUT', '/production/policy', { body: p }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['production'] }); onSaved() },
-    onError: (e) => { if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['production'] }) },
-  })
-  const fields: [keyof Policy & ('target_days' | 'lead_days' | 'safe_days' | 'round_to'), string, number, number][] = [['target_days', 'Ngày tồn mục tiêu', 1, 45], ['lead_days', 'Ngày chờ xưởng', 0, 30], ['safe_days', 'Ngày tồn an toàn', 0, 20], ['round_to', 'Bội số đặt hàng', 1, 1000]]
-  return (
-    <Modal open title="Chính sách tồn kho (dùng chung)" onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>{canWrite && <><Button variant="ghost" onClick={() => setP({ ...p, ...table.defaults })}>Khôi phục mặc định</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Lưu chính sách</Button></>}</>}>
-      <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">{fields.map(([k, label, min, max]) => <Field key={k} label={`${label} (${min}–${max})`}><input type="number" min={min} max={max} disabled={!canWrite} value={p[k]} onChange={(e) => setP({ ...p, [k]: Number(e.target.value) })} /></Field>)}</div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!canWrite} checked={p.include_lead} onChange={(e) => setP({ ...p, include_lead: e.target.checked })} />Chủ động cộng thời gian chờ xưởng</label>
-        <Notice tone="info">Mặc định: 5 ngày, chờ 3, an toàn 0, bội số 1, không cộng chờ. Công thức khi "Tăng trưởng": TB/ngày × (mục tiêu + an toàn [+ chờ]) − tồn − đang về, làm tròn lên theo bội số. "Mở bán" dùng SL test; "Giảm sút" và "Xả kho" không gối.</Notice>
-        <ErrorBox error={save.error} />
-      </div>
-    </Modal>
   )
 }
 

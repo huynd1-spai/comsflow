@@ -10,7 +10,7 @@ import { OrderActionModal, OrderDetailModal, type OrderActionName } from './prod
 import { OrderFormModal } from './production-order-form'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Stat, Table, Td } from './ui'
 
-const eligible = (o: Order) => !o.deleted_at && !o.cancelled && o.totals.pending > 0
+const eligible = (o: Order) => !o.deleted_at && !o.cancelled && !o.closure && o.totals.pending > 0 && (!!o.confirmation || (o.legacy && o.status !== 'Nháp'))
 
 export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; mode: 'orders' | 'history' | 'deleted'; openId: string | null; onOpen: (id: string | null) => void }) {
   const perms = usePermissions()
@@ -52,12 +52,12 @@ export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; m
             <b>Đã chọn {picked.length} lệnh đang xem</b>
             <Button size="sm" variant="secondary" disabled={!picked.length || picked.length > 200} onClick={() => setBulk(picked)}>Đổi trạng thái hàng loạt</Button>
             <Button size="sm" variant="ghost" disabled={!checked.length} onClick={() => setChecked([])}>Bỏ chọn</Button>
-            <span className="text-xs text-ink-500">Tối đa 200 lệnh/lần; lệnh đã hủy hoặc giao đủ không chọn được.</span>
+            <span className="text-xs text-ink-500">Tối đa 200 lệnh/lần; lệnh nháp chưa xác nhận, đã hủy, đã chốt hoặc giao đủ không chọn được.</span>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs text-ink-500">Mức ưu tiên: {PRIORITIES.map((p) => <PriorityBadge key={p} value={p} />)}</div>
         {rows.length === 0 ? <div className="p-4"><Empty>{archived ? 'Chưa có lệnh đã xóa phù hợp.' : 'Chưa có lệnh phù hợp. Tạo lệnh mới hoặc dùng "Lên lệnh nhanh" ở trang Dự kiến sản xuất.'}</Empty></div> : (
-          <Table head={[...(batch ? [{ label: ' ' }] : []), { label: 'Mã lệnh' }, { label: 'Ưu tiên' }, { label: 'Ngày lập' }, { label: 'Nhà xưởng' }, { label: 'Hẹn giao' }, { label: 'Đặt', right: true }, { label: 'Nhận', right: true }, { label: 'Còn chờ', right: true }, { label: 'Tiến độ' }, { label: 'Giao hàng' }, { label: 'Nội bộ' }, { label: archived ? 'Lý do xóa' : 'Người đặt' }, { label: 'Thao tác', right: true }]}>
+          <Table head={[...(batch ? [{ label: ' ' }] : []), { label: 'Mã lệnh' }, { label: 'Ưu tiên' }, { label: 'Ngày lập' }, { label: 'Nhà xưởng' }, { label: 'Hẹn giao' }, { label: 'Đặt', right: true }, { label: 'Nhận', right: true }, { label: 'Còn chờ', right: true }, { label: 'Tiến độ giao' }, { label: 'Đạt QC', right: true }, { label: 'Giao hàng' }, { label: 'Giai đoạn' }, { label: archived ? 'Lý do xóa' : 'Người đặt' }, { label: 'Thao tác', right: true }]}>
             {rows.map((o) => (
               <tr key={o.id}>
                 {batch && <Td><input type="checkbox" aria-label={`Chọn lệnh ${o.code}`} disabled={!eligible(o)} checked={checked.includes(o.id) && eligible(o)} onChange={(e) => setChecked((c) => (e.target.checked ? [...c, o.id] : c.filter((x) => x !== o.id)))} /></Td>}
@@ -67,13 +67,14 @@ export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; m
                 <Td className="whitespace-nowrap">{o.delivery ? fmtDate(o.delivery) : <span className="text-ink-300">Chưa hẹn</span>}{o.overdue && <div><Badge tone="red">Quá hạn</Badge></div>}</Td>
                 <Td right>{fmtNum(o.totals.placed)}</Td><Td right>{fmtNum(o.totals.received)}</Td><Td right className="font-semibold">{fmtNum(pendingOf(o))}</Td>
                 <Td><Progress percent={o.totals.percent} /></Td>
+                <Td right className="whitespace-nowrap">{o.quality.assessed ? fmtNum(o.quality.accepted) : <span className="text-ink-500">Chưa kiểm</span>}{o.quality.rework_open > 0 && <div className="text-[11px] text-ink-500">chờ sửa {fmtNum(o.quality.rework_open)}</div>}</Td>
                 <Td><DeliveryBadge status={o.totals.delivery_status} cancelled={o.cancelled} /></Td>
-                <Td className="whitespace-nowrap">{o.status}</Td>
+                <Td className="whitespace-nowrap">{o.stage}<div className="text-[11px] text-ink-500">Nội bộ: {o.status}{o.legacy && ' · dữ liệu cũ'}</div></Td>
                 <Td className="max-w-52 text-xs">{archived ? <>{o.deleted_reason}<div className="text-ink-500">{o.deleted_by}</div></> : o.requested_by}</Td>
                 <Td right><span className="inline-flex gap-1">
                   <Button size="sm" variant="ghost" aria-label={`Chi tiết ${o.code}`} onClick={() => onOpen(o.id)}><Eye className="h-4 w-4" /></Button>
-                  {!archived && perms.order && <Button size="sm" variant="ghost" aria-label={`Sửa ${o.code}`} onClick={() => setEditing(o)}><Pencil className="h-4 w-4" /></Button>}
-                  {!archived && perms.archive && <Button size="sm" variant="ghost" aria-label={`Xóa mềm ${o.code}`} onClick={() => setAction({ order: o, name: 'delete' })}><Trash2 className="h-4 w-4 text-rose-600" /></Button>}
+                  {!archived && !o.closure && perms.order && <Button size="sm" variant="ghost" aria-label={`Sửa ${o.code}`} onClick={() => setEditing(o)}><Pencil className="h-4 w-4" /></Button>}
+                  {!archived && !o.closure && perms.archive && <Button size="sm" variant="ghost" aria-label={`Xóa mềm ${o.code}`} onClick={() => setAction({ order: o, name: 'delete' })}><Trash2 className="h-4 w-4 text-rose-600" /></Button>}
                   {archived && perms.archive && <Button size="sm" variant="secondary" onClick={() => setAction({ order: o, name: 'restore' })}><RotateCcw className="h-4 w-4" />Khôi phục</Button>}
                 </span></Td>
               </tr>
@@ -92,7 +93,7 @@ export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; m
 
 function BulkStatusModal({ orders, onClose, onDone }: { orders: Order[]; onClose: () => void; onDone: (msg: string) => void }) {
   const qc = useQueryClient()
-  const [status, setStatus] = useState<string>(STATUSES[3])
+  const [status, setStatus] = useState<string>('Đang sản xuất')
   const [reason, setReason] = useState('')
   const run = useMutation({
     mutationFn: () => post<{ changed: number; unchanged: number }>('/production/orders/bulk-status', { orders: orders.map((o) => ({ id: o.id, version: o.version })), status, reason: reason.trim() }),
@@ -105,7 +106,7 @@ function BulkStatusModal({ orders, onClose, onDone }: { orders: Order[]; onClose
       <div className="space-y-3 text-sm">
         <Notice tone="info">Chỉ đổi trạng thái nội bộ (không gửi tin cho xưởng). Hoặc đổi được tất cả, hoặc không lệnh nào đổi.</Notice>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Trạng thái mới"><select value={status} onChange={(e) => setStatus(e.target.value)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="Trạng thái mới"><select value={status} onChange={(e) => setStatus(e.target.value)}>{STATUSES.filter((s) => s !== 'Nháp').map((s) => <option key={s}>{s}</option>)}</select></Field>
           <Field label="Lý do (bắt buộc)"><input value={reason} maxLength={450} onChange={(e) => setReason(e.target.value)} /></Field>
         </div>
         <ul className="max-h-56 divide-y divide-ink-100 overflow-y-auto rounded-lg border border-ink-100">{orders.map((o) => <li key={o.id} className="flex justify-between gap-2 px-3 py-1.5"><b>{o.code}</b><span>{o.status} → {status}</span></li>)}</ul>

@@ -6,7 +6,7 @@ import uuid
 from datetime import date as date_cls, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,22 +15,29 @@ from .. import models as m
 from ..core.db import get_db
 from ..core.deps import Ctx
 from ..engines import production as eng
+from ..engines import production_caps as caps_rules
 from ..services import production as svc
+from ..services import production_base as base
+from ..services import production_dashboard as dash
 from ..services import production_orders as ords
 from ..services import production_reports as rep
-from . import production_data, production_receiving
-from .production_deps import admin_only, can_archive, can_order, can_plan, can_receive, read
+from ..services import production_standards as standards
+from . import production_data, production_quality, production_receiving, production_samples
+from .production_deps import admin_only, can_archive, can_order, can_plan, can_receive, need, read
 
 router = APIRouter(prefix="/production", tags=["production"])
 router.include_router(production_data.router)
 router.include_router(production_receiving.router)
+router.include_router(production_samples.router)
+router.include_router(production_quality.router)
 
 
 # ---------------------------------------------------------------- lookups & overview
 
 @router.get("/lookups")
 def lookups(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
-    return {"permissions": eng.permissions_of(ctx.role), "role": ctx.role,
+    return {"permissions": caps_rules.legacy_permissions(ctx.caps), "capabilities": [c for c in caps_rules.ALL if c in ctx.caps],
+            "capability_labels": caps_rules.CAPABILITIES, "role": ctx.role,
             "suppliers": [{"id": str(p.id), "code": p.code, "name": p.name} for p in svc.suppliers(db, ctx.workspace_id)
                           if p.status == "active"],
             "statuses": list(eng.STATUSES), "stages": list(eng.STAGES), "priorities": list(eng.PRIORITIES),
@@ -43,10 +50,31 @@ def lookups(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
                 m.Product.workspace_id == ctx.workspace_id).order_by(m.Product.code))]}
 
 
+def _dashboard(db: Session, ctx: Ctx, request: Request) -> dict:
+    """All figures of one answer are read from one database snapshot."""
+    db.commit()
+    db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    return dash.compute(db, ctx.workspace_id, dict(request.query_params))
+
+
 @router.get("/dashboard")
-def dashboard(sku: str = "", supplier: str = "", date_from: str = "", date_to: str = "", ctx: Ctx = Depends(read),
-              db: Session = Depends(get_db)):
-    return rep.dashboard(db, ctx.workspace_id, sku, supplier, date_from, date_to)
+def dashboard(request: Request, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return dash.view(_dashboard(db, ctx, request))
+
+
+@router.get("/dashboard/rows")
+def dashboard_rows(request: Request, metric: str, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return dash.drill(_dashboard(db, ctx, request), metric)
+
+
+@router.get("/dashboard/export")
+def dashboard_export(request: Request, metric: str, format: str = "csv", ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    if format not in ("csv", "xlsx"):
+        svc.bad("Chỉ xuất CSV hoặc XLSX.")
+    rows = dash.export_table(_dashboard(db, ctx, request), metric)
+    content = rep.to_xlsx(rows) if format == "xlsx" else rep.to_csv(rows)
+    media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if format == "xlsx" else "text/csv; charset=utf-8"
+    return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="comsflow-{metric}.{format}"'})
 
 
 # ---------------------------------------------------------------- policy, forecast, catalogue
@@ -57,6 +85,8 @@ class PolicyIn(BaseModel):
     safe_days: StrictInt
     include_lead: bool
     round_to: StrictInt
+    moq: StrictInt | None = None
+    window_days: StrictInt | None = None
     version: int
 
 
@@ -180,6 +210,7 @@ class OrderBody(BaseModel):
     notes: str = ""
     status: str = "Nháp"
     lines: list[OrderLineIn]
+    basis: dict | None = None  # why a suggested order was made (formula version, suggested quantities)
 
 
 def _order_data(body: OrderBody) -> dict:
@@ -194,7 +225,8 @@ def _order_data(body: OrderBody) -> dict:
 
 @router.get("/orders")
 def list_orders(deleted: bool = False, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
-    return [d for d in (ords.order_dict(o) for o in ords.all_orders(db, ctx.workspace_id)) if bool(d["deleted_at"]) == deleted]
+    rows = [d for d in (ords.order_dict(o) for o in ords.all_orders(db, ctx.workspace_id)) if bool(d["deleted_at"]) == deleted]
+    return standards.decorate(db, ctx.workspace_id, rows)
 
 
 @router.post("/orders", status_code=201)
@@ -271,13 +303,14 @@ class ReceiveIn(BaseModel):
     date: date_cls
     note: str = ""
     lines: list[ReceiveLine]
+    received_at: datetime | None = None  # when the goods arrived, with a time zone
 
 
 @router.post("/orders/{oid}/receipts")
 def receive(oid: uuid.UUID, body: ReceiveIn, response: Response, idempotency_key: str = Header(default=""),
             ctx: Ctx = Depends(can_receive), db: Session = Depends(get_db)):
     result, created = ords.receive(db, ctx, oid, idempotency_key, body.version, body.date, body.note,
-                                   [x.model_dump() for x in body.lines])
+                                   [x.model_dump() for x in body.lines], received_at=body.received_at)
     db.commit()
     response.status_code = 201 if created else 200
     return result
@@ -309,3 +342,55 @@ def activity(date_from: str | None = None, date_to: str | None = None, ctx: Ctx 
 @router.get("/cost-suggestions")
 def cost_suggestions(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
     return ords.cost_suggestions(db, ctx)
+
+
+# ---------------------------------------------------------------- shared settings: permissions and workshops
+
+class GrantIn(BaseModel):
+    version: int
+    capabilities: list[str] | None = None  # None: back to the defaults of the workspace role
+    reason: str
+
+
+class WorkshopIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+def _permissions(db: Session, ctx: Ctx) -> dict:
+    return {"capabilities": caps_rules.CAPABILITIES, "mine": [c for c in caps_rules.ALL if c in ctx.caps],
+            "can_edit": ctx.role in ("owner", "admin"), "role_defaults": {k: list(v) for k, v in caps_rules.ROLE_DEFAULTS.items()},
+            "members": base.member_capabilities(db, ctx.workspace_id)}
+
+
+@router.get("/permissions")
+def permissions(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return _permissions(db, ctx)
+
+
+@router.put("/permissions/{user_id}")
+def put_permissions(user_id: uuid.UUID, body: GrantIn, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    base.set_grant(db, ctx, user_id, body.capabilities, body.version, body.reason)
+    db.commit()
+    ctx.caps = base.caps_for(db, ctx.workspace_id, ctx.user.id, ctx.role)  # type: ignore[attr-defined]
+    return _permissions(db, ctx)
+
+
+@router.get("/workshops")
+def workshops(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    open_orders: dict[str, dict] = {}
+    for o in ords.order_rows(db, ctx.workspace_id):
+        if o["deleted"]:
+            continue
+        slot = open_orders.setdefault(o["supplier"], {"orders": 0, "pending": 0})
+        slot["orders"] += 1
+        if not o["cancelled"]:
+            slot["pending"] += sum(max(0, i["qty"] - i["received"]) for i in o["items"])
+    return [{"id": str(p.id), "code": p.code, "name": p.name, "status": p.status, **open_orders.get(p.name, {"orders": 0, "pending": 0})}
+            for p in svc.suppliers(db, ctx.workspace_id)]
+
+
+@router.post("/workshops", status_code=201)
+def add_workshop(body: WorkshopIn, ctx: Ctx = Depends(need("settings")), db: Session = Depends(get_db)):
+    partner = svc.resolve_supplier(db, ctx, body.name)
+    db.commit()
+    return {"id": str(partner.id), "code": partner.code, "name": partner.name}

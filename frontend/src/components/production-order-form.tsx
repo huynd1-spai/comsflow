@@ -64,6 +64,8 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
 
   const requester = requestedBy || (order ? '' : lk.data?.user_name ?? '')
   const frozen = !!order?.cancelled && !reopen
+  // a new order is always a draft; only the confirmation gate moves it on (older orders keep their free statuses)
+  const statusLocked = !order || (!order.confirmation && (order.status === 'Nháp' || !order.legacy))
   const codes = [...new Set(catalogue.map((v) => v.product_code))]
   const knownColors = [...new Set(catalogue.filter((v) => v.product_code === addCode.trim().toUpperCase()).map((v) => v.color))]
   const find = (sku: string, color: string, size: Size) => catalogue.find((v) => v.product_code === sku.toUpperCase() && v.color.toLowerCase() === color.toLowerCase() && v.size === size)
@@ -113,7 +115,9 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
           ...(c.cost != null ? { unit_cost: c.cost } : {}),
         }]
       }))
-      const body = { code: code.trim() || null, ordered_at: fromVnInput(orderedAt), supplier, delivery: delivery || null, requested_by: requester, notes, status, lines }
+      // keep why a suggested order was made: the formula version and the suggested quantities at that moment
+      const basis = !order && quick.length ? { source: 'forecast', formula_version: table.data?.policy.version, suggested: quick.map((l) => ({ variant_id: l.variant_id, qty: l.qty })) } : undefined
+      const body = { code: code.trim() || null, ordered_at: fromVnInput(orderedAt), supplier, delivery: delivery || null, requested_by: requester, notes, status, lines, ...(basis ? { basis } : {}) }
       return order ? put<Order>(`/production/orders/${order.id}`, { version: order.version, reason, reopen, order: body }) : post<Order>('/production/orders', body)
     },
     onSuccess: (o) => { void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(o, !order) },
@@ -142,7 +146,7 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
 
   return (
     <Modal open wide title={order ? `Chỉnh sửa ${order.code}` : 'Lập lệnh sản xuất'} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh vào lịch sử'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh nháp'}</Button></>}>
       <form id="po-form" onSubmit={submit} className="space-y-4" noValidate>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
@@ -150,7 +154,8 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
           <Field label="Nhà xưởng" hint="Gõ tên mới sẽ tạo đối tác loại NCC khi lưu."><input list="po-suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={200} /></Field>
           <Field label="Ngày yêu cầu giao"><input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
           <Field label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
-          <Field label="Trạng thái nội bộ"><select value={status} onChange={(e) => setStatus(e.target.value)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="Trạng thái nội bộ" hint={statusLocked ? 'Lưu nháp trước; sau đó dùng "Xác nhận sản xuất" (cần mẫu chốt cho từng dòng).' : undefined}>
+            <select value={status} disabled={statusLocked} onChange={(e) => setStatus(e.target.value)}>{STATUSES.filter((s) => !order?.confirmation || s !== 'Nháp').map((s) => <option key={s}>{s}</option>)}</select></Field>
         </div>
         <datalist id="po-suppliers">{lk.data?.suppliers.map((s) => <option key={s.id} value={s.name} />)}</datalist>
         {order?.cancelled && <Notice tone="warning"><label className="flex items-center gap-2"><input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />Khôi phục phần chưa nhận trước khi sửa số lượng</label></Notice>}

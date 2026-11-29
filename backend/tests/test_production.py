@@ -10,6 +10,7 @@ from app import models as m
 from app.engines.production import vn_today
 from app.models_inventory import StockMovement
 from app.models_production import OrderRevision, Preview, Receipt, Variant
+from tests.prd_helpers import approve_standard, into_production
 
 P = "/api/production"
 
@@ -29,9 +30,11 @@ def shop(client, auth):
     def skus(headers=auth):
         return {(v["color"], v["size"]): v for v in ok(client.get(f"{P}/forecast", headers=headers))["items"] if v["product_code"] == "MIU66"}
 
-    def order(lines, headers=auth, expect=201, **over):
-        body = {"supplier": "Xưởng Phú Thọ", "requested_by": "Lan", "status": "Đang sản xuất", "lines": lines, **over}
-        return ok(client.post(f"{P}/orders", headers=headers, json=body), expect)
+    def order(lines, headers=auth, expect=201, status="Đang sản xuất", **over):
+        """Save a draft; unless it stays "Nháp", the owner locks the standards and confirms it (the production gate)."""
+        body = {"supplier": "Xưởng Phú Thọ", "requested_by": "Lan", "status": "Nháp", "lines": lines, **over}
+        res = ok(client.post(f"{P}/orders", headers=headers, json=body), expect)
+        return into_production(client, auth, res, status) if expect == 201 else res
 
     def receive(o, quantities, headers=auth, key=None, status=201, day=None, note="", version=None):
         lines = [{"line_id": line_id, "qty": q} for line_id, q in quantities]
@@ -143,8 +146,11 @@ def test_forecast_uses_the_shared_policy_with_version_check(client, auth, shop):
     sku = shop.skus()[("Trắng", "S")]
     ok(client.put(f"{P}/variants/{sku['id']}", headers=auth,
                   json={"version": 1, "health": "Tăng trưởng", "day1": 20, "day2": 20, "stock": 30, "inbound": 10}))
+    assert shop.skus()[("Trắng", "S")]["forecast"]["need"] == 70  # a typed "incoming" figure has no ETA, so it is not counted
+    shop.order([line(sku, 10)], delivery=(vn_today() + timedelta(days=2)).isoformat())
     table = ok(client.get(f"{P}/forecast", headers=auth))
-    assert table["policy"] == {"target_days": 5, "lead_days": 3, "safe_days": 0, "include_lead": False, "round_to": 1, "version": 0}
+    assert table["policy"] == {"target_days": 5, "lead_days": 3, "safe_days": 0, "include_lead": False, "round_to": 1, "moq": 1,
+                               "window_days": 2, "version": 0}
     assert shop.skus()[("Trắng", "S")]["forecast"]["need"] == 60
     policy = {"target_days": 5, "lead_days": 3, "safe_days": 0, "include_lead": True, "round_to": 1, "version": 0}
     assert ok(client.put(f"{P}/policy", headers=auth, json=policy))["version"] == 1
@@ -160,7 +166,7 @@ def test_create_with_new_sku_codes_supplier_and_atomic_rollback(client, auth, sh
     o = shop.order([line(sku, 10), {"sku": "MIU70", "color": "Đen", "size": "L", "qty": 4, "priority": "CẤP BÁCH", "goods_type": None}])
     assert o["code"] == f"LSX-{vn_today():%Y%m%d}-01" and o["status"] == "Đang sản xuất" and o["priority"] == "CẤP BÁCH"
     assert [x["goods_type"] for x in o["lines"]] == ["In", None]  # product default, explicit "none"
-    assert o["totals"]["placed"] == 14 and o["delivery"] is None and o["revisions"][0]["action"] == "create"
+    assert o["totals"]["placed"] == 14 and o["delivery"] is None and [r["action"] for r in o["revisions"]] == ["confirm", "create"]
     second = shop.order([line(sku, 1)], supplier="  xưởng phú thọ ")
     assert second["code"].endswith("-02") and second["supplier"] == "Xưởng Phú Thọ"
     partners = [p for p in ok(client.get("/api/master/partners", headers=auth)) if p["type"] == "supplier"]
@@ -180,16 +186,17 @@ def test_codes_stay_reserved_after_rename_and_soft_delete(client, auth, shop):
     sku = shop.skus()[("Trắng", "S")]
     o = shop.order([line(sku, 5)], code="LSX-A")
     edited = ok(client.put(f"{P}/orders/{o['id']}", headers=auth,
-                           json={"version": 1, "reason": "đổi mã lệnh", "order": body_of(o, code="LSX-B")}))
+                           json={"version": o["version"], "reason": "đổi mã lệnh", "order": body_of(o, code="LSX-B")}))
     assert edited["code"] == "LSX-B"
     shop.order([line(sku, 1)], code="lsx-a", expect=409)
-    ok(client.post(f"{P}/orders/{o['id']}/delete", headers=auth, json={"version": 2, "reason": "hủy chứng từ"}))
+    ok(client.post(f"{P}/orders/{o['id']}/delete", headers=auth, json={"version": edited["version"], "reason": "hủy chứng từ"}))
     shop.order([line(sku, 1)], code="LSX-B", expect=409)
 
 
 def test_edit_any_status_with_reason_revision_and_received_line_locks(client, auth, shop):
     skus = shop.skus()
     a, b, c = skus[("Trắng", "S")], skus[("Trắng", "M")], skus[("Xám tiêu", "S")]
+    approve_standard(client, auth, "MIU66", ["Xám tiêu"], ["S", "M"])
     o = shop.order([line(a, 100), line(b, 50)], expect=201)
     first = next(x for x in o["lines"] if x["variant_id"] == a["id"])
     shop.receive(o, [(first["id"], 40)])
@@ -233,8 +240,9 @@ def test_cancel_reopen_soft_delete_restore(client, auth, shop):
     o = shop.order([line(sku, 100)])
     lid = o["lines"][0]["id"]
     shop.receive(o, [(lid, 30)])
+    shift = o["version"] - 1  # confirmation added one version
     act = lambda name, version, status=200, reason="xưởng chốt không giao": ok(  # noqa: E731
-        client.post(f"{P}/orders/{o['id']}/{name}", headers=auth, json={"version": version, "reason": reason}), status)
+        client.post(f"{P}/orders/{o['id']}/{name}", headers=auth, json={"version": version + shift, "reason": reason}), status)
     act("reopen", 2, 409)
     act("cancel", 2, 422, reason="x")
     cancelled = act("cancel", 2)  # allowed even though part was received
@@ -242,9 +250,9 @@ def test_cancel_reopen_soft_delete_restore(client, auth, shop):
     act("cancel", 3, 409)
     shop.receive(cancelled, [(lid, 1)], status=409)
     change = body_of(cancelled, lines=[{"id": lid, "variant_id": sku["id"], "qty": 120}])
-    ok(client.put(f"{P}/orders/{o['id']}", headers=auth, json={"version": 3, "reason": "thêm số", "order": change}), 409)
+    ok(client.put(f"{P}/orders/{o['id']}", headers=auth, json={"version": 3 + shift, "reason": "thêm số", "order": change}), 409)
     reopened = ok(client.put(f"{P}/orders/{o['id']}", headers=auth,
-                             json={"version": 3, "reason": "mở lại và thêm số", "reopen": True, "order": change}))
+                             json={"version": 3 + shift, "reason": "mở lại và thêm số", "reopen": True, "order": change}))
     assert (reopened["cancelled"], reopened["totals"]["pending"]) == (False, 90)
     deleted = act("delete", 4)  # soft delete is allowed with receipts
     assert deleted["pending_at_deletion"] == 90 and deleted["deleted_by"] == "Owner" and len(deleted["receipts"]) == 1
@@ -260,16 +268,21 @@ def test_cancel_reopen_soft_delete_restore(client, auth, shop):
 def test_bulk_status_is_all_or_nothing(client, auth, shop):
     sku = shop.skus()[("Trắng", "S")]
     a, b, done = shop.order([line(sku, 5)]), shop.order([line(sku, 5)], status="Nháp"), shop.order([line(sku, 2)])
+    same = shop.order([line(sku, 3)], status="Tạm dừng")
     shop.receive(done, [(done["lines"][0]["id"], 2)])
+    done = shop.get(done["id"])
     send = lambda targets, status="Tạm dừng": client.post(f"{P}/orders/bulk-status", headers=auth, json={  # noqa: E731
         "orders": [{"id": o["id"], "version": v} for o, v in targets], "status": status, "reason": "xưởng nghỉ lễ"})
-    ok(send([(a, 1), (b, 9)]), 409)
-    ok(send([(a, 1), (done, 2)]), 409)
+    ok(send([(a, a["version"]), (same, 99)]), 409)
+    ok(send([(a, a["version"]), (done, done["version"])]), 409)  # fully delivered orders cannot be moved
+    ok(send([(a, a["version"]), (b, b["version"])]), 409)  # an unconfirmed draft cannot skip the production gate
     assert shop.get(a["id"])["status"] == "Đang sản xuất"  # nothing was written
-    res = ok(send([(a, 1), (b, 1)], "Nháp"))
+    assert shop.get(b["id"])["status"] == "Nháp"
+    res = ok(send([(a, a["version"]), (same, same["version"])]))
     assert (res["changed"], res["unchanged"]) == (1, 1)
-    assert shop.get(b["id"])["version"] == 1 and shop.get(a["id"])["revisions"][0]["batch_id"] == res["batch_id"]
-    ok(send([(a, 1)]), 409)  # replaying the old payload conflicts instead of writing twice
+    assert shop.get(same["id"])["version"] == same["version"] and shop.get(a["id"])["revisions"][0]["batch_id"] == res["batch_id"]
+    ok(send([(a, a["version"])]), 409)  # replaying the old payload conflicts instead of writing twice
+    ok(send([(shop.get(a["id"]), shop.get(a["id"])["version"])], "Nháp"), 409)  # a confirmed order never goes back to draft
 
 
 # ---------------------------------------------------------------- receipts
@@ -328,7 +341,7 @@ def test_receipts_are_immutable_in_the_database_and_void_is_a_reversal(client, a
     now = shop.get(o["id"])
     assert now["totals"]["received"] == 0 and now["revisions"][0]["action"] == "receipt_void"
     with db_session() as s:
-        assert len(s.scalars(select(Receipt)).all()) == 1 and len(s.scalars(select(OrderRevision)).all()) == 3
+        assert len(s.scalars(select(Receipt)).all()) == 1 and len(s.scalars(select(OrderRevision)).all()) == 4  # + confirm
     # once the receipt is reversed the wrong line can be corrected, but its SKU identity stays part of history
     other = shop.skus()[("Trắng", "M")]
     ok(client.put(f"{P}/orders/{o['id']}", headers=auth, json={"version": now["version"], "reason": "sửa SKU nhầm",
@@ -344,12 +357,16 @@ def test_inbound_reconcile_preview_then_confirm(client, auth, shop, db_session):
     ok(client.put(f"{P}/variants/{sku['id']}", headers=auth,
                   json={"version": 1, "health": "Tăng trưởng", "day1": 40, "day2": 40, "stock": 30, "inbound": 999}))
     ok(client.put(f"{P}/variants/{idle['id']}", headers=auth, json={"version": 1, "inbound": 5}))
-    a = shop.order([line(sku, 100)])
-    shop.order([line(sku, 50)], status="Đã gửi xưởng")
+    soon = (vn_today() + timedelta(days=2)).isoformat()  # waiting goods only count with an ETA inside the cover window
+    a = shop.order([line(sku, 100)], delivery=soon)
+    late = shop.order([line(sku, 50)], status="Đã gửi xưởng")
+    assert shop.skus()[("Trắng", "S")]["forecast"]["need"] == 40 * 5 - 30 - 100  # the second order has no date yet
+    ok(client.put(f"{P}/orders/{late['id']}", headers=auth, json={"version": late["version"], "reason": "xưởng hẹn ngày giao",
+                                                                  "order": body_of(late, delivery=soon)}))
     shop.order([line(sku, 7)], status="Nháp")
     shop.order([line(sku, 11)], status="Tạm dừng")
     gone = shop.order([line(sku, 13)])
-    ok(client.post(f"{P}/orders/{gone['id']}/cancel", headers=auth, json={"version": 1, "reason": "bỏ lệnh"}))
+    ok(client.post(f"{P}/orders/{gone['id']}/cancel", headers=auth, json={"version": gone["version"], "reason": "bỏ lệnh"}))
     shop.receive(a, [(a["lines"][0]["id"], 30)])
     request = lambda **kw: ok(client.post(f"{P}/inbound/preview", headers=auth, json={"ids": [sku["id"], idle["id"]], **kw}))  # noqa: E731
     preview = request()

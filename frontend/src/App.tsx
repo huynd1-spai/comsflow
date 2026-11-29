@@ -57,13 +57,20 @@ import ReturnsAftercare from './pages/returns/Aftercare'
 import ReturnsConfig from './pages/returns/Config'
 import ProductionForecast from './pages/production/Forecast'
 import ProductionOrders from './pages/production/Orders'
-import ProductionReceipts from './pages/production/Receipts'
-import ProductionAutoReorder from './pages/production/AutoReorder'
 import ProductionHistory from './pages/production/History'
 import ProductionAnalysis from './pages/production/Analysis'
 import ProductionStock from './pages/production/Stock'
 import ProductionConfig from './pages/production/Config'
-import ProductionOverview from './pages/production/Overview'
+import ProductionDashboard from './pages/production/Dashboard'
+import ProductionSamples from './pages/production/Samples'
+import ProductionReceiving from './pages/production/Receiving'
+import ProductionQc from './pages/production/Qc'
+import ProductionDefects from './pages/production/Defects'
+import ProductionFormula from './pages/production/Formula'
+import ProductionQcCriteria from './pages/production/QcCriteria'
+import ProductionPermissions from './pages/production/Permissions'
+import ProductionWorkshops from './pages/production/Workshops'
+import ProductionLegacy from './pages/production/Legacy'
 import ProductionArchive from './pages/production/Archive'
 import ProductionDeleted from './pages/production/Deleted'
 import ProductionProducts from './pages/production/Products'
@@ -158,15 +165,25 @@ function Gate() {
         ) : null}
         {can?.modules?.production?.read ? (
           <>
-            <Route path="production" element={<ProductionForecast />} />
+            <Route path="production" element={<ProductionDashboard />} />
+            <Route path="production/forecast" element={<ProductionForecast />} />
+            <Route path="production/samples" element={<ProductionSamples />} />
+            <Route path="production/receiving" element={<ProductionReceiving />} />
+            <Route path="production/qc" element={<ProductionQc />} />
+            <Route path="production/defects" element={<ProductionDefects />} />
+            <Route path="production/formula" element={<ProductionFormula />} />
+            <Route path="production/qc-criteria" element={<ProductionQcCriteria />} />
+            <Route path="production/permissions" element={<ProductionPermissions />} />
+            <Route path="production/workshops" element={<ProductionWorkshops />} />
+            <Route path="production/legacy" element={<ProductionLegacy />} />
             <Route path="production/orders" element={<ProductionOrders />} />
-            <Route path="production/receipts" element={<ProductionReceipts />} />
-            <Route path="production/auto" element={<ProductionAutoReorder />} />
+            <Route path="production/receipts" element={<Navigate to="/production/receiving" replace />} />
+            <Route path="production/auto" element={<Navigate to="/production/legacy" replace />} />
             <Route path="production/history" element={<ProductionHistory />} />
             <Route path="production/analysis" element={<ProductionAnalysis />} />
             <Route path="production/stock" element={<ProductionStock />} />
             <Route path="production/config" element={<ProductionConfig />} />
-            <Route path="production/overview" element={<ProductionOverview />} />
+            <Route path="production/overview" element={<Navigate to="/production" replace />} />
             <Route path="production/archive" element={<ProductionArchive />} />
             <Route path="production/deleted" element={<ProductionDeleted />} />
             <Route path="production/products" element={<ProductionProducts />} />

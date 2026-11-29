@@ -13,6 +13,7 @@ from app.engines.production import vn_today
 from app.models_inventory import StockMovement
 from app.models_production import JsonSource, Receipt, UnmatchedReceipt
 from app.services import kpi_registry
+from tests.prd_helpers import into_production
 
 P = "/api/production"
 PNG = b"\x89PNG\r\n\x1a\n" + b"synthetic-slip-photo"
@@ -180,9 +181,10 @@ def shop(client, auth):
     sku = skus[("Ghi tây (Phối nâu)", "M")]
 
     def make(qty, when, supplier="Xưởng A", variant=None):
-        return ok(client.post(f"{P}/orders", headers=auth, json={
-            "supplier": supplier, "requested_by": "Lan", "status": "Đang sản xuất", "ordered_at": f"{when}T08:00:00+07:00",
+        draft_order = ok(client.post(f"{P}/orders", headers=auth, json={
+            "supplier": supplier, "requested_by": "Lan", "status": "Nháp", "ordered_at": f"{when}T08:00:00+07:00",
             "lines": [{"variant_id": (variant or sku)["id"], "qty": qty}]}), 201)
+        return into_production(client, auth, draft_order)
 
     def row(qty, **over):
         return {"id": uuid.uuid4().hex, "sku": "MIU37", "color": sku["color"], "size": "M", "qty": qty, "bag": "1",
@@ -233,7 +235,7 @@ def test_stale_preview_new_order_and_expiry_write_nothing(client, auth, shop, db
     d, f = shop.draft(), shop.form([shop.row(100)])
     pl = shop.allocate(d, f)
     ok(client.post(f"{P}/orders/{old['id']}/receipts", headers={**auth, "Idempotency-Key": "direct-receipt-1"},
-                   json={"version": 1, "date": vn_today().isoformat(), "lines": [{"line_id": old["lines"][0]["id"], "qty": 100}]}), 201)
+                   json={"version": old["version"], "date": vn_today().isoformat(), "lines": [{"line_id": old["lines"][0]["id"], "qty": 100}]}), 201)
     shop.confirm(d, f, pl, status=409)
     pl = shop.allocate(d, f, status=200)
     shop.make(10, "2026-10-20")  # a new matching order appears after the preview
@@ -281,7 +283,7 @@ def test_pure_unmatched_slip_and_void_removes_a_receipt_from_the_report(client, 
     assert shop.confirm(d, f, shop.allocate(d, f), accept_unmatched=True)["received"] == 9
     o = shop.make(10, "2026-10-01")
     d2, f2 = shop.draft(), shop.form([shop.row(4, mode="manual", order_id=o["id"])])
-    res = shop.confirm(d2, f2, orders=[{"id": o["id"], "version": 1}])  # a fully manual slip needs no preview
+    res = shop.confirm(d2, f2, orders=[{"id": o["id"], "version": o["version"]}])  # a fully manual slip needs no preview
     assert ok(client.get(f"{P}/incoming-report", headers=auth))["totals"]["received"] == 13
     rid = res["receipts"][0]["receipt_id"]
     ok(client.post(f"{P}/receipts/{rid}/void", headers=auth, json={"reason": "đếm nhầm"}))
@@ -293,12 +295,12 @@ def test_remembered_colour_is_never_silently_replaced(client, auth, shop):
     b = shop.make(50, "2026-10-02", variant=shop.skus[("Đen (phối hồng)", "M")])
     d = shop.draft()
     f = shop.form([shop.row(1, mode="manual", order_id=a["id"], color="ghi", remember=True)])
-    shop.confirm(d, f, orders=[{"id": a["id"], "version": 1}])
+    shop.confirm(d, f, orders=[{"id": a["id"], "version": a["version"]}])
     assert ok(client.get(f"{P}/color-aliases", headers=auth)) == [{"sku": "MIU37", "raw_color": "ghi", "color": "Ghi tây (Phối nâu)"}]
     d = shop.draft()
     f = shop.form([shop.row(1, mode="manual", order_id=b["id"], color="ghi", remember=True,
                             variant_id=shop.skus[("Đen (phối hồng)", "M")]["id"])])
-    shop.confirm(d, f, orders=[{"id": b["id"], "version": 1}], status=409)
+    shop.confirm(d, f, orders=[{"id": b["id"], "version": b["version"]}], status=409)
     assert shop.get(b["id"])["totals"]["received"] == 0  # the whole slip rolled back
 
 
@@ -401,17 +403,18 @@ def test_dashboard_reports_and_bi_numbers(client, auth, shop, db_session):
         assert not [e for e in errors if e["module"] == "production"]
     ok(client.put(f"{P}/variants/{shop.sku['id']}", headers=auth,
                   json={"version": 1, "health": "Tăng trưởng", "day1": 10, "day2": 10, "stock": 5}))
-    o = ok(client.post(f"{P}/orders", headers=auth, json={
-        "supplier": "Xưởng A", "requested_by": "Lan", "status": "Đang sản xuất", "delivery": (today - timedelta(days=9)).isoformat(),
-        "lines": [{"variant_id": shop.sku["id"], "qty": 100}]}), 201)
+    o = into_production(client, auth, ok(client.post(f"{P}/orders", headers=auth, json={
+        "supplier": "Xưởng A", "requested_by": "Lan", "status": "Nháp", "delivery": (today - timedelta(days=9)).isoformat(),
+        "lines": [{"variant_id": shop.sku["id"], "qty": 100}]}), 201))
     ok(client.post(f"{P}/orders/{o['id']}/receipts", headers={**auth, "Idempotency-Key": "receipt-bi-0001"},
-                   json={"version": 1, "date": today.isoformat(), "lines": [{"line_id": o["lines"][0]["id"], "qty": 30}]}), 201)
-    dash = ok(client.get(f"{P}/dashboard", headers=auth))
-    m = dash["metrics"]
-    assert (m["products"], m["skus"], m["stock"], m["suggested"], m["placed"], m["received"], m["pending"], m["overdue_orders"]) == \
-        (1, 4, 5, 45, 100, 30, 70, 1)
-    assert dash["priority"][0]["need"] == 45 and dash["overdue"][0]["code"] == o["code"]
-    assert ok(client.get(f"{P}/dashboard", headers=auth, params={"supplier": "Không có"}))["metrics"]["placed"] == 0
+                   json={"version": o["version"], "date": today.isoformat(), "lines": [{"line_id": o["lines"][0]["id"], "qty": 30}]}), 201)
+    dash = {x["key"]: x for x in ok(client.get(f"{P}/dashboard", headers=auth))["metrics"]}
+    assert [dash[k]["value"] for k in ("ordered", "received_new", "pending_delivery", "pending_qc", "quality_short")] == [100, 30, 70, 30, 100]
+    assert dash["accepted"]["value"] is None and dash["otd_qty"]["value"] is None  # not inspected, no delivery batches: no made-up zero
+    items = ok(client.get(f"{P}/forecast", headers=auth))["items"]
+    assert sum(x["forecast"]["need"] for x in items) == 45
+    empty = ok(client.get(f"{P}/dashboard", headers=auth, params={"supplier": "Không có"}))
+    assert next(x for x in empty["metrics"] if x["key"] == "ordered")["value"] == 0
     assert ok(client.get(f"{P}/reports/share", headers=auth))["totals"]["pending"] == 70
     assert ok(client.get(f"{P}/reports/pending", headers=auth, params={"query": "ghi tay"}))["total"] == 70
     ok(client.get(f"{P}/reports/pending", headers=auth, params={"date_from": "2026-12-02", "date_to": "2026-12-01"}), 422)
@@ -422,7 +425,8 @@ def test_dashboard_reports_and_bi_numbers(client, auth, shop, db_session):
         alerts, alert_errors = kpi_registry.collect_alerts(s, ws, today.isoformat(), today.isoformat())
     assert not [e for e in errors + alert_errors if e["module"] == "production"]
     values = {k["key"]: k["value"] for k in kpis if k["module"] == "production"}
-    assert values == {"production.critical_skus": 1, "production.suggested_units": 45, "production.pending_units": 70,
+    assert values == {"production.quality_short_units": 100, "production.pending_qc_units": 30, "production.open_defect_units": 0,
+                      "production.critical_skus": 1, "production.suggested_units": 45, "production.pending_units": 70,
                       "production.overdue_orders": 1, "production.units_received": 30, "production.unmatched_units": 0}
     codes = {a["code"]: a["severity"] for a in alerts if a["module"] == "production"}
     assert codes == {"production.critical_skus": "danger", "production.overdue_orders": "danger"}

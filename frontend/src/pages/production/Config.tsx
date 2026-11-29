@@ -34,7 +34,7 @@ export default function ProductionConfig() {
   })
   return (
     <>
-      <PageHeader title="Cấu hình & dữ liệu" subtitle="Nguồn dữ liệu của phân hệ Sản xuất. Mọi dữ liệu đến từ file tải lên hoặc nhập tay; chưa có kết nối API." />
+      <PageHeader title="Nguồn dữ liệu" subtitle="Bán hàng, tồn kho và danh mục dùng cho đề xuất gối. Mọi dữ liệu đến từ file tải lên hoặc nhập tay; chưa có kết nối API." />
       <div className="space-y-4">
         <ReadOnlyNotice need="plan" />
         {flash && <Notice tone="success">{flash}</Notice>}
@@ -45,7 +45,7 @@ export default function ProductionConfig() {
               {perms.plan && <Button variant="secondary" onClick={() => setDialog('planner')}>Nhập file kế hoạch (SKU mới)</Button>}
               <Link className="font-semibold text-brand-700 underline" to="/production/analysis">Nhập file đơn hàng TikTok →</Link>
             </div>
-            <p className="text-ink-500">Cập nhật tồn cho một số SKU: chọn SKU ở trang Dự kiến sản xuất rồi bấm "Cập nhật tồn từ file".</p>
+            <p className="text-ink-500">Cập nhật tồn cho một số SKU: chọn SKU ở trang Đề xuất gối rồi bấm "Cập nhật tồn từ file".</p>
             <div><ExportButtons kind="skus" label="Xuất kế hoạch" /></div>
           </div>
         </Card>
@@ -62,13 +62,6 @@ export default function ProductionConfig() {
           {!aliases.data?.length ? <div className="p-4"><Empty>Chưa có quy ước nào.</Empty></div> : (
             <Table head={[{ label: 'Mã' }, { label: 'Viết trên phiếu' }, { label: 'Màu trong danh mục' }]}>{aliases.data.map((a) => <tr key={`${a.sku}-${a.raw_color}`}><Td>{a.sku}</Td><Td>{a.raw_color}</Td><Td>{a.color}</Td></tr>)}</Table>
           )}
-        </Card>
-        <Card title="Quyền trong phân hệ Sản xuất" padded={false}>
-          <Table head={[{ label: 'Vai trò' }, { label: 'Xem' }, { label: 'Kế hoạch & nhập liệu' }, { label: 'Tạo / sửa / hủy lệnh' }, { label: 'Xóa / khôi phục' }, { label: 'Nhận hàng' }, { label: 'Đảo phiếu, nhập toàn bộ tồn' }]}>
-            {([['owner, admin', 1, 1, 1, 1, 1, 1], ['manager (lập kế hoạch)', 1, 1, 1, 1, 1, 0], ['warehouse (thủ kho)', 1, 0, 0, 0, 1, 0], ['accountant', 1, 0, 0, 0, 0, 0], ['viewer', 0, 0, 0, 0, 0, 0]] as const).map(([role, ...flags]) =>
-              <tr key={role}><Td>{role}</Td>{flags.map((x, i) => <Td key={i}>{x ? '✓' : '—'}</Td>)}</tr>)}
-          </Table>
-          <p className="px-4 py-2 text-xs text-ink-500">Máy chủ kiểm tra quyền ở mỗi thao tác. Cấp vai trò ở Master Data › Tài khoản & phân quyền.</p>
         </Card>
       </div>
       {dialog === 'stock' && <StockImportModal ids={null} onClose={() => setDialog(null)} onDone={(m) => { setDialog(null); setFlash(m) }} />}

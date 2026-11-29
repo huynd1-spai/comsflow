@@ -1,4 +1,4 @@
-"""Production overview, reports and CSV / XLSX exports."""
+"""Production reports and CSV / XLSX exports (the KPI dashboard lives in production_dashboard.py)."""
 from __future__ import annotations
 
 import csv
@@ -14,38 +14,11 @@ from ..engines import production as eng
 from ..engines import production_reports as reports
 from ..engines import production_sales as sales
 from . import production as svc
+from . import production_defects as defects
 from . import production_imports as imports
 from . import production_incoming as incoming
 from . import production_orders as ords
-
-
-def dashboard(db: Session, ws: uuid.UUID, sku: str = "", supplier: str = "", date_from: str = "", date_to: str = "") -> dict:
-    """Date and workshop filters apply to orders; the product code applies to orders, stock and forecast."""
-    today = eng.vn_today().isoformat()
-    sku = eng.code_of(sku)
-    all_rows = ords.order_rows(db, ws)
-    orders = [o for o in all_rows if not o["deleted"] and (not supplier or o["supplier"] == supplier)
-              and (not sku or any(i["sku"] == sku for i in o["items"]))
-              and (not date_from or o["date"] >= date_from) and (not date_to or o["date"] <= date_to)]
-    summed = [(o, eng.totals(o["items"], o["cancelled"], o["status"])) for o in orders]
-    table = svc.forecast_table(db, ws)
-    skus = [v for v in table["items"] if not sku or v["product_code"] == sku]
-    need = sorted((v for v in skus if v["forecast"]["need"] > 0), key=lambda v: -v["forecast"]["need"])
-    overdue = [{"id": o["id"], "code": o["code"], "supplier": o["supplier"], "delivery": o["delivery"], "pending": t["pending"]}
-               for o, t in summed if o["delivery"] and o["delivery"] < today and t["pending"] > 0]
-    overdue.sort(key=lambda r: r["delivery"])
-    return {"today": today, "policy": table["policy"],
-            "metrics": {"products": len({v["product_code"] for v in skus}), "skus": len(skus),
-                        "stock": sum(v["stock"] or 0 for v in skus), "stock_unknown": sum(1 for v in skus if v["stock"] is None),
-                        "suggested": sum(v["forecast"]["need"] for v in need), "critical": sum(1 for v in skus if v["forecast"]["flag"] == "critical"),
-                        "placed": sum(t["placed"] for _, t in summed), "received": sum(t["received"] for _, t in summed),
-                        "pending": sum(t["pending"] for _, t in summed), "pending_orders": sum(1 for _, t in summed if t["pending"] > 0),
-                        "overdue_orders": len(overdue)},
-            "priority": [{"id": v["id"], "sku": v["product_code"], "color": v["color"], "size": v["size"], "need": v["forecast"]["need"],
-                          "flag": v["forecast"]["flag"], "flag_label": v["forecast"]["flag_label"]} for v in need[:6]],
-            "overdue": overdue[:50],
-            "options": {"skus": sorted({v["product_code"] for v in table["items"]}),
-                        "suppliers": sorted({o["supplier"] for o in all_rows if not o["deleted"]})}}
+from . import production_standards as standards
 
 
 def share_report(db: Session, ws: uuid.UUID, filters: dict) -> dict:
@@ -74,12 +47,16 @@ def _check_range(f: dict) -> None:
 
 # ---------------------------------------------------------------- exports
 
+def _decorated(db: Session, ws: uuid.UUID) -> list[tuple[dict, Any]]:
+    orders = ords.all_orders(db, ws)
+    return list(zip(standards.decorate(db, ws, [ords.order_dict(o) for o in orders]), orders))
+
+
 def _order_lines_rows(db: Session, ws: uuid.UUID, deleted: bool, search: str, delivery: str, order_id: str) -> list[list[Any]]:
     head = ["Mã lệnh", "Ngày lệnh", "Xưởng", "Hẹn giao", "Mã SP", "Màu"]
     chosen = []
     needle = eng.searchable(search)
-    for o in ords.all_orders(db, ws):
-        d = ords.order_dict(o)
+    for d, o in _decorated(db, ws):
         if order_id:
             if d["id"] != order_id:
                 continue
@@ -98,7 +75,7 @@ def _order_lines_rows(db: Session, ws: uuid.UUID, deleted: bool, search: str, de
         if not chosen:
             raise HTTPException(404, "Không tìm thấy lệnh.")
         rows = [[*head, *eng.SIZES, "Tổng", "Ưu tiên", "Người đặt", "Trạng thái", "Ghi chú", "Đã nhận", "Còn chờ", "Giao dư",
-                 "Tiến độ (%)", "Loại hàng"]]
+                 "Tiến độ (%)", "Loại hàng", "Chuẩn mẫu"]]
         for d in chosen:
             groups: dict[tuple, list[dict]] = {}
             for x in d["lines"]:
@@ -109,21 +86,40 @@ def _order_lines_rows(db: Session, ws: uuid.UUID, deleted: bool, search: str, de
                 rows.append([d["code"], d["date"], d["supplier"], d["delivery"], sku, color,
                              *[sum(x["qty"] for x in items if x["size"] == s) for s in eng.SIZES], placed,
                              eng.highest_priority(x["priority"] for x in items), d["requested_by"], d["totals"]["delivery_status"],
-                             d["notes"], got, 0 if d["cancelled"] else sum(max(0, x["qty"] - x["received"]) for x in items),
+                             d["notes"], got, 0 if d["cancelled"] or d["closure"] else sum(max(0, x["qty"] - x["received"]) for x in items),
                              sum(max(0, x["received"] - x["qty"]) for x in items), round(got / placed * 100, 1),
-                             " / ".join(dict.fromkeys(x["goods_type"] or "Chưa chọn" for x in items))])
+                             " / ".join(dict.fromkeys(x["goods_type"] or "Chưa chọn" for x in items)),
+                             " / ".join(dict.fromkeys(_standard_label(x) for x in items))])
         return rows
-    rows = [[*head, "Size", "SL đặt", "Đã nhận", "Còn chờ", "Giao dư", "Ưu tiên", "Người đặt", "Trạng thái", "Ghi chú", "Loại hàng"]]
+    rows = [[*head, "Size", "SL đặt", "Đã nhận", "Còn chờ", "Giao dư", "Ưu tiên", "Người đặt", "Trạng thái", "Ghi chú", "Loại hàng",
+             "Chuẩn mẫu"]]
     for d in chosen:
         for x in d["lines"]:
             rows.append([d["code"], d["date"], d["supplier"], d["delivery"], x["sku"], x["color"], x["size"], x["qty"], x["received"],
-                         0 if d["cancelled"] else max(0, x["qty"] - x["received"]), max(0, x["received"] - x["qty"]), x["priority"],
-                         d["requested_by"], d["totals"]["delivery_status"], d["notes"], x["goods_type"] or "Chưa chọn"])
+                         0 if d["cancelled"] or d["closure"] else max(0, x["qty"] - x["received"]), max(0, x["received"] - x["qty"]),
+                         x["priority"], d["requested_by"], d["totals"]["delivery_status"], d["notes"], x["goods_type"] or "Chưa chọn",
+                         _standard_label(x)])
     return rows
+
+
+def _standard_label(line: dict) -> str:
+    s = line.get("standard")
+    return "Chưa gắn" if not s else s["label"] + ("" if s["approved"] else " (chưa duyệt)")
 
 
 def export_rows(db: Session, ws: uuid.UUID, kind: str, f: dict) -> list[list[Any]]:
     day = lambda k: svc.parse_day(f.get(k))  # noqa: E731
+    if kind == "defects":  # the same filters and the same open balances as the defect list
+        head = ["Case", "Case cha", "Xưởng", "Lệnh", "Phiếu nhận", "Mã SP", "Màu", "Size", "Chuẩn mẫu", "Lô QC", "Mã lỗi", "Mức độ",
+                "SL đầu", "SL còn mở", "Chờ xử lý", "Ở xưởng", "Chờ tái QC", "Loại chờ quyết định", "Đạt lại", "Đã loại / hoàn trả",
+                "Phương án", "Vị trí", "Người xử lý", "Hạn", "Quá hạn", "Trạng thái", "Tuổi (ngày)"]
+        found = defects.case_list(db, ws, f)
+        body = [[r["code"], r["parent"], r["supplier"], r["order_code"], r["receipt_number"], r["sku"], r["color"], r["size"],
+                 r["standard"], r["qc_code"], ", ".join(r["defect_codes"]), r["severity"], r["initial"], r["open"], r["held"],
+                 r["workshop"], r["reqc"], r["rejected_pending"], r["accepted"], r["rejected"], r["plan_label"], r["location"],
+                 r["assignee"], r["due_date"], "Có" if r["overdue"] else "Không", r["status"], r["age_days"]] for r in found]
+        total = ["TỔNG", *[""] * 12, sum(r["open"] for r in found), *[""] * 13]
+        return [head, *body, total]
     if kind in ("orders", "archived"):
         return _order_lines_rows(db, ws, kind == "archived", f.get("search") or "", f.get("delivery") or "", f.get("order_id") or "")
     if kind == "skus":  # same header as the planner import file

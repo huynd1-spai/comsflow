@@ -72,27 +72,6 @@ def normalize_label(v: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", searchable(v)).strip()
 
 
-# ---------------------------------------------------------------- permissions (enforced by the production router)
-
-ALL_PERMISSIONS = ("plan", "order", "archive", "receive", "admin")
-ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
-    "owner": ALL_PERMISSIONS,
-    "admin": ALL_PERMISSIONS,
-    "manager": ("plan", "order", "archive", "receive"),  # "Production Planner" who may also receive goods
-    "warehouse": ("receive",),
-    "accountant": (),
-}
-
-
-def permissions_of(role: str) -> dict[str, bool]:
-    have = ROLE_PERMISSIONS.get(role, ())
-    return {p: p in have for p in ALL_PERMISSIONS}
-
-
-def roles_with(permission: str) -> tuple[str, ...]:
-    return tuple(r for r, ps in ROLE_PERMISSIONS.items() if permission in ps)
-
-
 # ---------------------------------------------------------------- planning policy & forecast
 
 DEFAULT_POLICY: dict[str, Any] = {"target_days": 5, "lead_days": 3, "safe_days": 0, "include_lead": False, "round_to": 1}
@@ -100,8 +79,18 @@ POLICY_LIMITS: dict[str, tuple[int, int]] = {"target_days": (1, 45), "lead_days"
 POLICY_LABEL = {"target_days": "Ngày tồn mục tiêu", "lead_days": "Ngày chờ xưởng", "safe_days": "Ngày tồn an toàn", "round_to": "Bội số đặt hàng"}
 
 
+# later additions (slide 22): absent means the default, so the earlier five settings keep their meaning
+FORMULA_EXTRAS: dict[str, int] = {"moq": 1, "window_days": 2}
+WINDOWS = (2, 5)
+
+
 def policy_errors(p: dict[str, Any]) -> list[str]:
     errs = []
+    moq, window = p.get("moq", 1), p.get("window_days", 2)
+    if isinstance(moq, bool) or not isinstance(moq, int) or not 1 <= moq <= 100_000:
+        errs.append("MOQ phải là số nguyên từ 1 đến 100.000.")
+    if window not in WINDOWS:
+        errs.append("Nhịp bán chỉ tính theo 2 hoặc 5 ngày.")
     for k, (lo, hi) in POLICY_LIMITS.items():
         v = p.get(k)
         if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
@@ -124,18 +113,30 @@ def num_text(v: float | int | None) -> str:
 
 
 def forecast(row: dict[str, Any], policy: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Suggested quantity of one SKU. ``row``: size, health, day1, day2, abnormal, manual_rate, stock (None = unknown),
-    inbound, pilot_qty. Only the growth stage is computed automatically; the system never changes a lifecycle stage.
+    """Suggested quantity of one SKU (slide 22). ``row``: size, health, day1, day2, rate5 (None = fewer than five
+    complete days), abnormal, manual_rate, stock (None = unknown), inbound (waiting goods with a valid ETA), pilot_qty.
+    Only the growth stage is computed automatically; the system never changes a lifecycle stage.
+
+    need = max(0, rate x cover days - stock - valid waiting goods); a positive need is raised to the MOQ and rounded up
+    to the lot multiple, a zero need stays zero.
     """
     policy = DEFAULT_POLICY if policy is None else policy
     valid = not policy_errors(policy)
-    sale = float(row.get("manual_rate") or 0) if row.get("abnormal") else (float(row.get("day1") or 0) + float(row.get("day2") or 0)) / 2
+    window_note = ""
+    if row.get("abnormal"):
+        sale, window = float(row.get("manual_rate") or 0), "manual"
+    elif policy.get("window_days", 2) == 5 and row.get("rate5") is not None:
+        sale, window = float(row["rate5"]), 5
+    else:
+        sale, window = (float(row.get("day1") or 0) + float(row.get("day2") or 0)) / 2, 2
+        if policy.get("window_days", 2) == 5:
+            window_note = "Chưa đủ 5 ngày dữ liệu đầy đủ: đang tính theo 2 ngày, cần kiểm tra."
     stock, inbound = row.get("stock"), row.get("inbound") or 0
     known = stock is not None
     cover = stock / sale if known and sale > 0 else None  # incoming goods are deliberately not part of days of cover
     eff = effective_days(policy) if valid else 0
     out = {"sale": sale, "cover": cover, "effective_days": eff, "need": 0, "raw": 0, "target": 0, "flag": "new",
-           "basis": "Không tự gối; nhập SL test"}
+           "basis": "Không tự gối; nhập SL test", "window": window, "window_note": window_note}
 
     def done(flag: str, basis: str) -> dict[str, Any]:
         out.update(flag=flag, basis=basis, flag_label=FLAG_LABEL[flag])
@@ -162,7 +163,8 @@ def forecast(row: dict[str, Any], policy: dict[str, Any] | None = None) -> dict[
         return done("unknown", "Thiếu tốc độ bán chuẩn")
     out["target"] = math.ceil(sale * policy["target_days"])
     out["raw"] = max(0, math.ceil(sale * eff - stock - inbound))
-    out["need"] = math.ceil(out["raw"] / policy["round_to"]) * policy["round_to"]
+    moq = policy.get("moq", 1)
+    out["need"] = math.ceil(max(out["raw"], moq) / policy["round_to"]) * policy["round_to"] if out["raw"] else 0
     if not out["need"]:
         flag = "ok"
     elif cover is not None and cover <= policy["lead_days"] + 2:
@@ -170,6 +172,8 @@ def forecast(row: dict[str, Any], policy: dict[str, Any] | None = None) -> dict[
     else:
         flag = "warning"
     basis = f"{num_text(sale)} × {eff} − {stock} − {inbound}"
+    if moq != 1:
+        basis += f" (MOQ {moq})"
     if policy["round_to"] != 1:
         basis += f" (bội {policy['round_to']})"
     return done(flag, basis)

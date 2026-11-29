@@ -38,7 +38,7 @@ export function PriorityBadge({ value }: { value: string }) {
   return <Badge tone={PRIORITY_TONE[value] ?? 'gray'}>{value}</Badge>
 }
 export function DeliveryBadge({ status, cancelled }: { status: string; cancelled?: boolean }) {
-  const tone = cancelled ? 'gray' : status === 'Đã giao đủ' ? 'green' : status === 'Đã giao vượt' ? 'blue' : status === 'Đã giao một phần' ? 'brand' : 'amber'
+  const tone = cancelled ? 'gray' : status === 'Đã giao đủ' || status === 'Hoàn tất có duyệt' ? 'green' : status === 'Đã giao vượt' ? 'blue' : status === 'Đã giao một phần' ? 'brand' : 'amber'
   return <Badge tone={tone}>{status}</Badge>
 }
 

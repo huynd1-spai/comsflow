@@ -380,3 +380,7 @@ for _model in (OrderRevision, Receipt, ReceiptLine, ReceiptVoid, UnmatchedReceip
     event.listen(_table, "after_create", DDL(
         f"CREATE TRIGGER trg_{_table.name}_append_only BEFORE UPDATE OR DELETE ON {_table.name} "
         "FOR EACH ROW EXECUTE FUNCTION prd_append_only()"))
+
+
+# the second schema layer (samples, QC, defects) registers its tables together with these
+from . import models_production_quality  # noqa: E402,F401

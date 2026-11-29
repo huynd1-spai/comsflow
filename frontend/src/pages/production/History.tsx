@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { OrderList } from '../../components/production-order-list'
+import { ReceivingReport } from '../../components/production-receiving-report'
 import { REVISION_LABEL, fmtDateTime, type Activity, type Order, type Receipt } from '../../components/production-model'
 import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
@@ -15,6 +16,7 @@ export default function ProductionHistory() {
   const { from, to } = usePeriod()
   const [params, setParams] = useSearchParams()
   const [showCosts, setShowCosts] = useState(false)
+  const [showReport, setShowReport] = useState(false)
   const openId = params.get('order')
   const setOpen = (id: string | null) => setParams(id ? { order: id } : {}, { replace: true })
   const orders = useQuery({ queryKey: ['production', 'orders'], queryFn: () => get<Order[]>('/production/orders') })
@@ -29,6 +31,9 @@ export default function ProductionHistory() {
         <ErrorBox error={orders.error} onRetry={() => orders.refetch()} />
         {orders.isLoading && <Spinner />}
         {orders.data && <OrderList orders={orders.data} mode="history" openId={openId} onOpen={setOpen} />}
+
+        <Button size="sm" variant="secondary" aria-expanded={showReport} onClick={() => setShowReport(!showReport)}>{showReport ? 'Ẩn báo cáo hàng về' : 'Báo cáo hàng về (đã / chưa đối chiếu)'}</Button>
+        {showReport && <ReceivingReport />}
 
         <Card title="Đợt giao trong kỳ" padded={false}>
           <ErrorBox error={receipts.error} />

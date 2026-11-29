@@ -1,57 +1,12 @@
-// "Preview, check, confirm" dialogs that feed the forecast: reconcile incoming goods, update stock from the stock-count
-// file, import the planner file.
+// "Preview, check, confirm" dialogs that feed the reorder suggestion: update stock from the stock-count file and import
+// the planner file.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { post, upload } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
-import { fmtDateTime, newId } from './production-model'
+import { newId } from './production-model'
 import { usePermissions } from './production-parts'
 import { Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
-
-interface InboundPreview {
-  id: string; fetched_at: string; errors: string[]; ignored: { code: string; reason: string }[]
-  rows: { id: number; sku: string; color: string; size: string; previous: number; inbound: number; sources: { order_id: string; code: string; ordered: number; received: number; pending: number }[] }[]
-}
-
-export function InboundModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => void; onDone: (msg: string) => void }) {
-  const qc = useQueryClient()
-  const [drafts, setDrafts] = useState(false)
-  const [paused, setPaused] = useState(false)
-  const [dirty, setDirty] = useState(true)
-  const preview = useMutation({ mutationFn: () => post<InboundPreview>('/production/inbound/preview', { ids, include_drafts: drafts, include_paused: paused }), onSuccess: () => setDirty(false) })
-  const confirm = useMutation({
-    mutationFn: (id: string) => post<{ count: number }>(`/production/inbound/${id}/confirm`),
-    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['production'] }); onDone(`Đã cập nhật hàng đang về cho ${r.count} SKU (thay thế, không cộng dồn).`) },
-  })
-  const p = preview.data
-  return (
-    <Modal open wide title="Đối soát hàng đang về từ lệnh sản xuất" onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button disabled={!p || dirty || !!p.errors.length} loading={confirm.isPending} onClick={() => p && confirm.mutate(p.id)}>Cập nhật hàng đang về</Button></>}>
-      <div className="space-y-3 text-sm">
-        <Notice tone="info">Hàng đang về = tổng (số đặt − đã nhận) theo từng SKU. Lệnh đã xóa hoặc đã hủy luôn bị loại. Giá trị mới <b>thay thế</b> số hiện tại; SKU không còn lệnh sẽ về 0, kể cả số bạn đã nhập tay.</Notice>
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={drafts} onChange={(e) => { setDrafts(e.target.checked); setDirty(true) }} />Tính cả lệnh Nháp</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={paused} onChange={(e) => { setPaused(e.target.checked); setDirty(true) }} />Tính cả lệnh Tạm dừng</label>
-          <Button size="sm" variant="secondary" loading={preview.isPending} onClick={() => preview.mutate()}>{p ? 'Đối soát lại' : `Đối soát ${ids.length} SKU`}</Button>
-        </div>
-        <ErrorBox error={preview.error} /><ErrorBox error={confirm.error} />
-        {p && (
-          <>
-            {dirty && <Notice tone="warning">Lựa chọn đã thay đổi; bấm "Đối soát lại" trước khi cập nhật.</Notice>}
-            {p.errors.map((e) => <Notice key={e} tone="danger">{e}</Notice>)}
-            <p className="text-ink-500">Đối soát lúc {fmtDateTime(p.fetched_at)}; bản xem trước có hiệu lực 15 phút.</p>
-            <Table head={[{ label: 'Mã · màu' }, { label: 'Size' }, { label: 'Hiện tại', right: true }, { label: 'Đang về mới', right: true }, { label: 'Các lệnh còn chờ' }]}>
-              {p.rows.slice(0, 200).map((r) => <tr key={r.id}><Td><b>{r.sku}</b> · {r.color}</Td><Td>{r.size}</Td><Td right>{fmtNum(r.previous)}</Td><Td right className="font-semibold">{fmtNum(r.inbound)}</Td>
-                <Td className="text-xs">{r.sources.length ? r.sources.map((s) => <div key={s.order_id}>{s.code}: {s.ordered} − {s.received} = <b>{s.pending}</b></div>) : 'Không có lệnh hợp lệ → 0'}</Td></tr>)}
-            </Table>
-            {p.rows.length > 200 && <p>Hiển thị 200/{p.rows.length} SKU; xác nhận áp dụng toàn bộ.</p>}
-            {p.ignored.length > 0 && <details><summary>{p.ignored.length} lệnh bị loại khỏi đối soát</summary>{p.ignored.slice(0, 100).map((o) => <div key={o.code}>{o.code} · {o.reason}</div>)}</details>}
-          </>
-        )}
-      </div>
-    </Modal>
-  )
-}
 
 interface StockPreview {
   id: string; filename: string; errors: string[]; warnings: string[]; count: number; read_rows: number; fetched_at: string; mapping: Record<string, string>

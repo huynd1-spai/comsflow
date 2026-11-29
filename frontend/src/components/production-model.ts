@@ -17,33 +17,41 @@ export const FLAG_TONE: Record<string, Tone> = {
 
 export interface Permissions { plan: boolean; order: boolean; archive: boolean; receive: boolean; admin: boolean }
 export interface Lookups {
-  permissions: Permissions; role: string; user_name: string; today: string
+  permissions: Permissions; capabilities: string[]; role: string; user_name: string; today: string
   suppliers: { id: string; code: string; name: string }[]
   warehouses: { id: number; code: string; name: string }[]
   products: { code: string; name: string }[]
 }
 
-export interface Policy { target_days: number; lead_days: number; safe_days: number; include_lead: boolean; round_to: number; version: number }
+export interface Policy { target_days: number; lead_days: number; safe_days: number; include_lead: boolean; round_to: number; moq: number; window_days: number; version: number }
 export interface Forecast {
   sale: number; cover: number | null; effective_days: number; need: number; raw: number; target: number; flag: string; flag_label: string; basis: string
+  window: number | 'manual'; window_note: string
 }
 export interface Variant {
   id: number; product_code: string; name: string; color: string; size: Size; health: string; day1: number; day2: number; abnormal: boolean
   manual_rate: number; pilot_qty: number; stock: number | null; inbound: number; inventory_source: string; inventory_date: string | null
   sales_source: string; version: number
 }
-export interface ForecastItem extends Variant { forecast: Forecast; priority: Priority; goods_type: string | null; photo_url: string | null; photo_source: string }
-export interface ForecastTable { policy: Policy; defaults: Omit<Policy, 'version'>; items: ForecastItem[]; today: string; source_note: string }
+export interface PendingSource { order_id: string; code: string; qty: number; eta: string | null; basis: string; counted: boolean; reason: string }
+export interface ForecastItem extends Variant {
+  forecast: Forecast; priority: Priority; goods_type: string | null; photo_url: string | null; photo_source: string
+  valid_pending: number; other_pending: number; pending_sources: PendingSource[]; earliest_eta: string | null; eta_warning: string
+}
+export interface ForecastTable { policy: Policy; defaults: Omit<Policy, 'version'>; items: ForecastItem[]; today: string; source_note: string; five_day: { complete: boolean; days: string[]; missing: string[] } }
 
 export interface Totals { placed: number; received: number; pending: number; excess: number; percent: number; delivery_status: string }
+export interface LineQuality { accepted: number; pending_qc: number; blocked: number; rework_open: number; rejected: number; legacy_unassessed: number; quality_short: number; accepted_excess: number; assessed: boolean }
 export interface OrderLine {
   id: number; variant_id: number; sku: string; color: string; size: string; qty: number; received: number; priority: Priority
   goods_type: string | null; unit_cost: number; photo_url?: string | null; photo_source?: string
+  standard?: { version_id: string; label: string; hash: string; sample_id: string; approved: boolean } | null; quality?: LineQuality
 }
 export interface ReceiptLine { order_line_id: number; variant_id: number; sku: string; color: string; size: string; qty: number; unit_cost: number }
 export interface Receipt {
   id: string; number: string; order_id: string; order_code: string; supplier: string; date: string; note: string; actor: string
   draft_id: string | null; total: number; lines: ReceiptLine[]; void: { reason: string; by: string; at: string } | null
+  kind?: 'new' | 'replacement'; received_at?: string | null; backdated?: boolean; legacy?: boolean
 }
 export interface OrderStateSnapshot {
   code: string; supplier: string; delivery: string | null; status: string; cancelled: boolean; requested_by: string; notes: string
@@ -58,10 +66,14 @@ export interface Order {
   status: string; cancelled: boolean; deleted_at: string | null; deleted_reason: string; deleted_by: string; pending_at_deletion: number | null
   version: number; lines: OrderLine[]; totals: Totals; priority: Priority; overdue: boolean
   receipts?: Receipt[]; revisions?: Revision[]; images?: { id: string; name: string; receipt_id: string | null; draft_id: string | null }[]
+  legacy: boolean; stage: string; confirmation: null | { by: string; at: string }
+  closure: null | { by: string; at: string; reason: string; summary: { exception: boolean; totals: Record<string, number> } }
+  quality: LineQuality; schedule?: import('./production-quality-model').Batch[]
 }
 export const REVISION_LABEL: Record<string, string> = {
   create: 'Tạo lệnh', edit: 'Sửa lệnh', bulk_status: 'Đổi trạng thái hàng loạt', cancel: 'Hủy phần còn chờ', reopen: 'Khôi phục phần chờ',
   delete: 'Xóa mềm', restore: 'Khôi phục lệnh', receipt: 'Nhận hàng', receipt_void: 'Đảo phiếu nhận',
+  confirm: 'Xác nhận sản xuất', close: 'Chốt hoàn tất', reopen_closure: 'Mở lại lệnh đã chốt',
 }
 export interface Activity { id: number; order_id: string; code: string; at: string; actor: string; action: string; reason: string }
 
@@ -84,17 +96,19 @@ export const KIND_LABEL: Record<string, string> = { single: 'Sản phẩm lẻ',
 export interface IncomingRow {
   id: string; sku: string; color: string; size: Size; qty: number | null; bag: string; bag_group: string | null; line_group: string | null
   variant_id: number | null; order_id: string | null; remember: boolean; mode: 'manual' | 'auto' | 'unmatched'; excess_order_id: string | null
+  split_by_standard?: boolean
 }
 export interface IncomingForm { date: string; note: string; supplier: string; include_drafts: boolean; include_paused: boolean; rows: IncomingRow[] }
 export interface Allocation {
   row_id: string; order_id: string; code: string; supplier: string; sku: string; color: string; size: string; qty: number
-  pending_before: number; pending_after: number; excess: number
+  pending_before: number; pending_after: number; excess: number; standard?: string; standard_label?: string
 }
 export interface Unallocated { row_id: string; sku: string; color: string; size: string; qty: number; reason: string; can_record_unmatched: boolean }
 export interface AllocationPlan {
   id?: string; allocations: Allocation[]; unallocated: Unallocated[]
   balances: { variant_id: number; sku: string; color: string; size: string; pending_before: number; received_now: number; pending_after: number }[]
   orders: { id: string; version: number }[]; entered: number; allocated: number; remaining: number; excess: number
+  pending_before: number; pending_after: number
 }
 export interface DraftSummary { id: string; state: 'draft' | 'confirmed'; version: number; updated_at: string; by: string; rows: number; date: string; supplier: string; received: number | null }
 export interface DraftDetail extends DraftSummary {

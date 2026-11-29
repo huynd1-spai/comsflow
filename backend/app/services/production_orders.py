@@ -20,7 +20,11 @@ from ..core.deps import Ctx, audit
 from ..engines import production as eng
 from ..models_production import (InspectionImage, Order, OrderCode, OrderLine, OrderRevision, Receipt, ReceiptLine, ReceiptVoid,
                                  Variant)
+from ..models_production_quality import OrderMeta, QcBatch, QcDisposition, QcSource, ReceiptMeta
 from . import production as svc
+from . import production_base as base
+from . import production_ledger as ledgers
+from . import production_standards as standards
 from .production import bad, conflict, user_name
 
 KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,120}")
@@ -76,13 +80,24 @@ def all_orders(db: Session, ws: uuid.UUID, populate: bool = False) -> list[Order
 
 
 def order_rows(db: Session, ws: uuid.UUID, populate: bool = False) -> list[dict[str, Any]]:
-    """Orders in the plain shape used by the report and allocation engines."""
+    """Orders in the plain shape used by the report and allocation engines. A closed order owes nothing any more, so it
+    counts like a cancelled remainder. ``standard`` is the approved sample version a received unit would be inspected
+    against (empty: none)."""
+    closed, confirmed, rows = ledgers.closures(db, ws), ledgers.confirmations(db, ws), ledgers.binding_rows(db, ws)
+    names = {vid: v["label"] for vid, v in standards.samples.labels(db, ws).items()}
+
+    def item(o: Order, ln: OrderLine) -> dict[str, Any]:
+        b = ledgers.valid_binding(rows, o.id, ln.id, ln.variant_id) if o.id in confirmed else None
+        vid = b.sample_version_id if b is not None and b.approval_ref else None
+        return {"id": ln.id, "variant_id": ln.variant_id, "sku": ln.product_code, "color": ln.color, "size": ln.size,
+                "qty": ln.qty, "received": ln.received, "standard": str(vid) if vid else "", "standard_label": names.get(vid, "")}
+
     return [{"id": str(o.id), "code": o.code, "supplier": o.supplier_name, "time": o.ordered_at.astimezone(timezone.utc).isoformat(),
              "created_at": o.created_at.astimezone(timezone.utc).isoformat() if o.created_at else "",
              "date": eng.vn_day(o.ordered_at).isoformat(), "delivery": o.delivery.isoformat() if o.delivery else None,
-             "status": o.status, "cancelled": o.cancelled, "deleted": o.deleted_at is not None, "version": o.version,
-             "items": [{"id": ln.id, "variant_id": ln.variant_id, "sku": ln.product_code, "color": ln.color, "size": ln.size,
-                        "qty": ln.qty, "received": ln.received} for ln in o.lines]} for o in all_orders(db, ws, populate)]
+             "status": o.status, "cancelled": o.cancelled or o.id in closed, "closed": o.id in closed,
+             "confirmed": o.id in confirmed, "deleted": o.deleted_at is not None, "version": o.version,
+             "items": [item(o, ln) for ln in o.lines]} for o in all_orders(db, ws, populate)]
 
 
 def get_order(db: Session, ws: uuid.UUID, oid: uuid.UUID, for_update: bool = False) -> Order:
@@ -110,6 +125,16 @@ def order_detail(db: Session, o: Order) -> dict[str, Any]:
                         .order_by(InspectionImage.name)).all() if ids else []
     d["images"] = [{"id": str(i.id), "name": i.name, "receipt_id": str(i.receipt_id) if i.receipt_id else None,
                     "draft_id": str(i.draft_id) if i.draft_id else None} for i in images]
+    standards.decorate(db, o.workspace_id, [d])
+    kinds = {m.receipt_id: m for m in db.scalars(select(ReceiptMeta).where(ReceiptMeta.receipt_id.in_(ids)))} if ids else {}
+    for r in d["receipts"]:
+        info = kinds.get(uuid.UUID(r["id"]))
+        r["kind"] = info.kind if info else "new"
+        r["received_at"] = info.received_at.astimezone(eng.VN_TZ).isoformat() if info else None
+        r["backdated"] = bool(info and info.backdated)
+        r["legacy"] = info is None
+    d["schedule"] = [standards.batch_json(b) for b in standards.batch_progress(db, o.workspace_id, o.id)]
+    d["events"] = base.events_of(db, o.workspace_id, "order", o.id)
     return d
 
 
@@ -213,6 +238,8 @@ def _header(d: dict) -> dict:
 
 def create_order(db: Session, ctx: Ctx, d: dict) -> Order:
     _header(d)
+    if d["status"] != "Nháp":
+        bad("Lệnh mới được lưu ở trạng thái Nháp. Muốn đưa vào sản xuất, dùng 'Xác nhận sản xuất' (mỗi dòng cần mẫu chốt).")
     if any(x.get("id") is not None for x in d.get("lines") or []):
         bad("Dòng của lệnh mới không được có ID cũ.")
     lines = resolve_lines(db, ctx, d.get("lines") or [])
@@ -233,6 +260,8 @@ def create_order(db: Session, ctx: Ctx, d: dict) -> Order:
     db.add(o)
     db.flush()
     reserve_code(db, ctx, code, o.id)
+    db.add(OrderMeta(order_id=o.id, workspace_id=ctx.workspace_id, basis=d.get("basis") or {}, actor_id=ctx.user.id))
+    db.flush()
     db.refresh(o)
     add_revision(db, ctx, o, "create", after=order_state(o))
     return o
@@ -247,9 +276,21 @@ def edit_order(db: Session, ctx: Ctx, oid: uuid.UUID, version: int, reason: str,
         bad("Nhập lý do chỉnh sửa từ 3 đến 450 ký tự.")
     o = get_order(db, ctx.workspace_id, oid, for_update=True)
     _check_active(o)
+    standards.check_not_closed(db, o)
     _check_version(o, version)
     _header(d)
+    standards.guard_status(db, o, d["status"])
+    confirmed = standards.confirmation_of(db, o.id) is not None
     lines = resolve_lines(db, ctx, d.get("lines") or [])
+    commitment = sorted((x["id"] or 0, x["variant"].id, x["qty"]) for x in lines)
+    changes_commitment = commitment != sorted((ln.id, ln.variant_id, ln.qty) for ln in o.lines)
+    if confirmed and changes_commitment:
+        base.require(db, ctx, "order_approve", "Đổi mã–màu–size hoặc số đặt của lệnh đã xác nhận cần quyền duyệt lệnh.")
+    for batch in standards.current_batches(db, ctx.workspace_id, o.id):
+        planned = sum(b.qty for b in standards.current_batches(db, ctx.workspace_id, o.id) if b.line_id == batch.line_id and b.kind == "original")
+        now = next((x for x in lines if x["id"] == batch.line_id), None)
+        if now is not None and now["qty"] < planned:
+            conflict(f"Số đặt mới ({now['qty']}) thấp hơn tổng lịch giao ({planned}). Đổi lịch giao trước.")
     before = order_state(o)
     old = {ln.id: ln for ln in o.lines}
     for x in lines:
@@ -301,6 +342,7 @@ def edit_order(db: Session, ctx: Ctx, oid: uuid.UUID, version: int, reason: str,
     o.version += 1
     db.flush()
     db.expire(o, ["lines"])
+    standards.bind_new_lines(db, ctx, o)
     add_revision(db, ctx, o, "edit", reason.strip(), before, order_state(o))
     return o
 
@@ -319,6 +361,9 @@ def order_action(db: Session, ctx: Ctx, oid: uuid.UUID, action: str, version: in
         _check_active(o)
     elif not o.deleted_at:
         conflict("Lệnh chưa bị xóa.")
+    standards.check_not_closed(db, o)
+    if action in ("cancel", "reopen") and standards.confirmation_of(db, o.id) is not None:
+        base.require(db, ctx, "order_approve", "Hủy / khôi phục phần còn chờ của lệnh đã xác nhận cần quyền duyệt lệnh.")
     before = order_state(o)
     pending = order_dict(o)["totals"]["pending"]
     if action == "delete":
@@ -357,6 +402,8 @@ def bulk_status(db: Session, ctx: Ctx, targets: list[dict], status: str, reason:
             conflict(f"{o.code} đã thay đổi; tải lại trước khi đổi hàng loạt.")
         if o.deleted_at or o.cancelled or order_dict(o)["totals"]["pending"] == 0:
             conflict(f"{o.code} đã xóa, hủy hoặc giao đủ; không thể đổi trạng thái nội bộ hàng loạt.")
+        standards.check_not_closed(db, o)
+        standards.guard_status(db, o, status)
         orders.append(o)
     batch = uuid.uuid4().hex
     changed = 0
@@ -380,18 +427,20 @@ def _receipt_number(db: Session, ctx: Ctx, on: date) -> str:
     return eng.next_code(prefix, used, 3)
 
 
-def check_received_date(day: date) -> None:
-    if day > eng.vn_today():
-        bad("Ngày nhận hàng không được ở tương lai.")
-
-
 def receive(db: Session, ctx: Ctx, oid: uuid.UUID, key: str, version: int, day: date, note: str, lines: list[dict],
-            draft_id: uuid.UUID | None = None) -> tuple[dict, bool]:
-    """Book one delivery on an order. Returns (result, created). The same key with the same content replays the result."""
+            draft_id: uuid.UUID | None = None, received_at: datetime | None = None, kind: str = "new",
+            case_id: uuid.UUID | None = None, standard: dict | None = None) -> tuple[dict, bool]:
+    """Book one physical delivery of new goods on an order. Returns (result, created). The same key with the same content
+    replays the result. ``kind`` "replacement" is a new piece sent instead of a defective one (never a repaired piece)."""
     if not KEY_RE.fullmatch(key or ""):
         bad("Cần Idempotency-Key hợp lệ (8–120 ký tự chữ, số, gạch).")
-    request_hash = svc.digest({"version": version, "date": day.isoformat(), "note": note, "actor": str(ctx.user.id),
-                               "lines": sorted([[x["line_id"], x["qty"]] for x in lines])})
+    request = {"version": version, "date": day.isoformat(), "note": note, "actor": str(ctx.user.id),
+               "lines": sorted([[x["line_id"], x["qty"]] for x in lines])}
+    if received_at is not None:
+        request["received_at"] = received_at.isoformat()
+    if kind != "new":
+        request.update(kind=kind, case_id=str(case_id))
+    request_hash = svc.digest(request)
     o = get_order(db, ctx.workspace_id, oid, for_update=True)
     prior = db.scalar(select(Receipt).where(Receipt.order_id == o.id, Receipt.idempotency_key == key))
     if prior is not None:
@@ -402,7 +451,8 @@ def receive(db: Session, ctx: Ctx, oid: uuid.UUID, key: str, version: int, day: 
     _check_version(o, version)
     if o.cancelled:
         conflict("Lệnh đã hủy phần còn chờ nên không nhận thêm hàng.")
-    check_received_date(day)
+    standards.check_not_closed(db, o)
+    arrived_at, backdated = standards.receiving_time(db, ctx, day, received_at)
     if len(note) > 1000:
         bad("Ghi chú đợt giao tối đa 1.000 ký tự.")
     if not lines or len(lines) > eng.MAX_ORDER_LINES:
@@ -430,7 +480,9 @@ def receive(db: Session, ctx: Ctx, oid: uuid.UUID, key: str, version: int, day: 
     db.add(r)
     o.version += 1
     db.flush()
-    add_revision(db, ctx, o, "receipt", note, after={"receipt": number, "date": day.isoformat(), "received": result["received"]})
+    standards.on_receipt(db, ctx, o, r, arrived_at, backdated, kind, case_id, standard)
+    add_revision(db, ctx, o, "receipt", note, after={"receipt": number, "date": day.isoformat(), "received": result["received"],
+                                                     "kind": kind, "backdated": backdated})
     return result, True
 
 
@@ -445,6 +497,17 @@ def void_receipt(db: Session, ctx: Ctx, receipt_id: uuid.UUID, reason: str) -> d
     if db.get(ReceiptVoid, r.id) is not None:
         conflict("Phiếu này đã được đảo trước đó.")
     _check_active(o)
+    standards.check_not_closed(db, o)
+    info = db.get(ReceiptMeta, r.id)
+    if info is not None and info.kind == "replacement":
+        conflict("Phiếu giao bù gắn với case hàng lỗi nên không đảo được.")
+    source_ids = set(db.scalars(select(QcSource.id).where(QcSource.receipt_id == r.id)))
+    if source_ids:
+        if db.scalar(select(QcDisposition.id).where(QcDisposition.source_id.in_(source_ids)).limit(1)):
+            conflict("Phiếu đã có kết quả QC được duyệt nên không đảo được.")
+        for b in db.scalars(select(QcBatch).where(QcBatch.workspace_id == ctx.workspace_id, QcBatch.state.in_(("draft", "submitted")))):
+            if {uuid.UUID(x) for x in b.content.get("source_ids", [])} & source_ids:
+                conflict(f"Phiếu đang nằm trong lô QC {b.code}; gỡ khỏi lô trước.")
     by_id = {ln.id: ln for ln in o.lines}
     for x in r.lines:
         ln = by_id.get(x.order_line_id)

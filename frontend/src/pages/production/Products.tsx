@@ -41,7 +41,7 @@ export default function ProductionProducts() {
   })
   return (
     <>
-      <PageHeader title="Thiết lập sản phẩm" subtitle="Ảnh nhận diện và loại hàng (In / Trơn). Thêm mã mới ở trang Dự kiến sản xuất." />
+      <PageHeader title="SKU & ảnh" subtitle="Ảnh nhận diện và loại hàng (In / Trơn). Thêm mã mới ở trang Dự kiến sản xuất." />
       <div className="space-y-4">
         <ReadOnlyNotice need="plan" />
         <Card>

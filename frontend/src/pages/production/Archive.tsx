@@ -20,7 +20,7 @@ export default function ProductionArchive() {
   const month = (m: string) => { const [y, mo] = m.split('-').map(Number); change({ date_from: `${m}-01`, date_to: `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}` }) }
   return (
     <>
-      <PageHeader title="Kho ảnh phiếu kiểm" subtitle="Ảnh chứng từ hàng về, lưu trong cơ sở dữ liệu ERP. Ảnh gốc không sửa, không xóa; chỉ phân loại lại được." />
+      <PageHeader title="Chứng từ & ảnh hàng về" subtitle="Ảnh phiếu kiểm, phiếu giao, lưu trong cơ sở dữ liệu ERP. Ảnh gốc không sửa, không xóa; chỉ phân loại lại được. Tài liệu mẫu, QC và hàng lỗi xem ngay trong hồ sơ tương ứng." />
       <div className="space-y-4">
         <Card>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -42,7 +42,7 @@ export default function ProductionArchive() {
                   <Td><button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setView(i)}>{i.name}</button><div className="text-xs text-ink-500">{i.uploader}</div></Td>
                   <Td>{fmtDate(i.inspection_date)}{i.date_source !== 'classified' && <div className="text-[11px] text-ink-500">{i.date_source === 'json' ? 'theo JSON' : 'theo ngày nhận'}</div>}</Td>
                   <Td>{i.category}{i.note && <div className="text-xs text-ink-500">{i.note}</div>}</Td>
-                  <Td>{i.code}<div><Badge tone={i.state === 'confirmed' ? 'green' : 'amber'}>{SOURCE[i.source]}{i.state !== 'confirmed' && ' · nháp'}</Badge></div>{i.can_open_draft && <Link className="text-xs underline" to={`/production/receipts?slip=${i.target.id}`}>Mở phiếu</Link>}</Td>
+                  <Td>{i.code}<div><Badge tone={i.state === 'confirmed' ? 'green' : 'amber'}>{SOURCE[i.source]}{i.state !== 'confirmed' && ' · nháp'}</Badge></div>{i.target.kind === 'draft' && <Link className="text-xs underline" to="/production/legacy">Tra cứu phiếu</Link>}</Td>
                   <Td>{i.supplier || '—'}<div className="max-w-52 truncate text-xs text-ink-500">{i.products.join(', ')}</div></Td>
                   <Td>{i.orders.map((o) => <div key={o.id}><Link className="underline" to={`/production/history?order=${o.id}`}>{o.code}</Link></div>)}</Td>
                   <Td right>{i.can_write && <Button size="sm" variant="ghost" onClick={() => setClassify(i)}>Phân loại ảnh</Button>}</Td>

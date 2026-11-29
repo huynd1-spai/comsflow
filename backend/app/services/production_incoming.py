@@ -18,6 +18,7 @@ from ..models_production import (ColorAlias, IncomingDraft, InspectionImage, Jso
                                  UnmatchedReceipt, Variant)
 from . import production as svc
 from . import production_orders as ords
+from . import production_standards as standards
 from .production import bad, conflict, user_name
 from .production_media import add_images, block_recorded_images, parse_images
 
@@ -58,7 +59,7 @@ def clean_form(form: dict) -> dict:
 def get_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, for_update: bool = False) -> IncomingDraft:
     q = select(IncomingDraft).where(IncomingDraft.id == draft_id, IncomingDraft.workspace_id == ctx.workspace_id)
     d = db.scalar(q.with_for_update().execution_options(populate_existing=True) if for_update else q)
-    if d is None or (d.user_id != ctx.user.id and not eng.permissions_of(ctx.role)["admin"]):
+    if d is None or (d.user_id != ctx.user.id and "admin" not in ctx.caps):
         raise HTTPException(404, "Không tìm thấy phiếu được phép truy cập.")
     return d
 
@@ -166,7 +167,7 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
     _editable(d, data["version"])
     form = clean_form(data["form"])
     day = date.fromisoformat(form["date"])
-    ords.check_received_date(day)
+    arrived_at, _ = standards.receiving_time(db, ctx, day, None)
     shas = list(db.scalars(select(InspectionImage.sha256).where(InspectionImage.draft_id == d.id)))
     block_recorded_images(db, ctx, shas, d.id, "Ảnh đã được ghi nhận ở phiếu khác; không ghi trùng.")
     rows = form["rows"]
@@ -219,8 +220,11 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
         bad("Danh sách phiên bản lệnh không khớp các dòng nhận.")
     results = []
     aliases: dict[tuple[str, str], str] = {}
-    for oid in order_ids:
-        o = ords.get_order(db, ctx.workspace_id, uuid.UUID(oid), for_update=True)
+    # lock in id order (no deadlocks), then book in first-in-first-out order: receipt numbers, and with them the frozen
+    # physical order that quality results follow, then match the allocation the person checked
+    locked = {oid: ords.get_order(db, ctx.workspace_id, uuid.UUID(oid), for_update=True) for oid in order_ids}
+    for oid in sorted(order_ids, key=lambda i: (locked[i].ordered_at, locked[i].created_at, locked[i].code, i)):
+        o = locked[oid]
         if supplier and o.supplier_name != supplier:
             conflict("Lệnh nhận khác Nhà xưởng trả hàng đã chọn.")
         quantities: dict[int, int] = {}
@@ -249,7 +253,7 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
             conflict("Quy ước màu đã lưu khác lựa chọn này. Bỏ 'Ghi nhớ' để nhập riêng phiếu này.")
         if not old:
             db.add(ColorAlias(workspace_id=ctx.workspace_id, product_code=code, raw_color=raw, color=color, user_id=ctx.user.id))
-    unmatched = []
+    unmatched, unmatched_rows = [], []
     by_row = {r["id"]: r for r in rows}
     for u in (plan["unallocated"] if plan else []):
         r = by_row[u["row_id"]]
@@ -258,8 +262,11 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
                                 size=r["size"], qty=u["qty"], bag=(r.get("bag") or "")[:80], variant_id=r.get("variant_id"),
                                 reason=u["reason"][:450], note=form.get("note") or "", user_id=ctx.user.id, user_name=user_name(ctx))
         db.add(item)
+        unmatched_rows.append(item)
         unmatched.append({"id": str(item.id), "sku": item.product_code, "color": item.color, "size": item.size, "qty": item.qty,
                           "bag": item.bag, "reason": item.reason})
+    db.flush()
+    standards.on_unmatched(db, ctx, unmatched_rows, arrived_at)
     matched_qty = sum(r["qty"] for r in positive)
     unmatched_qty = sum(x["qty"] for x in unmatched)
     result: dict[str, Any] = {"draft_id": str(d.id), "receipts": results, "matched_received": matched_qty,

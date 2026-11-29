@@ -2,9 +2,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ban, PackagePlus, Pencil, Printer, RotateCcw, Trash2, Undo2 } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError, api, get, post, session } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import { Attachments, ImageViewer } from './production-images'
+import { ClosingSection, ScheduleSection, StandardsSection } from './production-order-quality'
 import { REVISION_LABEL, fmtDateTime, newId, type Order, type OrderStateSnapshot, type Receipt, type Revision } from './production-model'
 import { DeliveryBadge, ExportButtons, PriorityBadge, ProductThumb, Progress, today, usePermissions } from './production-parts'
 import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
@@ -71,22 +73,26 @@ export function OrderDetailModal({ id, onClose, onEdit }: { id: string; onClose:
             <div className="space-y-1">
               <div className="text-base font-bold">{o.supplier}</div>
               <div className="text-ink-500">Người đặt: {o.requested_by} · Lập: {fmtDateTime(o.ordered_at)}</div>
-              <div className="flex flex-wrap items-center gap-2">Hẹn giao: <b>{o.delivery ? fmtDate(o.delivery) : 'Chưa hẹn'}</b>{o.overdue && <Badge tone="red">Quá hạn</Badge>}<DeliveryBadge status={o.totals.delivery_status} cancelled={o.cancelled} /><Badge>Nội bộ: {o.status}</Badge></div>
+              <div className="flex flex-wrap items-center gap-2">Hẹn giao: <b>{o.delivery ? fmtDate(o.delivery) : 'Chưa hẹn'}</b>{o.overdue && <Badge tone="red">Quá hạn</Badge>}<Badge tone="brand">{o.stage}</Badge><DeliveryBadge status={o.totals.delivery_status} cancelled={o.cancelled} /><Badge>Nội bộ: {o.status}</Badge>{o.legacy && <Badge>Dữ liệu cũ</Badge>}</div>
               {o.notes && <p className="rounded-lg bg-ink-50 p-2">{o.notes}</p>}
               {archived && <Notice tone="warning">Đã xóa bởi {o.deleted_by} — {o.deleted_reason}</Notice>}
             </div>
-            <div className="text-right"><div className="num text-lg font-bold">{fmtNum(o.totals.received)} / {fmtNum(o.totals.placed)}</div><Progress percent={o.totals.percent} /></div>
+            <div className="text-right"><div className="text-[11px] text-ink-500">Giao vật lý: nhận mới / đặt</div><div className="num text-lg font-bold">{fmtNum(o.totals.received)} / {fmtNum(o.totals.placed)}</div><Progress percent={o.totals.percent} />
+              <div className="mt-1 text-[11px] text-ink-500">Đáp ứng chất lượng: đạt QC</div><div className="num font-bold">{o.quality.assessed ? `${fmtNum(o.quality.accepted)} / ${fmtNum(o.totals.placed)}` : 'Chưa kiểm'}</div></div>
           </div>
+          <StandardsSection key={`std-${o.id}`} order={o} />
           <div className="flex flex-wrap gap-2">
             <ExportButtons kind={archived ? 'archived' : 'orders'} query={{ order_id: o.id }} label="Lệnh" />
             <Button size="sm" variant="secondary" onClick={() => printOrder(o)}><Printer className="h-4 w-4" />In / PDF</Button>
-            {!archived && perms.order && onEdit && <Button size="sm" variant="secondary" onClick={() => onEdit(o)}><Pencil className="h-4 w-4" />Chỉnh sửa</Button>}
-            {!archived && perms.order && !o.cancelled && o.totals.pending > 0 && <Button size="sm" variant="secondary" onClick={() => setAction('cancel')}><Ban className="h-4 w-4" />Hủy phần còn chờ</Button>}
-            {!archived && perms.order && o.cancelled && <Button size="sm" variant="secondary" onClick={() => setAction('reopen')}><Undo2 className="h-4 w-4" />Khôi phục phần chờ</Button>}
-            {!archived && perms.archive && <Button size="sm" variant="ghost" onClick={() => setAction('delete')}><Trash2 className="h-4 w-4 text-rose-600" />Xóa mềm</Button>}
+            {!archived && !o.closure && perms.order && onEdit && <Button size="sm" variant="secondary" onClick={() => onEdit(o)}><Pencil className="h-4 w-4" />Chỉnh sửa</Button>}
+            {!archived && !o.closure && (o.confirmation ? perms.archive : perms.order) && !o.cancelled && o.totals.pending > 0 && <Button size="sm" variant="secondary" onClick={() => setAction('cancel')}><Ban className="h-4 w-4" />Hủy phần còn chờ</Button>}
+            {!archived && !o.closure && (o.confirmation ? perms.archive : perms.order) && o.cancelled && <Button size="sm" variant="secondary" onClick={() => setAction('reopen')}><Undo2 className="h-4 w-4" />Khôi phục phần chờ</Button>}
+            {!archived && !o.closure && perms.archive && <Button size="sm" variant="ghost" onClick={() => setAction('delete')}><Trash2 className="h-4 w-4 text-rose-600" />Xóa mềm</Button>}
             {archived && perms.archive && <Button size="sm" onClick={() => setAction('restore')}><RotateCcw className="h-4 w-4" />Khôi phục</Button>}
           </div>
-          <ReceiveTable key={o.id} order={o} canReceive={perms.receive && !archived && !o.cancelled} />
+          <ReceiveTable key={o.id} order={o} canReceive={perms.receive && !archived && !o.cancelled && !o.closure} />
+          <ScheduleSection key={`sched-${o.id}`} order={o} />
+          <ClosingSection key={`close-${o.id}`} order={o} />
           <Receipts order={o} canVoid={perms.admin && !archived} />
           {!!o.images?.length && <ImageList images={o.images} />}
           <Revisions revisions={o.revisions ?? []} />
@@ -138,7 +144,8 @@ function ReceiveTable({ order, canReceive }: { order: Order; canReceive: boolean
           </tr>
         ))}
       </Table>
-      <p className="text-ink-500">Đã đặt {fmtNum(order.totals.placed)} · Đã nhận {fmtNum(order.totals.received)} · Còn chờ {fmtNum(order.totals.pending)} · Giao dư {fmtNum(order.totals.excess)}. Được nhận vượt số đặt; thiếu/dư tính riêng từng SKU.</p>
+      <p className="text-ink-500">Đã đặt {fmtNum(order.totals.placed)} · Nhận mới {fmtNum(order.totals.received)} · Chờ giao mới {fmtNum(order.totals.pending)} · Giao dư {fmtNum(order.totals.excess)}. Được nhận vượt số đặt; thiếu/dư tính riêng từng SKU.</p>
+      <p className="text-ink-500">QC: {order.quality.assessed ? `đạt ${fmtNum(order.quality.accepted)}` : 'chưa kiểm'} · chờ kiểm {fmtNum(order.quality.pending_qc)}{order.quality.blocked > 0 && ` (treo ${fmtNum(order.quality.blocked)})`} · chờ sửa {fmtNum(order.quality.rework_open)} · loại {fmtNum(order.quality.rejected)} · còn thiếu đạt QC {fmtNum(order.quality.quality_short)}{order.quality.legacy_unassessed > 0 && ` · hàng cũ chưa đánh giá ${fmtNum(order.quality.legacy_unassessed)}`}. <Link className="underline" to="/production/qc">Mở QC hàng về</Link></p>
       {canReceive && (
         <div className="grid gap-3 sm:grid-cols-[11rem_1fr_auto] sm:items-end">
           <Field label="Ngày nhận hàng"><input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} /></Field>
@@ -185,7 +192,7 @@ function Receipts({ order, canVoid }: { order: Order; canVoid: boolean }) {
           {receipts.map((r) => (
             <li key={r.id} className="rounded-lg border border-ink-100 p-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span><b>{r.number}</b> · {fmtDate(r.date)} · {r.actor} · {fmtNum(r.total)} sp {r.draft_id && <Badge tone="blue">Từ phiếu hàng về</Badge>} {r.void && <Badge tone="red">Đã đảo</Badge>}</span>
+                <span><b>{r.number}</b> · {fmtDate(r.date)} · {r.actor} · {fmtNum(r.total)} sp {r.draft_id && <Badge tone="blue">Từ phiếu hàng về</Badge>} {r.kind === 'replacement' && <Badge tone="brand">Giao bù hàng lỗi</Badge>} {r.backdated && <Badge tone="amber">Ghi lùi ngày</Badge>} {r.legacy && <Badge>Hàng cũ · chưa đánh giá QC</Badge>} {r.void && <Badge tone="red">Đã đảo</Badge>}</span>
                 <span className="flex gap-1">
                   <Button size="sm" variant="ghost" aria-expanded={photos === r.id} onClick={() => setPhotos(photos === r.id ? null : r.id)}>Ảnh phiếu kiểm</Button>
                   {canVoid && !r.void && <Button size="sm" variant="ghost" onClick={() => { run.reset(); setVoiding(r) }}>Đảo phiếu (quản trị)</Button>}

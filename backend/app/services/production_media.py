@@ -79,12 +79,11 @@ def add_images(db: Session, ctx: Ctx, images: list[dict], draft_id: uuid.UUID | 
 # ---------------------------------------------------------------- inspection archive
 
 def _writable(ctx: Ctx, owner: uuid.UUID | None) -> bool:
-    p = eng.permissions_of(ctx.role)
-    return p["receive"] and (owner == ctx.user.id or p["admin"])
+    return "receive" in ctx.caps and (owner == ctx.user.id or "admin" in ctx.caps)
 
 
 def _can_see(ctx: Ctx, draft: IncomingDraft | None) -> bool:
-    return draft is None or draft.state == "confirmed" or draft.user_id == ctx.user.id or eng.permissions_of(ctx.role)["admin"]
+    return draft is None or draft.state == "confirmed" or draft.user_id == ctx.user.id or "admin" in ctx.caps
 
 
 def upload_target(db: Session, ctx: Ctx, kind: str, target_id: uuid.UUID) -> tuple[uuid.UUID | None, uuid.UUID | None]:

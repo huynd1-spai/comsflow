@@ -1,8 +1,9 @@
 import {
-  ArrowLeftRight, BarChart3, BellRing, Boxes, ClipboardCheck, ClipboardList, Database, Gift, Handshake, History, LayoutDashboard, LineChart, Megaphone, PackageCheck, PackageOpen, PackageSearch, Plug, RefreshCw, Scale, ScanLine, ScrollText, SlidersHorizontal, Target, TrendingUp, Truck, Upload, Users, Video, Wallet, Wrench, type LucideIcon,
+  ArrowLeftRight, BarChart3, BellRing, Boxes, ClipboardCheck, ClipboardList, Database, Gift, Handshake, History, LayoutDashboard, LineChart, Megaphone, PackageCheck, PackageOpen, PackageSearch, Plug, RefreshCw, Scale, ScanLine, ScrollText, Shirt, SlidersHorizontal, Target, TrendingUp, Truck, Upload, Users, Video, Wallet, Wrench, type LucideIcon,
 } from 'lucide-react'
 
-export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean }
+/** ``group``: optional sidebar heading; consecutive items with the same group are listed under it. */
+export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean; group?: string }
 
 /** Sub-navigation of the operational modules (Finance / Master Data / Orders keep theirs in components/Layout.tsx). */
 export const MODULE_NAV: Record<string, NavItem[]> = {
@@ -40,18 +41,25 @@ export const MODULE_NAV: Record<string, NavItem[]> = {
     { to: '/returns/config', label: 'Cấu hình tình trạng', icon: SlidersHorizontal },
   ],
   production: [
-    { to: '/production/overview', label: 'Tổng quan sản xuất', icon: LayoutDashboard },
-    { to: '/production', label: 'Dự kiến sản xuất', icon: TrendingUp, end: true },
-    { to: '/production/orders', label: 'Gối lệnh sản xuất', icon: ClipboardList },
-    { to: '/production/receipts', label: 'Nhập liệu hàng về', icon: PackageCheck },
-    { to: '/production/auto', label: 'Nhập hàng tự động', icon: RefreshCw },
-    { to: '/production/archive', label: 'Kho ảnh phiếu kiểm', icon: PackageSearch },
-    { to: '/production/history', label: 'Lịch sử & giao nhận', icon: History },
-    { to: '/production/analysis', label: 'Phân tích bán hàng', icon: BarChart3 },
-    { to: '/production/deleted', label: 'Lệnh đã xóa', icon: ScrollText },
-    { to: '/production/products', label: 'Thiết lập sản phẩm', icon: PackageOpen },
-    { to: '/production/config', label: 'Cấu hình & dữ liệu', icon: SlidersHorizontal },
-    { to: '/production/stock', label: 'Sổ kho ERP', icon: Boxes },
+    { to: '/production', label: 'Tổng quan', icon: LayoutDashboard, end: true },
+    { to: '/production/samples', label: 'Hồ sơ mẫu', icon: Shirt, group: '01 · Sản xuất mẫu' },
+    { to: '/production/orders', label: 'Đơn sản xuất', icon: ClipboardList, group: '02 · Sản xuất' },
+    { to: '/production/forecast', label: 'Đề xuất gối hàng', icon: TrendingUp, group: '02 · Sản xuất' },
+    { to: '/production/history', label: 'Lịch sử & giao nhận', icon: History, group: '02 · Sản xuất' },
+    { to: '/production/deleted', label: 'Lệnh đã xóa', icon: ScrollText, group: '02 · Sản xuất' },
+    { to: '/production/receiving', label: 'Hàng về (cộng dồn)', icon: PackageCheck, group: '03 · Chất lượng' },
+    { to: '/production/qc', label: 'QC hàng về', icon: ClipboardCheck, group: '03 · Chất lượng' },
+    { to: '/production/defects', label: 'Danh sách hàng lỗi', icon: Wrench, group: '04 · Hàng lỗi / hỏng' },
+    { to: '/production/products', label: 'SKU & ảnh', icon: PackageOpen, group: 'Thiết lập chung' },
+    { to: '/production/formula', label: 'Công thức gối', icon: SlidersHorizontal, group: 'Thiết lập chung' },
+    { to: '/production/qc-criteria', label: 'Tiêu chí QC', icon: Scale, group: 'Thiết lập chung' },
+    { to: '/production/permissions', label: 'Phân quyền', icon: Users, group: 'Thiết lập chung' },
+    { to: '/production/workshops', label: 'Xưởng', icon: Handshake, group: 'Thiết lập chung' },
+    { to: '/production/config', label: 'Nguồn dữ liệu', icon: Upload, group: 'Thiết lập chung' },
+    { to: '/production/analysis', label: 'Dữ liệu bán hàng', icon: BarChart3, group: 'Thiết lập chung' },
+    { to: '/production/archive', label: 'Chứng từ & ảnh', icon: PackageSearch, group: 'Thiết lập chung' },
+    { to: '/production/legacy', label: 'Tra cứu hàng về cũ', icon: Database, group: 'Thiết lập chung' },
+    { to: '/production/stock', label: 'Sổ kho ERP', icon: Boxes, group: 'Thiết lập chung' },
   ],
   bi: [
     { to: '/bi', label: 'Dashboard tổng quan', icon: LayoutDashboard, end: true },

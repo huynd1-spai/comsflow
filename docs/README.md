@@ -11,10 +11,10 @@ mục tiêu & phạm vi · màn hình · logic nghiệp vụ · dữ liệu · A
 | 4 | Kho vận / WMS | [modules/04-wms.md](modules/04-wms.md) | ứng dụng kho đội đang dùng (còn mặc định chờ duyệt) |
 | 5 | Marketing / KOC Hub | [modules/05-marketing.md](modules/05-marketing.md) | KOC Hub V3.12 đội đang dùng (còn mặc định chờ duyệt) |
 | 6 | Hàng hoàn / Reverse Ops | [modules/06-returns.md](modules/06-returns.md) | ứng dụng kho đội đang dùng (còn mặc định chờ duyệt) |
-| 7 | Quản lý sản xuất | [modules/07-production.md](modules/07-production.md) | ứng dụng sản xuất đội đang dùng (còn mặc định chờ duyệt) |
+| 7 | Quản lý sản xuất | [modules/07-production.md](modules/07-production.md) | bộ slide đặc tả Sản xuất 28/11/2026 (còn mặc định chờ duyệt) |
 | 8 | BI / Dashboard & Quản trị | [modules/08-bi.md](modules/08-bi.md) | mindmap |
 
-> **Lưu ý quan trọng.** Tài chính theo đặc tả chính thức. Kho, Hàng hoàn, KOC và Sản xuất theo logic đọc từ mã của ứng dụng đội đang dùng; chỗ phải tự quyết được ghi là **mặc định, chưa được duyệt** trong tài liệu từng phân hệ, và **chưa phần nhập file nào được thử bằng file thật**. Master Data, Đơn hàng và BI vẫn là đề xuất từ mindmap.
+> **Lưu ý quan trọng.** Tài chính theo đặc tả chính thức. Kho, Hàng hoàn và KOC theo logic đọc từ mã của ứng dụng đội đang dùng; Sản xuất theo bộ slide đặc tả 28/11/2026 (chỗ slide không nói khác vẫn giữ quy tắc của ứng dụng đội đang dùng); chỗ phải tự quyết được ghi là **mặc định, chưa được duyệt** trong tài liệu từng phân hệ, và **chưa phần nhập file nào được thử bằng file thật**. Master Data, Đơn hàng và BI vẫn là đề xuất từ mindmap.
 
 ## 0. Điều hướng: mỗi phân hệ một tab
 - Trang chính (`/`) là bộ chọn phân hệ; mỗi phân hệ mở ở **tab trình duyệt mới** và sidebar chỉ hiện chức năng của phân hệ đó.
@@ -49,7 +49,7 @@ Marketing/KOC ──booking, đơn mẫu(nội bộ)──▶ Đơn hàng ◀─
                                               ▼
                       Hàng hoàn (nhận, kiểm, nhập lại kho, khiếu nại ĐVVC) ──┐
                                                                              ▼
-Sản xuất (dự kiến, lệnh, hàng về: không ghi sổ kho)    Sổ tồn kho dùng chung (stock_movements)
+Sản xuất (mẫu, lệnh, hàng về, QC: không ghi sổ kho)    Sổ tồn kho dùng chung (stock_movements)
                                               │
 Tài chính (P&L, chi phí, giá vốn)  (Sản xuất không ghi sang; đơn giá nhập chỉ là tùy chọn)
                                               │
@@ -65,10 +65,10 @@ Tài chính (P&L, chi phí, giá vốn)  (Sản xuất không ghi sang; đơn gi
 | owner / admin | sửa | sửa | sửa | sửa | sửa | sửa | sửa | sửa (cấu hình) |
 | manager | – | sửa | sửa | sửa | sửa | sửa | sửa | xem |
 | accountant | – | xem | xem | xem | xem | xem | xem | xem |
-| warehouse | – | xem | – | sửa | – | sửa | xem + nhận hàng | – |
+| warehouse | – | xem | – | sửa | – | sửa | xem + nhận hàng, xử lý hàng lỗi | – |
 | viewer | – | xem | – | – | – | – | – | – |
 
-Quyền cấp phân hệ ở `backend/app/models.py → MODULE_ACCESS`; Kho, Hàng hoàn và Sản xuất giới hạn thêm theo từng thao tác trong router của chúng (xem mục phân quyền ở tài liệu 4, 6, 7). Chỉ Owner cấp/đổi vai trò Owner; luôn còn ≥ 1 Owner.
+Quyền cấp phân hệ ở `backend/app/models.py → MODULE_ACCESS`; Kho, Hàng hoàn và Sản xuất giới hạn thêm theo từng thao tác trong router của chúng (xem mục phân quyền ở tài liệu 4, 6, 7); riêng Sản xuất cấp được nhiều quyền cho từng người (cột trên chỉ là mặc định; quyền ghi kết quả QC của manager phải cấp riêng). Chỉ Owner cấp/đổi vai trò Owner; luôn còn ≥ 1 Owner.
 
 ## 4. Chạy & test
 
@@ -87,7 +87,7 @@ cd backend && for s in demo wms marketing returns production bi; do uv run pytho
 1. Tài chính (kịch bản mục 11 của tài liệu 1) → Master Data → Đơn hàng.
 2. WMS: mở ca → quét (thử cả mã chưa có trong dữ liệu) → nhập file có mã đó → đối soát → bàn giao.
 3. Hàng hoàn: nhận → kiểm → nhập lại kho (kiểm tra Sản xuất → Sổ kho ERP tăng).
-4. Sản xuất: dự kiến → lên lệnh nhanh → nhận hàng / phiếu hàng về (tồn không đổi) → đối soát hàng đang về.
+4. Sản xuất (kịch bản mục 11 của tài liệu 7): chốt mẫu → lập và xác nhận lệnh → hàng về cộng dồn (tồn không đổi) → QC theo mẫu chốt → xử lý hàng lỗi (sửa, giao bù) → chốt lệnh → Tổng quan.
 5. Marketing: hồ sơ KOC → booking → đơn mẫu → nạp Creator List → đối soát tài khoản → báo cáo chi phí.
 6. BI: dashboard (đủ 5 phân hệ), KPI theo phòng ban, cảnh báo, audit log (thấy các thao tác vừa làm), export.
 
@@ -119,6 +119,6 @@ Mức ưu tiên đề xuất: **Cao** = nên sửa trước khi dùng thật; **
 | WMS | Thấp | Thông báo "tạo mới" luôn ghi "(chưa gắn đơn hàng)" kể cả khi đã nhập mã đơn. |
 | Hàng hoàn | TB | Giao diện không cho khiếu nại kiện còn ở trạng thái "dự kiến" (kiện thất lạc chưa về) dù API cho phép; số hồ sơ `RT-…` dựa trên đếm nên tạo đồng thời có thể đụng số (chỉ đường quét có thử lại); không kiểm trùng khi sửa số đơn. |
 | Hàng hoàn | Thấp | Ngưỡng cảnh báo (7 ngày quá hạn, 2 ngày tồn kiểm, 15% tỷ lệ hoàn, tối thiểu 10 đơn vị bán) viết cứng, chưa cấu hình được. |
-| Sản xuất | TB | Hàng chưa đối chiếu lệnh chưa sửa/gắn lại được; phiếu nháp chưa xóa được; chưa thử với file TikTok, file tồn và JSON phiếu kho thật (tài liệu 7, mục 10). |
+| Sản xuất | TB | Hàng chưa đối chiếu chưa gắn lại được vào lệnh (vẫn QC được qua duyệt chuẩn); phiếu nháp chưa xóa được; chưa thử với file TikTok, file tồn thật; chưa đo hiệu năng với dữ liệu lớn; chưa diễn tập sao lưu/khôi phục trước khi nâng cấp (tài liệu 7, mục 10). |
 | Tồn kho (dùng chung) | TB | Các dòng "xuất bán" đồng bộ không có kho, nên xem tồn **theo kho** sẽ cao hơn thực tế (tổng tồn thì đúng); nhập lại kho từ Hàng hoàn không chọn kho cũng vậy. |
 | Dùng chung | Đã sửa | Đọc số `30.000`/`30,000` bị hiểu là 30 (đã sửa trong `parse_num` + test); ngày sai ở `/inventory/movements` trả 500 (đã trả 422). |

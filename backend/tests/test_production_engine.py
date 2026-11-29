@@ -5,6 +5,7 @@ from datetime import date, datetime
 import pytest
 
 from app.engines import production as eng
+from app.engines import production_caps as caps
 
 POLICY = dict(eng.DEFAULT_POLICY)
 
@@ -126,11 +127,17 @@ def test_vietnam_day_boundary():
 
 
 def test_permissions_by_role():
-    assert eng.permissions_of("owner") == eng.permissions_of("admin") == {p: True for p in eng.ALL_PERMISSIONS}
-    manager = eng.permissions_of("manager")
+    legacy = lambda role: caps.legacy_permissions(caps.effective(role, None))  # noqa: E731
+    assert legacy("owner") == legacy("admin") == {p: True for p in caps.LEGACY_KEYS}
+    manager = legacy("manager")
     assert manager["plan"] and manager["order"] and manager["archive"] and manager["receive"] and not manager["admin"]
-    assert [k for k, v in eng.permissions_of("warehouse").items() if v] == ["receive"]
-    assert not any(eng.permissions_of("accountant").values()) and not any(eng.permissions_of("viewer").values())
+    assert [k for k, v in legacy("warehouse").items() if v] == ["receive"]
+    assert not any(legacy("accountant").values()) and not any(legacy("viewer").values())
+    # slide 37: approvals belong to the manager, QC recording is a new right nobody gets by default
+    assert {"sample_approve", "order_approve", "qc_approve", "defect_approve"} <= caps.effective("manager", None)
+    assert "qc_record" not in caps.effective("manager", None) and "admin" not in caps.effective("manager", ["admin", "qc_record"])
+    assert caps.effective("warehouse", ["qc_record", "receive"]) == {"qc_record", "receive"}
+    assert caps.effective("owner", []) == set(caps.ALL)
 
 
 def test_text_keys_keep_vietnamese_accents_in_colour_identity():

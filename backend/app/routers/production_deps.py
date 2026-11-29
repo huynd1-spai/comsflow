@@ -1,22 +1,41 @@
-"""Per-action permissions of the production module (engines.production.ROLE_PERMISSIONS), checked on every request.
+"""Permissions of the production module, checked on every request.
 
-Reading follows the shared module matrix. Writing is finer than that matrix: e.g. warehouse staff may book goods but may
-not plan, so each write endpoint names the action it needs.
+Reading follows the shared module matrix (models.MODULE_ACCESS). Every write needs a capability
+(engines.production_caps): defaults come from the workspace role, an Owner / Admin can grant a different list per person.
 """
 from __future__ import annotations
 
-from fastapi import HTTPException, UploadFile
+from fastapi import Depends, HTTPException, UploadFile
+from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..core.deps import module_ctx, role_ctx
-from ..engines import production as eng
+from ..core.db import get_db
+from ..core.deps import Ctx, module_ctx
+from ..engines import production_caps as caps_rules
+from ..services import production_base as base
 
-read = module_ctx("production")
-can_plan = role_ctx(*eng.roles_with("plan"))
-can_order = role_ctx(*eng.roles_with("order"))
-can_archive = role_ctx(*eng.roles_with("archive"))
-can_receive = role_ctx(*eng.roles_with("receive"))
-admin_only = role_ctx(*eng.roles_with("admin"))
+_member = module_ctx("production")
+
+
+def read(ctx: Ctx = Depends(_member), db: Session = Depends(get_db)) -> Ctx:
+    base.caps_of(db, ctx)
+    return ctx
+
+
+def need(*capabilities: str):
+    """Dependency: the person holds at least one of ``capabilities``."""
+    def dep(ctx: Ctx = Depends(read)) -> Ctx:
+        if not set(capabilities) & ctx.caps:  # type: ignore[attr-defined]
+            raise HTTPException(403, "Bạn chưa được cấp quyền: " + " hoặc ".join(caps_rules.CAPABILITIES[c] for c in capabilities) + ".")
+        return ctx
+    return dep
+
+
+can_plan = need("plan")
+can_order = need("order_edit")
+can_archive = need("order_approve")
+can_receive = need("receive")
+admin_only = need("admin")
 
 
 async def file_bytes(file: UploadFile) -> bytes:

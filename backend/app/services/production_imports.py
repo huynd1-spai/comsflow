@@ -321,7 +321,7 @@ def sync_sales(db: Session, ctx: Ctx, mode: str, keys: list[dict] | None) -> dic
 
 def preview_stock(db: Session, ctx: Ctx, data: bytes, filename: str, blank_as_zero: bool, create_missing: bool,
                   scope: list[int] | None, mapping_override: dict[str, str] | None) -> dict:
-    is_admin = eng.permissions_of(ctx.role)["admin"]
+    is_admin = "admin" in ctx.caps
     if scope is None and not is_admin:
         bad("Chọn SKU cần cập nhật tồn trong bảng Dự kiến sản xuất (chỉ quản trị viên được nhập toàn bộ file).", code=403)
     if create_missing and not is_admin:

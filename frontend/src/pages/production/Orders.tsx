@@ -28,7 +28,7 @@ export default function ProductionOrders() {
 
   return (
     <>
-      <PageHeader title="Gối lệnh sản xuất" subtitle="Từ nhu cầu sản xuất đến lần giao cuối cùng — theo dõi trên cùng một lệnh."
+      <PageHeader title="Đơn sản xuất" subtitle="Lệnh nháp → duyệt xác nhận theo mẫu chốt → nhận nhiều đợt → QC → chốt có duyệt."
         actions={perms.order ? <Button onClick={() => setQuick([])}><Plus className="h-4 w-4" />Tạo lệnh sản xuất</Button> : undefined} />
       <div className="space-y-4">
         <ReadOnlyNotice need="order" />
@@ -46,7 +46,7 @@ export default function ProductionOrders() {
           </>
         )}
         {tab === 'share' && <ShareReport onOpen={(id) => { setTab('list'); setOpen(id) }} />}
-        <Notice tone="info">"Đã gửi xưởng" chỉ là thông tin nội bộ: ứng dụng không gửi email hay tin nhắn. Nhận hàng theo lệnh không tự cộng tồn kho. Xóa mềm khác với hủy phần còn chờ.</Notice>
+        <Notice tone="info">Lệnh mới luôn là Nháp; chỉ "Xác nhận sản xuất" (mỗi dòng có mẫu chốt) mới đưa vào sản xuất. "Đã gửi xưởng" chỉ là thông tin nội bộ: ứng dụng không gửi email hay tin nhắn. Nhận hàng không tự cộng tồn kho. Xóa mềm khác với hủy phần còn chờ.</Notice>
       </div>
       {quick && perms.order && <OrderFormModal order={null} quick={quick} onClose={closeForm} onSaved={(o) => { closeForm(); setFlash(`Đã lưu lệnh ${o.code}.`) }} />}
     </>
