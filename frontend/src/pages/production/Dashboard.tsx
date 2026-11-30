@@ -7,9 +7,10 @@ import { Link } from 'react-router-dom'
 import { OrderDetailModal } from '../../components/production-order-detail'
 import { saveFile } from '../../components/production-parts'
 import { SAMPLE_STATUSES, SAMPLE_TONE, type DashboardData, type DrillRow, type Metric } from '../../components/production-quality-model'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Stat } from '../../components/ui'
 import { get } from '../../lib/api'
-import { fmtDate, fmtNum } from '../../lib/format'
+import { fmtDate, fmtNum, fmtStamp } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 const GROUPS: [string, string[]][] = [
   ['Sản lượng', ['ordered', 'received_new', 'accepted', 'pending_delivery', 'quality_short', 'pending_qc', 'rework_open', 'rejected']],
@@ -27,7 +28,7 @@ export const metricValue = (m: Metric): string => {
 }
 
 export default function ProductionDashboard() {
-  const [f, setF] = useState(EMPTY)
+  const [f, setF] = useKept('ProductionDashboard.f', EMPTY)
   const [open, setOpen] = useState<string | null>(null)
   const q = useQuery({ queryKey: ['production', 'dashboard', f], queryFn: () => get<DashboardData>('/production/dashboard', f), placeholderData: keepPreviousData })
   const d = q.data
@@ -37,7 +38,7 @@ export default function ProductionDashboard() {
   return (
     <>
       <PageHeader title="Tổng quan sản xuất" subtitle="Từ mẫu được duyệt đến hàng đạt: đặt, nhận, QC, hàng lỗi và đúng hạn. Bấm một chỉ số để xem dữ liệu nguồn." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Card>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Trục ngày" hint="Ba trục không trộn nhau."><select value={f.basis} onChange={(e) => set('basis', e.target.value)}><option value="order">Ngày lập lệnh</option><option value="receipt">Ngày nhận hàng</option><option value="qc">Ngày duyệt QC</option></select></Field>
@@ -50,7 +51,7 @@ export default function ProductionDashboard() {
             <Field label="Giai đoạn lệnh"><select value={f.status} onChange={(e) => set('status', e.target.value)}><option value="">Tất cả</option>{d?.options.statuses.map((s) => <option key={s}>{s}</option>)}</select></Field>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
-            <span>{d && `Dữ liệu lúc ${new Date(d.cutoff).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · trục ${d.basis_label.toLowerCase()}. ${d.note}`}</span>
+            <span>{d && `Dữ liệu lúc ${fmtStamp(d.cutoff)} · trục ${d.basis_label.toLowerCase()}. ${d.note}`}</span>
             <Button size="sm" variant="ghost" onClick={() => setF(EMPTY)}>Xóa bộ lọc</Button>
           </div>
         </Card>
@@ -66,7 +67,7 @@ export default function ProductionDashboard() {
             {GROUPS.map(([title, keys]) => (
               <section key={title} aria-label={title}>
                 <h2 className="mb-2 text-sm font-bold text-ink-700">{title}</h2>
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   {keys.map((k) => { const m = byKey.get(k); return m ? <MetricCard key={k} m={m} onOpen={() => setOpen(k)} /> : null })}
                 </div>
               </section>
@@ -101,16 +102,12 @@ export default function ProductionDashboard() {
 }
 
 function MetricCard({ m, onOpen }: { m: Metric; onOpen: () => void }) {
+  const detail = m.value === null ? m.note || 'Chưa đủ dữ liệu.' : m.denominator !== null ? `${fmtNum(m.numerator)} / ${fmtNum(m.denominator)}` : ''
   return (
-    <button type="button" onClick={onOpen} title={m.basis} aria-label={`${m.label}: ${metricValue(m)}. Xem dữ liệu nguồn`}
-      className="min-w-0 rounded-xl border border-ink-100 bg-white p-4 text-left shadow-sm transition hover:border-brand-200 hover:shadow-md">
-      <div className="text-[13px] font-medium text-ink-500">{m.label}</div>
-      <div className={`num mt-2 text-2xl font-semibold leading-tight tracking-tight ${BAD.includes(m.key) && m.value ? 'text-rose-600' : 'text-ink-900'}`}>{metricValue(m)}</div>
-      <div className="mt-1.5 break-words text-xs text-ink-500">
-        {m.value === null ? m.note || 'Chưa đủ dữ liệu.' : m.denominator !== null ? `${fmtNum(m.numerator)} / ${fmtNum(m.denominator)}` : m.unit}
-        {m.excluded.count > 0 && ` · loại trừ ${fmtNum(m.excluded.count)}`}
-      </div>
-    </button>
+    <Stat label={m.label} value={metricValue(m)} unit={m.value !== null && m.denominator === null ? m.unit : undefined} onClick={onOpen}
+      tone={BAD.includes(m.key) && m.value ? 'bad' : undefined}
+      sub={<>{detail}{m.excluded.count > 0 && `${detail ? ' · ' : ''}loại trừ ${fmtNum(m.excluded.count)}`}</>}
+      info={<>{m.basis} Trục ngày: {m.date_axis}.{m.unit && ` Đơn vị: ${m.unit}.`}</>} />
   )
 }
 

@@ -33,8 +33,9 @@ def list_orders(date_from: str, date_to: str, channel: str | None = None, status
                 db: Session = Depends(get_db)):
     a, b = _period(date_from, date_to)
     rows = svc.collect(db, ctx.workspace_id, a, b, [c for c in (channel or "").split(",") if c] or None)
-    if status:
-        rows = [r for r in rows if r["status"] == status]
+    wanted = {x for x in (status or "").split(",") if x}  # one status or a comma-separated list
+    if wanted:
+        rows = [r for r in rows if r["status"] in wanted]
     if q:
         needle = q.strip().lower()
         rows = [r for r in rows if needle in r["number"].lower() or needle in (r["customer"] or "").lower()

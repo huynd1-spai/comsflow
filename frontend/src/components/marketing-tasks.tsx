@@ -8,7 +8,8 @@ import { KocPicker } from './marketing-koc-forms'
 import { isoToday, onlyDigits } from './marketing-model'
 import { TASK_TYPE_LABEL, type Task, type TaskList } from './marketing-ref-model'
 import { ConfirmModal, Flash, ReadOnlyNote, campaignText, useBookingList, useFlash, useInvalidateMk, useMkWrite } from './marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Spinner, Stat, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Spinner, Stat, Table, Td, ActionMenu } from './ui'
+import { useKept } from '../lib/kept'
 
 const STATUSES = ['Chưa thực hiện', 'Đang thực hiện', 'Đã đăng', 'Hoàn thành', 'Quá hạn']
 
@@ -21,7 +22,7 @@ function TaskFormModal({ task, onClose, onSaved }: { task: Task | null; onClose:
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
   const bookings = useBookingList({ koc_id: f.koc || undefined })
   const mine = f.koc ? (bookings.data ?? []).filter((b) => b.koc_partner_id === f.koc) : []
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu công việc.' },
     mutationFn: () => {
       const body = { koc_partner_id: f.koc || null, booking_id: f.booking || null, type: f.type, title: f.title, deadline: f.deadline || null, posted_date: f.posted || null, url: f.url.trim(), status: f.status, owner_name: f.owner, views: f.views === '' ? null : Number(f.views), notes: f.notes, version: task?.version }
       return task ? put(`/marketing/tasks/${task.id}`, body) : post('/marketing/tasks', body)
@@ -55,9 +56,9 @@ export function MarketingTasks() {
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const [f, setF] = useState({ type: '', status: '', owner: '', overdue: false })
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
+  const [f, setF] = useKept('MarketingTasks.f', { type: '', status: '', owner: '', overdue: false })
+  const [search, setSearch] = useKept('MarketingTasks.search', '')
+  const [q, setQ] = useState(() => search.trim())
   useEffect(() => { const t = window.setTimeout(() => setQ(search.trim()), 300); return () => window.clearTimeout(t) }, [search])
   const list = useQuery({ queryKey: ['marketing', 'tasks', f, q], queryFn: () => get<TaskList>('/marketing/tasks', { ...f, overdue: f.overdue || undefined, q }) })
   const [form, setForm] = useState<{ task: Task | null } | null>(null)
@@ -85,14 +86,17 @@ export function MarketingTasks() {
         {list.isLoading && <Spinner />}
         <div className="px-4"><ErrorBox error={list.error} onRetry={() => list.refetch()} /></div>
         {d && d.items.length === 0 ? <div className="p-4"><Empty>Chưa có công việc phù hợp.</Empty></div> : d && (
-          <Table head={[{ label: 'KOC' }, { label: 'Nội dung' }, { label: 'Hình thức' }, { label: 'Deadline' }, { label: 'Phụ trách' }, { label: 'Trạng thái' }, { label: 'Link' }, { label: 'Lượt xem', right: true }, { label: 'Thao tác', right: true }]}>
+          <Table paginate unit="công việc" head={[{ label: 'KOC' }, { label: 'Nội dung' }, { label: 'Hình thức' }, { label: 'Deadline' }, { label: 'Phụ trách' }, { label: 'Trạng thái' }, { label: 'Link' }, { label: 'Lượt xem', right: true }, { label: 'Thao tác', right: true }]}>
             {d.items.map((t) => (
               <tr key={t.id}>
                 <Td>{t.koc_partner_id ? <Link to={`/marketing/kocs/${t.koc_partner_id}`} className="text-brand-700 hover:underline">{t.koc_name}</Link> : '—'}</Td>
                 <Td><div className="font-medium">{t.title || '—'}</div>{t.booking_label && <div className="text-xs text-ink-500">{t.booking_label}</div>}</Td>
                 <Td>{t.type_label}</Td><Td>{fmtDate(t.deadline)} {t.overdue && <Badge tone="red">Quá hạn</Badge>}</Td><Td>{t.owner_name || '—'}</Td><Td>{t.status}</Td>
                 <Td>{t.url ? <a href={t.url} target="_blank" rel="noopener noreferrer" className="text-brand-700 underline">Mở</a> : '—'}</Td><Td right>{t.views == null ? '—' : fmtNum(t.views)}</Td>
-                <Td right>{canWrite && <span className="inline-flex gap-1"><Button size="sm" variant="ghost" aria-label="Sửa công việc" onClick={() => setForm({ task: t })}><Pencil className="h-3.5 w-3.5" /></Button><Button size="sm" variant="ghost" aria-label="Lưu trữ công việc" onClick={() => { remove.reset(); setArchive(t) }}><Trash2 className="h-3.5 w-3.5 text-rose-600" /></Button></span>}</Td>
+                <Td right>{canWrite && <ActionMenu label="Thao tác với công việc" actions={[
+                  { label: 'Sửa công việc', icon: Pencil, onSelect: () => setForm({ task: t }) },
+                  { label: 'Lưu trữ', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setArchive(t) } },
+                ]} />}</Td>
               </tr>
             ))}
           </Table>

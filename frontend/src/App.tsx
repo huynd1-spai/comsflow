@@ -1,7 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import Layout from './components/Layout'
-import { Spinner } from './components/ui'
+import AppShell from './components/shell/AppShell'
+import { Spinner, Toaster, toast } from './components/ui'
+import AccountSettings from './pages/AccountSettings'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { PeriodProvider } from './context/PeriodContext'
 import Home from './pages/Home'
@@ -81,17 +82,27 @@ import BiAudit from './pages/bi/Audit'
 import BiDataTools from './pages/bi/DataTools'
 import BiApiAccess from './pages/bi/ApiAccess'
 
-const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15_000 } } })
+const qc = new QueryClient({
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15_000 } },
+  // A save with `meta.success` confirms itself with a toast, only after the server answered without an error.
+  mutationCache: new MutationCache({
+    onSettled: (_data, error, _vars, _ctx, mutation) => {
+      const message = mutation.meta?.success
+      if (!error && typeof message === 'string') toast.success(message)
+    },
+  }),
+})
 
 function Gate() {
   const { me, loading, workspace } = useAuth()
-  if (loading) return <div className="p-8"><Spinner label="Đang xác thực…" /></div>
+  if (loading) return <div className="mx-auto max-w-5xl p-6"><Spinner label="Đang xác thực…" variant="cards" /></div>
   if (!me) return <Login />
   const finance = workspace?.finance_access
   const can = workspace?.can
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route element={<AppShell />}>
+        <Route path="settings" element={<AccountSettings />} />
         <Route index element={<Home />} />
         {finance ? (
           <>
@@ -211,6 +222,7 @@ export default function App() {
       <AuthProvider>
         <PeriodProvider>
           <BrowserRouter><Gate /></BrowserRouter>
+          <Toaster />
         </PeriodProvider>
       </AuthProvider>
     </QueryClientProvider>

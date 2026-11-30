@@ -39,7 +39,7 @@ export default function Alerts() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {q.data && list.length === 0 && <Empty>Không có cảnh báo</Empty>}
       {q.data && list.length > 0 && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {SEVERITIES.map((s) => {
             const items = list.filter((a) => a.severity === s.id)
             if (items.length === 0) return null
@@ -51,7 +51,7 @@ export default function Alerts() {
                     return (
                       <li key={`${a.code}-${i}`} className="flex flex-wrap items-start gap-x-3 gap-y-1 p-4 text-sm">
                         <div className={`flex min-w-0 flex-1 flex-col gap-1 rounded-lg border p-3 ${s.box}`}>
-                          <div className="flex flex-wrap items-center gap-2"><ChannelBadge channel={a.channel} /><span className="text-xs font-medium text-ink-500">{CODE_LABEL[a.code] ?? a.code}</span></div>
+                          <div className="flex flex-wrap items-center gap-2"><ChannelBadge channel={a.channel} /><span className="text-xs font-medium text-ink-700">{CODE_LABEL[a.code] ?? a.code}</span></div>
                           <div className="break-words text-ink-900">{a.message}</div>
                         </div>
                         <Link to={t.to} className="self-center whitespace-nowrap text-sm font-medium text-brand-600 underline">{t.label}</Link>

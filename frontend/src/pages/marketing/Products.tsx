@@ -2,12 +2,13 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Grid3x3, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { onlyDigits } from '../../components/marketing-model'
-import { Pager } from '../../components/marketing-report'
 import { LIFECYCLES, type Family } from '../../components/marketing-ref-model'
 import { Flash, ReadOnlyNote, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Pagination, Copyable } from '../../components/ui'
 import { get, post } from '../../lib/api'
 import { fmtNum, fmtVnd } from '../../lib/format'
+import { useKept } from '../../lib/kept'
+import { usePageSize } from '../../lib/prefs'
 
 interface Row { key: number; sku_code: string; color: string; size: string; cost: string; lifecycle: string; version: number; saved: boolean; hint: string }
 let nextKey = 1
@@ -22,7 +23,7 @@ function FamilyModal({ family, onClose, onSaved }: { family: Family | null; onCl
   const [touched, setTouched] = useState<Set<number>>(new Set())
   const setRow = (key: number, patch: Partial<Row>) => { setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r))); setTouched((t) => new Set(t).add(key)) }
   const blank = (patch: Partial<Row> = {}): Row => ({ key: nextKey++, sku_code: '', color: '', size: '', cost: matrix.cost, lifecycle: matrix.lifecycle, version: 0, saved: false, hint: '', ...patch })
-  const build = useMutation({
+  const build = useMutation({ meta: { success: 'Đã tạo ma trận SKU.' },
     mutationFn: () => post<{ variants: { sku_code: string; color: string; size: string }[] }>('/marketing/products/matrix', { product_code: head.code, colors: matrix.colors, sizes: matrix.sizes, existing: rows.map((r) => r.sku_code) }),
     onSuccess: (r) => setRows((rs) => [...rs, ...r.variants.map((v) => blank(v))]),
   })
@@ -78,22 +79,23 @@ export default function Products() {
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
-  const [lifecycle, setLifecycle] = useState('')
-  const [page, setPage] = useState(1)
+  const [search, setSearch] = useKept('search', '')
+  const [q, setQ] = useState(() => search.trim())
+  const [lifecycle, setLifecycle] = useKept('lifecycle', '')
+  const [page, setPage] = useKept('page', 1)
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [form, setForm] = useState<{ family: Family | null } | null>(null)
-  useEffect(() => { const t = window.setTimeout(() => { setQ(search.trim()); setPage(1) }, 300); return () => window.clearTimeout(t) }, [search])
+  useEffect(() => { const t = window.setTimeout(() => { if (search.trim() !== q) { setQ(search.trim()); setPage(1) } }, 300); return () => window.clearTimeout(t) }, [search, q, setPage])
   const list = useQuery({ queryKey: ['marketing', 'products', q, lifecycle], queryFn: () => get<{ items: Family[]; note: string }>('/marketing/products', { q, lifecycle }) })
   const items = list.data?.items ?? []
-  const pages = Math.max(1, Math.ceil(items.length / 20))
+  const [pageSize, setPageSize] = usePageSize()
+  const pages = Math.max(1, Math.ceil(items.length / pageSize))
   const current = Math.min(page, pages)
   function edit(code: string) { void get<{ items: Family[] }>('/marketing/products', { q: code }).then((r) => setForm({ family: r.items.find((x) => x.code === code) ?? null })) }
   return (
     <>
       <PageHeader title="Sản phẩm & SKU gửi mẫu" subtitle="Mã sản phẩm cha và các SKU con theo màu / size, dùng cho đơn hàng mẫu." actions={canWrite ? <Button onClick={() => setForm({ family: null })}><Plus className="h-4 w-4" />Tạo mã sản phẩm</Button> : undefined} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
         <div className="grid gap-3 sm:grid-cols-2">
@@ -103,7 +105,7 @@ export default function Products() {
         {list.isLoading && <Spinner />}
         <ErrorBox error={list.error} onRetry={() => list.refetch()} />
         {!list.isLoading && items.length === 0 && <Empty>Chưa có sản phẩm phù hợp.</Empty>}
-        {items.slice((current - 1) * 20, current * 20).map((p) => {
+        {items.slice((current - 1) * pageSize, current * pageSize).map((p) => {
           const isOpen = open.has(p.code)
           return (
             <Card key={p.product_id} padded={false}>
@@ -115,13 +117,13 @@ export default function Products() {
               </div>
               {isOpen && (
                 <Table head={[{ label: 'SKU' }, { label: 'Màu' }, { label: 'Size' }, { label: 'Giá vốn gửi mẫu', right: true }, { label: 'Trạng thái' }]}>
-                  {p.variants.map((v) => <tr key={v.sku_code}><Td>{v.sku_code}</Td><Td>{v.color || v.variation || '—'}</Td><Td>{v.size || '—'}</Td><Td right>{v.unit_cost == null ? <Badge tone="amber">Chưa có giá</Badge> : fmtNum(v.unit_cost)}<div className="text-xs text-ink-500">{ORIGIN[v.cost_origin] ?? ''}</div></Td><Td>{v.lifecycle || '—'}</Td></tr>)}
+                  {p.variants.map((v) => <tr key={v.sku_code}><Td><Copyable value={v.sku_code} label="mã SKU">{v.sku_code}</Copyable></Td><Td>{v.color || v.variation || '—'}</Td><Td>{v.size || '—'}</Td><Td right>{v.unit_cost == null ? <Badge tone="amber">Chưa có giá</Badge> : fmtNum(v.unit_cost)}<div className="text-xs text-ink-500">{ORIGIN[v.cost_origin] ?? ''}</div></Td><Td>{v.lifecycle || '—'}</Td></tr>)}
                 </Table>
               )}
             </Card>
           )
         })}
-        {items.length > 20 && <Pager page={current} pages={pages} onChange={setPage} total={`${items.length} mã sản phẩm`} />}
+        {items.length > 10 && <Card padded={false}><Pagination page={current} pageSize={pageSize} total={items.length} unit="mã sản phẩm" onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1) }} /></Card>}
         {list.data && <Notice tone="info">{list.data.note}</Notice>}
       </div>
       {form && <FamilyModal family={form.family} onClose={() => setForm(null)} onSaved={(m) => { setForm(null); flash.ok(m); invalidate() }} />}

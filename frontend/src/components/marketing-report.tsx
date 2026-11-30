@@ -125,26 +125,19 @@ export function ReportCharts({ d, f, onChange, budget }: { d: SampleReport; f: R
 }
 
 export function KocSummaryTable({ rows }: { rows: ReportKoc[] }) {
-  const [page, setPage] = useState(1)
-  const pages = Math.max(1, Math.ceil(rows.length / 20))
-  const current = Math.min(page, pages)
   if (!rows.length) return <div className="p-4"><Empty>Không có KOC phù hợp.</Empty></div>
   return (
     <>
-      <Table head={[{ label: 'KOC' }, { label: 'Nguồn' }, { label: 'Phụ trách' }, { label: 'Đơn', right: true }, { label: 'Sản phẩm', right: true }, { label: 'Giá vốn', right: true }, { label: 'Ship', right: true }, { label: 'Đóng gói / khác', right: true }, { label: 'Phí liên kết', right: true }, { label: 'Thành tiền', right: true }]}>
-        {rows.slice((current - 1) * 20, current * 20).map((k) => (
+      <Table paginate unit="KOC" pageParam="kpage" head={[{ label: 'KOC' }, { label: 'Nguồn' }, { label: 'Phụ trách' }, { label: 'Đơn', right: true }, { label: 'Sản phẩm', right: true }, { label: 'Giá vốn', right: true }, { label: 'Ship', right: true }, { label: 'Đóng gói / khác', right: true }, { label: 'Phí liên kết', right: true }, { label: 'Thành tiền', right: true }]}>
+        {rows.map((k) => (
           <tr key={k.koc_id}><Td><Link to={`/marketing/kocs/${k.koc_id}`} className="font-medium text-brand-700 hover:underline">{k.name}</Link><div className="text-xs text-ink-500">{k.username ? `@${k.username}` : ''}</div></Td>
             <Td>{SOURCE_LABEL[k.source]}{k.agency && <div className="text-xs text-ink-500">{k.agency}</div>}</Td><Td>{k.owner || '—'}</Td><Td right>{fmtNum(k.orders)}</Td><Td right>{fmtNum(k.units)}</Td><Td right>{fmtNum(k.goods_cost)}</Td><Td right>{fmtNum(k.ship_cost)}</Td><Td right>{fmtNum(k.extra_cost)}</Td><Td right>{fmtNum(k.fee)}</Td><Td right className="font-semibold">{fmtNum(k.total)}</Td></tr>
         ))}
       </Table>
-      <Pager page={current} pages={pages} onChange={setPage} total={`${rows.length} KOC`} />
     </>
   )
 }
 
-export function Pager({ page, pages, total, onChange }: { page: number; pages: number; total: string; onChange: (p: number) => void }) {
-  return <div className="flex items-center justify-between gap-2 px-4 py-2 text-sm text-ink-500"><span>{total}</span><span className="flex items-center gap-2"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => onChange(page - 1)}>Trước</Button>Trang {page}/{pages}<Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => onChange(page + 1)}>Sau</Button></span></div>
-}
 
 export function ExportReportButton({ kind, filters, label }: { kind: 'budget' | 'samples'; filters: ReportFilters; label: string }) {
   const [error, setError] = useState<unknown>(null)

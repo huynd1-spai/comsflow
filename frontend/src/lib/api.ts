@@ -54,7 +54,9 @@ export async function api<T = unknown>(
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(opts.body)
   }
-  const res = await fetch(url, { method, headers, body })
+  let res: Response
+  try { res = await fetch(url, { method, headers, body }) }
+  catch { throw new ApiError(0, 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại; nội dung đang nhập vẫn được giữ.', null) }
   if (res.status === 204) return undefined as T
   const text = await res.text()
   let data: unknown = null
@@ -62,7 +64,9 @@ export async function api<T = unknown>(
   if (!res.ok) {
     const detail = data && typeof data === 'object' && 'detail' in data ? (data as { detail: unknown }).detail : data
     if (res.status === 401) { session.token = null; window.dispatchEvent(new Event('comsflow:unauthorized')) }
-    throw new ApiError(res.status, messageOf(detail, res.status), detail)
+    // A gateway or crash page is not a message for people.
+    const temporary = res.status >= 500 && (typeof detail !== 'object' || detail === null)
+    throw new ApiError(res.status, temporary ? `Máy chủ đang gặp lỗi tạm thời (mã ${res.status}). Vui lòng thử lại sau ít phút.` : messageOf(detail, res.status), detail)
   }
   return data as T
 }

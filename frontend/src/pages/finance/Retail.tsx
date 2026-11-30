@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ban, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Stat, Table, Td, ActionMenu, CopyButton } from '../../components/ui'
 import { RetailOrderForm } from '../../components/retail-order-form'
 import {
   downloadText, ordersToCsv, STATUS_LABEL, STATUS_TONE,
@@ -10,6 +10,8 @@ import {
 import { usePeriod } from '../../context/PeriodContext'
 import { del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd, profitClass } from '../../lib/format'
+import { Flash } from '../../components/marketing-ui'
+import { useListState } from '../../lib/listState'
 
 type Tab = 'orders' | 'daily' | 'products'
 type FormTarget = { order: RetailOrder | null } | null
@@ -17,17 +19,20 @@ type FormTarget = { order: RetailOrder | null } | null
 export default function RetailPage() {
   const { from, to } = usePeriod()
   const qc = useQueryClient()
-  const [tab, setTab] = useState<Tab>('orders')
-  const [status, setStatus] = useState<'' | OrderStatus>('')
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
+  const [kept, keep] = useListState({ tab: 'orders', status: '', q: '' })
+  const tab = kept.tab as Tab
+  const status = kept.status as '' | OrderStatus
+  const q = kept.q
+  const setTab = (v: Tab) => keep({ tab: v })
+  const setStatus = (v: '' | OrderStatus) => keep({ status: v })
+  const [search, setSearch] = useState(q)
   const [form, setForm] = useState<FormTarget>(null)
   const [cancelTarget, setCancelTarget] = useState<RetailOrder | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<RetailOrder | null>(null)
   const [flash, setFlash] = useState<{ tone: 'success' | 'warning'; text: string }[]>([])
 
   useEffect(() => {
-    const t = window.setTimeout(() => setQ(search.trim()), 300)
+    const t = window.setTimeout(() => { if (search.trim() !== q) keep({ q: search.trim() }) }, 300)
     return () => window.clearTimeout(t)
   }, [search])
 
@@ -80,14 +85,14 @@ export default function RetailPage() {
         actions={<><Button onClick={() => setForm({ order: null })}><Plus className="h-4 w-4" />Tạo đơn</Button></>}
       />
 
-      <div className="space-y-5">
-        {flash.map((f, i) => <Notice key={i} tone={f.tone}>{f.text}</Notice>)}
+      <div className="space-y-6">
+        <Flash items={flash} />
 
         <section aria-label="Chỉ số bán lẻ trong kỳ">
           {summary.isLoading && <Spinner />}
           <ErrorBox error={summary.error} onRetry={() => summary.refetch()} />
           {s && (
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
               <Stat label="Doanh thu" value={fmtVnd(s.kpi.revenue)} sub="Đơn Hoàn thành, gồm phí ship thu khách" />
               <Stat label="Giá vốn" value={fmtVnd(s.kpi.cogs)} sub={s.kpi.revenue ? `${((s.kpi.cogs / s.kpi.revenue) * 100).toFixed(1).replace('.', ',')}% doanh thu` : undefined} />
               <Stat label="Chi trực tiếp khác" value={fmtVnd(s.kpi.direct_other)} sub="Ship thực tế + chi khác" />
@@ -131,13 +136,13 @@ export default function RetailPage() {
               <ErrorBox error={orders.error} onRetry={() => orders.refetch()} />
               {orders.data && list.length === 0 && <Empty>{q || status ? 'Không có đơn nào khớp bộ lọc.' : 'Chưa có đơn bán lẻ trong kỳ này. Bấm "Tạo đơn" để thêm.'}</Empty>}
               {list.length > 0 && (
-                <Table head={[{ label: 'Số đơn' }, { label: 'Ngày' }, { label: 'Khách hàng' }, { label: 'Trạng thái' }, { label: 'Doanh thu', right: true }, { label: 'Giá vốn', right: true }, { label: 'LN trước phân bổ', right: true }, { label: 'Còn phải trả', right: true }, { label: 'Thao tác', right: true }]}>
+                <Table paginate unit="đơn" head={[{ label: 'Số đơn' }, { label: 'Ngày' }, { label: 'Khách hàng' }, { label: 'Trạng thái' }, { label: 'Doanh thu', right: true }, { label: 'Giá vốn', right: true }, { label: 'LN trước phân bổ', right: true }, { label: 'Còn phải trả', right: true }, { label: 'Thao tác', right: true }]}>
                   {list.map((o) => {
                     const a = o.amounts
                     const dim = o.status !== 'completed' ? 'text-ink-500' : ''
                     return (
                       <tr key={o.id}>
-                        <Td className="whitespace-nowrap font-medium">{o.number}</Td>
+                        <Td className="whitespace-nowrap font-semibold"><span className="inline-flex items-center gap-1">{o.number}<CopyButton value={o.number} label="số đơn" /></span></Td>
                         <Td className="whitespace-nowrap">{fmtDate(o.date)}</Td>
                         <Td><div>{o.customer_name}</div>{o.phone && <div className="text-xs text-ink-500">{o.phone}</div>}</Td>
                         <Td><Badge tone={STATUS_TONE[o.status]}>{STATUS_LABEL[o.status]}</Badge></Td>
@@ -146,11 +151,11 @@ export default function RetailPage() {
                         <Td right className={o.status === 'completed' ? profitClass(a.profit_before_allocation) : dim}>{fmtNum(a.profit_before_allocation)}</Td>
                         <Td right className={dim}>{fmtNum(a.remaining)}</Td>
                         <Td right>
-                          <div className="flex justify-end gap-1">
-                            {o.status !== 'cancelled' && <Button size="sm" variant="ghost" aria-label={`Sửa đơn ${o.number}`} onClick={() => setForm({ order: o })}><Pencil className="h-4 w-4" /><span className="hidden xl:inline">Sửa</span></Button>}
-                            {o.status !== 'cancelled' && <Button size="sm" variant="ghost" aria-label={`Hủy đơn ${o.number}`} onClick={() => { cancel.reset(); setCancelTarget(o) }}><Ban className="h-4 w-4" /><span className="hidden xl:inline">Hủy đơn</span></Button>}
-                            {o.status === 'draft' && <Button size="sm" variant="ghost" aria-label={`Xóa đơn nháp ${o.number}`} onClick={() => { remove.reset(); setDeleteTarget(o) }}><Trash2 className="h-4 w-4 text-rose-600" /><span className="hidden xl:inline">Xóa</span></Button>}
-                          </div>
+                          <ActionMenu label={`Thao tác với đơn ${o.number}`} actions={[
+                            o.status !== 'cancelled' && { label: 'Sửa đơn', icon: Pencil, onSelect: () => setForm({ order: o }) },
+                            o.status !== 'cancelled' && { label: 'Hủy đơn', icon: Ban, danger: true, onSelect: () => { cancel.reset(); setCancelTarget(o) } },
+                            o.status === 'draft' && { label: 'Xóa đơn nháp', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setDeleteTarget(o) } },
+                          ]} />
                         </Td>
                       </tr>
                     )
@@ -167,7 +172,7 @@ export default function RetailPage() {
               {summary.isLoading && <Spinner />}
               {s && s.daily.length === 0 && <Empty>Chưa có đơn Hoàn thành trong kỳ này.</Empty>}
               {s && s.daily.length > 0 && (
-                <Table head={[{ label: 'Ngày' }, { label: 'Số đơn', right: true }, { label: 'Doanh thu', right: true }, { label: 'Giá vốn', right: true }, { label: 'Chi trực tiếp khác', right: true }, { label: 'LN trước phân bổ', right: true }, { label: 'Số áo', right: true }]}>
+                <Table paginate unit="ngày" pageParam="p175" head={[{ label: 'Ngày' }, { label: 'Số đơn', right: true }, { label: 'Doanh thu', right: true }, { label: 'Giá vốn', right: true }, { label: 'Chi trực tiếp khác', right: true }, { label: 'LN trước phân bổ', right: true }, { label: 'Số áo', right: true }]}>
                   {s.daily.map((d) => (
                     <tr key={d.date}>
                       <Td className="whitespace-nowrap">{fmtDate(d.date)}</Td><Td right>{fmtNum(d.orders)}</Td><Td right>{fmtNum(d.revenue)}</Td><Td right>{fmtNum(d.cogs)}</Td>
@@ -189,7 +194,7 @@ export default function RetailPage() {
               {summary.isLoading && <Spinner />}
               {s && s.products.length === 0 && <Empty>Chưa có đơn Hoàn thành trong kỳ này.</Empty>}
               {s && s.products.length > 0 && (
-                <Table head={[{ label: 'Mã sản phẩm' }, { label: 'Số lượng', right: true }, { label: 'Doanh thu', right: true }, { label: 'Giá vốn', right: true }, { label: 'Lợi nhuận gộp', right: true }]}>
+                <Table paginate unit="mã" pageParam="p197" head={[{ label: 'Mã sản phẩm' }, { label: 'Số lượng', right: true }, { label: 'Doanh thu', right: true }, { label: 'Giá vốn', right: true }, { label: 'Lợi nhuận gộp', right: true }]}>
                   {s.products.map((p) => (
                     <tr key={p.product_code}>
                       <Td className="font-medium">{p.product_code}</Td><Td right>{fmtNum(p.quantity)}</Td><Td right>{fmtNum(p.revenue)}</Td><Td right>{fmtNum(p.cogs)}</Td>

@@ -8,9 +8,10 @@ import { KocProfileModal } from '../../components/marketing-koc-forms'
 import type { Account } from '../../components/marketing-model'
 import { CHANNEL_FIELDS, GMV_MODES, SOURCE_LABEL, SOURCE_TONE, actionLabel, batchLabel, historyDetail, numOr, sampleTone, vndOr, type Koc360 as Data } from '../../components/marketing-ref-model'
 import { ConfirmModal, Flash, StatusTag, useCampaignList, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td, Copyable, ActionMenu } from '../../components/ui'
 import { del, get } from '../../lib/api'
-import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { fmtDate, fmtNum, fmtVnd, fmtStamp } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 const TABS = [['overview', 'Tổng quan'], ['accounts', 'Tài khoản TikTok'], ['bookings', 'Booking'], ['samples', 'Hàng mẫu'], ['gmv', 'GMV TikTok'], ['content', 'Video / LIVE'], ['history', 'Lịch sử']] as const
 
@@ -24,9 +25,9 @@ export default function Koc360() {
   const invalidate = useInvalidateMk()
   const flash = useFlash()
   const camps = useCampaignList()
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>('overview')
-  const [batch, setBatch] = useState('')
-  const [mode, setMode] = useState('historical')
+  const [tab, setTab] = useKept<(typeof TABS)[number][0]>('Koc360.tab', 'overview')
+  const [batch, setBatch] = useKept('Koc360.batch', '')
+  const [mode, setMode] = useKept('Koc360.mode', 'historical')
   const [edit, setEdit] = useState(false)
   const [account, setAccount] = useState<{ a: Account | null } | null>(null)
   const [delAcc, setDelAcc] = useState<Account | null>(null)
@@ -46,11 +47,11 @@ export default function Koc360() {
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && p && (
-        <div className="space-y-4">
+        <div className="space-y-6">
           <Flash items={flash.items} />
           <div className="flex flex-wrap gap-2"><Badge tone={SOURCE_TONE[p.source_type]}>{SOURCE_LABEL[p.source_type]}</Badge>{p.crm_status && <Badge tone="blue">{p.crm_status}</Badge>}{p.status === 'inactive' && <Badge tone="gray">Lưu trữ</Badge>}</div>
           {!p.has_profile && <Notice tone="info">KOC này tạo từ Dữ liệu gốc và chưa có hồ sơ KOC. Bấm "Chỉnh sửa hồ sơ" để bổ sung.</Notice>}
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
             <Stat label="Đơn mẫu" value={fmtNum(d.cards.sample_orders)} sub="Không tính đơn đã hủy" />
             <Stat label="Sản phẩm mẫu" value={fmtNum(d.cards.units)} />
             <Stat label="Chi phí hợp tác (ghi nhận)" value={fmtVnd(d.cards.coop_cost)} sub={`Đã trả ${fmtVnd(d.cards.paid)} · toàn thời gian`} />
@@ -69,7 +70,10 @@ export default function Koc360() {
                   {p.accounts.length === 0 ? <Empty>Chưa có tài khoản TikTok.</Empty> : (
                     <Table head={[{ label: 'Handle' }, { label: 'Vai trò' }, { label: 'Followers', right: true }, { label: 'Ghi chú' }, { label: 'Thao tác', right: true }]}>
                       {p.accounts.map((a) => <tr key={a.id}><Td>@{a.handle}</Td><Td>{a.handle === p.username ? <Badge tone="brand">Username chính</Badge> : 'Tài khoản phụ / alias'}{a.status === 'inactive' && <Badge tone="gray">Ngừng dùng</Badge>}</Td><Td right>{fmtNum(a.followers)}</Td><Td>{a.note || '—'}</Td>
-                        <Td right>{canWrite && <span className="inline-flex gap-1"><Button size="sm" variant="ghost" aria-label={`Sửa @${a.handle}`} onClick={() => setAccount({ a })}><Pencil className="h-3.5 w-3.5" /></Button>{a.handle !== p.username && <Button size="sm" variant="ghost" aria-label={`Xóa @${a.handle}`} onClick={() => { remove.reset(); setDelAcc(a) }}><Trash2 className="h-3.5 w-3.5 text-rose-600" /></Button>}</span>}</Td></tr>)}
+                        <Td right>{canWrite && <ActionMenu label={`Thao tác với @${a.handle}`} actions={[
+                          { label: 'Sửa tài khoản', icon: Pencil, onSelect: () => setAccount({ a }) },
+                          a.handle !== p.username && { label: 'Xóa tài khoản', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setDelAcc(a) } },
+                        ]} />}</Td></tr>)}
                     </Table>
                   )}
                   {canWrite && <Button size="sm" variant="secondary" onClick={() => setAccount({ a: null })}><Plus className="h-3.5 w-3.5" />Gắn tài khoản TikTok</Button>}
@@ -77,13 +81,13 @@ export default function Koc360() {
                 </div>
               )}
               {tab === 'bookings' && (d.bookings.length === 0 ? <Empty>Chưa có booking.</Empty> : (
-                <Table head={[{ label: 'Chiến dịch' }, { label: 'Loại' }, { label: 'Thời gian' }, { label: 'Trạng thái' }, { label: 'Booking fee', right: true }, { label: 'Agency fee', right: true }, { label: 'Đã trả', right: true }, { label: '' }]}>
+                <Table paginate unit="booking" pageParam="p81" head={[{ label: 'Chiến dịch' }, { label: 'Loại' }, { label: 'Thời gian' }, { label: 'Trạng thái' }, { label: 'Booking fee', right: true }, { label: 'Agency fee', right: true }, { label: 'Đã trả', right: true }, { label: '' }]}>
                   {d.bookings.map((x) => <tr key={x.id}><Td>{x.campaign_code ?? x.campaign_name ?? '—'}</Td><Td>{SOURCE_LABEL[x.booking_type]}</Td><Td>{fmtDate(x.start_date)} – {fmtDate(x.end_date)}</Td><Td><StatusTag kind="booking" value={x.status} /></Td><Td right>{fmtNum(x.fixed_fee)}</Td><Td right>{fmtNum(x.agency_fee)}</Td><Td right>{fmtNum(x.money.paid)}</Td><Td right><Button size="sm" variant="secondary" onClick={() => setBooking(x.id)}>Chi tiết</Button></Td></tr>)}
                 </Table>
               ))}
               {tab === 'samples' && (d.samples.length === 0 ? <Empty>Chưa có đơn mẫu. <Link to="/marketing/samples" className="text-brand-700 underline">Tạo đơn mẫu</Link></Empty> : (
-                <Table head={[{ label: 'Mã đơn' }, { label: 'Ngày tạo' }, { label: 'Sản phẩm' }, { label: 'Vận đơn' }, { label: 'Tổng chi phí', right: true }, { label: 'Trạng thái' }]}>
-                  {d.samples.map((s) => <tr key={s.id}><Td>{s.code}</Td><Td>{fmtDate(s.created_date)}</Td><Td><span className="text-xs">{s.items.map((i) => `${i.sku_code || i.product_code} × ${i.qty}`).join(', ')}</span></Td><Td>{s.tracking || '—'}</Td><Td right>{fmtNum(s.total_cost)}</Td><Td><Badge tone={sampleTone(s.status)}>{s.status}</Badge></Td></tr>)}
+                <Table paginate unit="đơn" pageParam="p86" head={[{ label: 'Mã đơn' }, { label: 'Ngày tạo' }, { label: 'Sản phẩm' }, { label: 'Vận đơn' }, { label: 'Tổng chi phí', right: true }, { label: 'Trạng thái' }]}>
+                  {d.samples.map((s) => <tr key={s.id}><Td><Copyable value={s.code} label="mã đơn mẫu">{s.code}</Copyable></Td><Td>{fmtDate(s.created_date)}</Td><Td><span className="text-xs">{s.items.map((i) => `${i.sku_code || i.product_code} × ${i.qty}`).join(', ')}</span></Td><Td>{s.tracking || '—'}</Td><Td right>{fmtNum(s.total_cost)}</Td><Td><Badge tone={sampleTone(s.status)}>{s.status}</Badge></Td></tr>)}
                 </Table>
               ))}
               {tab === 'gmv' && (
@@ -109,7 +113,7 @@ export default function Koc360() {
               {tab === 'content' && (
                 <div className="space-y-4">
                   {d.tasks.length === 0 ? <Empty>Chưa có công việc Video / LIVE / Follow-up. <Link to="/marketing/content" className="text-brand-700 underline">Thêm công việc</Link></Empty> : (
-                    <Table head={[{ label: 'Nội dung' }, { label: 'Hình thức' }, { label: 'Hạn' }, { label: 'Phụ trách' }, { label: 'Trạng thái' }, { label: 'Link' }]}>
+                    <Table paginate unit="công việc" pageParam="p113" head={[{ label: 'Nội dung' }, { label: 'Hình thức' }, { label: 'Hạn' }, { label: 'Phụ trách' }, { label: 'Trạng thái' }, { label: 'Link' }]}>
                       {d.tasks.map((t) => <tr key={t.id}><Td>{t.title || '—'}</Td><Td>{t.type_label}</Td><Td>{fmtDate(t.deadline)} {t.overdue && <Badge tone="red">Quá hạn</Badge>}</Td><Td>{t.owner_name || '—'}</Td><Td>{t.status}</Td><Td>{t.url ? <a href={t.url} target="_blank" rel="noopener noreferrer" className="text-brand-700 underline">Mở</a> : '—'}</Td></tr>)}
                     </Table>
                   )}
@@ -117,8 +121,8 @@ export default function Koc360() {
                 </div>
               )}
               {tab === 'history' && (d.history.length === 0 ? <Empty>Chưa có thay đổi nào được ghi.</Empty> : (
-                <Table head={[{ label: 'Thời gian' }, { label: 'Người thực hiện' }, { label: 'Thao tác' }, { label: 'Chi tiết' }]}>
-                  {d.history.map((h) => <tr key={h.id}><Td>{new Date(h.at).toLocaleString('vi-VN')}</Td><Td>{h.actor || '—'}</Td><Td>{actionLabel(h.action)}</Td><Td><span className="text-xs">{historyDetail(h) || '—'}</span></Td></tr>)}
+                <Table paginate unit="thao tác" pageParam="p121" head={[{ label: 'Thời gian' }, { label: 'Người thực hiện' }, { label: 'Thao tác' }, { label: 'Chi tiết' }]}>
+                  {d.history.map((h) => <tr key={h.id}><Td>{fmtStamp(h.at)}</Td><Td>{h.actor || '—'}</Td><Td>{actionLabel(h.action)}</Td><Td><span className="text-xs">{historyDetail(h) || '—'}</span></Td></tr>)}
                 </Table>
               ))}
             </div>

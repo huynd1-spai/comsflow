@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2, UserPlus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Badge, Button, Card, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td, toastResult, useConfirm } from '../../components/ui'
 import { ROLE_LABEL, type MemberDto, type MembersResponse, type Role } from '../../components/master-model'
 import { ConfirmDialog } from '../../components/master-ui'
 import { useAuth } from '../../context/AuthContext'
@@ -21,12 +21,13 @@ function Caps({ m }: { m: MemberDto }) {
 }
 
 export default function Accounts() {
+  const [ask, askDialog] = useConfirm()
   const { workspace, me } = useAuth()
   const qc = useQueryClient()
   const isOwner = workspace?.role === 'owner'
   const canManage = workspace?.role === 'owner' || workspace?.role === 'admin'
   const [confirmDel, setConfirmDel] = useState<MemberDto | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<Role>('viewer')
   const [emailErr, setEmailErr] = useState('')
@@ -63,9 +64,8 @@ export default function Accounts() {
   return (
     <>
       <PageHeader title="Tài khoản & phân quyền" subtitle="Thành viên của workspace và vai trò của họ. Máy chủ luôn kiểm tra lại quyền ở mỗi thao tác." />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!canManage && <Notice tone="info">Bạn chỉ có quyền xem. Chỉ Owner/Admin mới thêm, đổi vai trò hoặc gỡ thành viên.</Notice>}
-        {flash && <Notice tone="success">{flash}</Notice>}
 
         <Card title={`Thành viên${list.data ? ` (${members.length})` : ''}`} padded={false}>
           <div className="space-y-3 p-4">
@@ -87,7 +87,7 @@ export default function Accounts() {
                         {canManage ? (
                           <select
                             className="!w-auto" aria-label={`Vai trò của ${m.email}`} value={m.role} disabled={locked || (setRoleM.isPending && setRoleM.variables?.m.user_id === m.user_id)}
-                            onChange={(e) => { setFlash(''); setRoleM.mutate({ m, role: e.target.value as Role }) }}
+                            onChange={(e) => { const role = e.target.value as Role; ask({ title: 'Đổi vai trò?', confirmLabel: 'Đổi vai trò', body: <><b>{m.email}</b> sẽ chuyển từ <b>{ROLE_LABEL[m.role]}</b> sang <b>{ROLE_LABEL[role]}</b>. Quyền truy cập đổi ngay.</>, onConfirm: () => { setFlash(''); setRoleM.mutate({ m, role }) } }) }}
                           >
                             {roles.map((r) => <option key={r} value={r} disabled={r === 'owner' && !isOwner}>{ROLE_LABEL[r]}</option>)}
                           </select>
@@ -110,7 +110,7 @@ export default function Accounts() {
 
         {canManage && (
           <Card title="Thêm thành viên">
-            <form onSubmit={submitAdd} className="space-y-3" noValidate>
+            <form onSubmit={submitAdd} className="space-y-3">
               <Notice tone="info">
                 Người được thêm <strong>phải có tài khoản sẵn</strong> (đăng ký trước bằng email đó). Nếu email đã là thành viên, vai trò của họ sẽ được cập nhật. Chỉ <strong>Owner/Admin</strong> được dùng module Tài chính.
               </Notice>
@@ -153,6 +153,7 @@ export default function Accounts() {
           Gỡ <strong>{confirmDel.email}</strong> ({ROLE_LABEL[confirmDel.role]}) khỏi workspace? Họ sẽ mất quyền truy cập ngay; tài khoản của họ vẫn được giữ.
         </ConfirmDialog>
       )}
+      {askDialog}
     </>
   )
 }

@@ -62,5 +62,5 @@ export interface TiktokSettings {
 }
 
 export const ADS_SOURCE_LABEL: Record<string, string> = {
-  imported: 'File ADS đã nhập (VIDEO + LIVE)', video: 'Chỉ ADS VIDEO', live: 'Chỉ ADS LIVE', manual: 'Nhập tay tổng ADS',
+  imported: 'File ADS (VIDEO + LIVE)', video: 'Chỉ ADS VIDEO', live: 'Chỉ ADS LIVE', manual: 'Nhập tay tổng ADS',
 }

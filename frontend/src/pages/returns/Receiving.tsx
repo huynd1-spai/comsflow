@@ -121,7 +121,7 @@ export default function ReturnsReceiving() {
       await context.refetch(); setShiftChoice(s.id); focus()
     } catch (e) { setShiftError(e) }
   }
-  const undo = useMutation({
+  const undo = useMutation({ meta: { success: 'Đã hoàn tác lượt nhận.' },
     mutationFn: () => post('/returns/receiving/undo', { event_id: undoing!.event_id, reason: undoReason }),
     onSuccess: () => { setUndoing(null); setUndoReason(''); setLast(null); refresh() },
   })
@@ -234,7 +234,7 @@ export default function ReturnsReceiving() {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-6">
           <Stat label="Hồ sơ chờ kiểm" value={fmtNum(pending.data?.total ?? 0)} />
           <Card title="Tuổi kiện chưa kiểm">
             <ul className="space-y-1 text-sm">{pending.data?.ageing.map((b) => <li key={b.bucket} className="flex justify-between"><span>{b.bucket} ngày</span><span className="num font-medium">{b.count}</span></li>)}</ul>

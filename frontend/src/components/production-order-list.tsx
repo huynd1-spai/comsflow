@@ -8,19 +8,22 @@ import { PRIORITIES, STATUSES, matches, type Order } from './production-model'
 import { DeliveryBadge, ExportButtons, PriorityBadge, Progress, usePermissions } from './production-parts'
 import { OrderActionModal, OrderDetailModal, type OrderActionName } from './production-order-detail'
 import { OrderFormModal } from './production-order-form'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Stat, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Stat, Table, Td, toastResult, CopyButton, ActionMenu } from './ui'
+import { useListState } from '../lib/listState'
 
 const eligible = (o: Order) => !o.deleted_at && !o.cancelled && !o.closure && o.totals.pending > 0 && (!!o.confirmation || (o.legacy && o.status !== 'Nháp'))
 
 export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; mode: 'orders' | 'history' | 'deleted'; openId: string | null; onOpen: (id: string | null) => void }) {
   const perms = usePermissions()
-  const [search, setSearch] = useState('')
-  const [delivery, setDelivery] = useState('')
+  const [kept, keep] = useListState({ q: '', delivery: '' })
+  const { q: search, delivery } = kept
+  const setSearch = (v: string) => keep({ q: v })
+  const setDelivery = (v: string) => keep({ delivery: v })
   const [checked, setChecked] = useState<string[]>([])
   const [bulk, setBulk] = useState<Order[] | null>(null)
   const [editing, setEditing] = useState<Order | null>(null)
   const [action, setAction] = useState<{ order: Order; name: OrderActionName } | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
   const archived = mode === 'deleted'
   const batch = mode === 'orders' && perms.order
 
@@ -39,7 +42,6 @@ export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; m
         <Stat label="Đã nhận" value={fmtNum(sum((o) => o.totals.received))} />
         <Stat label="Còn chờ" value={fmtNum(sum(pendingOf))} sub={`${orders.filter((o) => o.overdue).length} lệnh quá hạn`} />
       </section>
-      {flash && <Notice tone="success">{flash}</Notice>}
       <Card padded={false}>
         <div className="flex flex-wrap items-end gap-3 p-4 pb-2">
           <Field label="Tìm mã lệnh, mã SP, màu, xưởng (không cần dấu)" className="min-w-[14rem] flex-1"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
@@ -61,22 +63,22 @@ export function OrderList({ orders, mode, openId, onOpen }: { orders: Order[]; m
             {rows.map((o) => (
               <tr key={o.id}>
                 {batch && <Td><input type="checkbox" aria-label={`Chọn lệnh ${o.code}`} disabled={!eligible(o)} checked={checked.includes(o.id) && eligible(o)} onChange={(e) => setChecked((c) => (e.target.checked ? [...c, o.id] : c.filter((x) => x !== o.id)))} /></Td>}
-                <Td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 hover:underline" onClick={() => onOpen(o.id)}>{o.code}</button><div className="max-w-52 truncate text-xs text-ink-500">{[...new Set(o.lines.map((l) => l.sku))].join(', ')}</div></Td>
+                <Td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 hover:underline" onClick={() => onOpen(o.id)}>{o.code}</button><CopyButton value={o.code} label="mã lệnh" /><div className="max-w-52 truncate text-xs text-ink-500">{[...new Set(o.lines.map((l) => l.sku))].join(', ')}</div></Td>
                 <Td><PriorityBadge value={o.priority} /></Td>
                 <Td className="whitespace-nowrap">{fmtDate(o.date)}</Td><Td>{o.supplier}</Td>
-                <Td className="whitespace-nowrap">{o.delivery ? fmtDate(o.delivery) : <span className="text-ink-300">Chưa hẹn</span>}{o.overdue && <div><Badge tone="red">Quá hạn</Badge></div>}</Td>
+                <Td className="whitespace-nowrap">{o.delivery ? fmtDate(o.delivery) : <span className="text-ink-500">Chưa hẹn</span>}{o.overdue && <div><Badge tone="red">Quá hạn</Badge></div>}</Td>
                 <Td right>{fmtNum(o.totals.placed)}</Td><Td right>{fmtNum(o.totals.received)}</Td><Td right className="font-semibold">{fmtNum(pendingOf(o))}</Td>
                 <Td><Progress percent={o.totals.percent} /></Td>
                 <Td right className="whitespace-nowrap">{o.quality.assessed ? fmtNum(o.quality.accepted) : <span className="text-ink-500">Chưa kiểm</span>}{o.quality.rework_open > 0 && <div className="text-[11px] text-ink-500">chờ sửa {fmtNum(o.quality.rework_open)}</div>}</Td>
                 <Td><DeliveryBadge status={o.totals.delivery_status} cancelled={o.cancelled} /></Td>
                 <Td className="whitespace-nowrap">{o.stage}<div className="text-[11px] text-ink-500">Nội bộ: {o.status}{o.legacy && ' · dữ liệu cũ'}</div></Td>
                 <Td className="max-w-52 text-xs">{archived ? <>{o.deleted_reason}<div className="text-ink-500">{o.deleted_by}</div></> : o.requested_by}</Td>
-                <Td right><span className="inline-flex gap-1">
-                  <Button size="sm" variant="ghost" aria-label={`Chi tiết ${o.code}`} onClick={() => onOpen(o.id)}><Eye className="h-4 w-4" /></Button>
-                  {!archived && !o.closure && perms.order && <Button size="sm" variant="ghost" aria-label={`Sửa ${o.code}`} onClick={() => setEditing(o)}><Pencil className="h-4 w-4" /></Button>}
-                  {!archived && !o.closure && perms.archive && <Button size="sm" variant="ghost" aria-label={`Xóa mềm ${o.code}`} onClick={() => setAction({ order: o, name: 'delete' })}><Trash2 className="h-4 w-4 text-rose-600" /></Button>}
-                  {archived && perms.archive && <Button size="sm" variant="secondary" onClick={() => setAction({ order: o, name: 'restore' })}><RotateCcw className="h-4 w-4" />Khôi phục</Button>}
-                </span></Td>
+                <Td right><ActionMenu label={`Thao tác với lệnh ${o.code}`} actions={[
+                  { label: 'Xem chi tiết', icon: Eye, onSelect: () => onOpen(o.id) },
+                  !archived && !o.closure && perms.order && { label: 'Sửa lệnh', icon: Pencil, onSelect: () => setEditing(o) },
+                  !archived && !o.closure && perms.archive && { label: 'Xóa mềm', icon: Trash2, danger: true, onSelect: () => setAction({ order: o, name: 'delete' }) },
+                  archived && perms.archive && { label: 'Khôi phục', icon: RotateCcw, onSelect: () => setAction({ order: o, name: 'restore' }) },
+                ]} /></Td>
               </tr>
             ))}
           </Table>

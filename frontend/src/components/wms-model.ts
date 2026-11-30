@@ -1,3 +1,4 @@
+import { fmtStamp } from '../lib/format'
 import { get } from '../lib/api'
 
 export type ShipmentStatus = 'created' | 'scanned' | 'handed_over' | 'cancelled'
@@ -234,12 +235,7 @@ export const localToday = () => isoOf(new Date())
 export const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() + n); return isoOf(d) }
 export const mondayOf = (iso: string) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoOf(d) }
 
-export function fmtDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`
-}
+export const fmtDateTime = fmtStamp
 export function fmtTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)

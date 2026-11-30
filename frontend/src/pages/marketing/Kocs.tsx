@@ -5,9 +5,11 @@ import { Link } from 'react-router-dom'
 import { BulkEditModal, KocImportModal, KocProfileModal } from '../../components/marketing-koc-forms'
 import { GMV_MODES, SOURCE_LABEL, SOURCE_TONE, batchLabel, downloadFile, numOr, ratioX, vndOr, type HubPage, type KocProfile } from '../../components/marketing-ref-model'
 import { Flash, ReadOnlyNote, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td, Pagination } from '../../components/ui'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useListState, useUrlPage } from '../../lib/listState'
+import { usePageSize } from '../../lib/prefs'
 
 const EMPTY = { source: '', agency: '', owner: '', crm_status: '', gmv: '', status: 'active', batch_id: '', mode: 'historical' }
 
@@ -15,23 +17,24 @@ export default function Kocs() {
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
-  const [f, setF] = useState(EMPTY)
-  const [sort, setSort] = useState('gmv')
-  const [page, setPage] = useState(1)
+  const [kept, keep] = useListState({ ...EMPTY, sort: 'gmv', q: '' })
+  const { q, sort, ...f } = kept
+  const [search, setSearch] = useState(q)
+  const setSort = (v: string) => keep({ sort: v })
+  const [pageSize, setPageSize] = usePageSize()
+  const [page, setPage] = useUrlPage(`${JSON.stringify(kept)}|${pageSize}`)
   const [selected, setSelected] = useState<Map<string, number>>(new Map())
   const [form, setForm] = useState<{ koc: KocProfile | null } | null>(null)
   const [importing, setImporting] = useState(false)
   const [bulk, setBulk] = useState(false)
   const [exportError, setExportError] = useState<unknown>(null)
-  useEffect(() => { const t = window.setTimeout(() => { setQ(search.trim()); setPage(1) }, 300); return () => window.clearTimeout(t) }, [search])
+  useEffect(() => { const t = window.setTimeout(() => { if (search.trim() !== q) keep({ q: search.trim() }) }, 300); return () => window.clearTimeout(t) }, [search, q, keep])
   const params = { q, ...f, sort }
-  const list = useQuery({ queryKey: ['marketing', 'koc-hub', params, page], queryFn: () => get<HubPage>('/marketing/koc-hub', { ...params, page }) })
+  const list = useQuery({ queryKey: ['marketing', 'koc-hub', params, page, pageSize], queryFn: () => get<HubPage>('/marketing/koc-hub', { ...params, page, page_size: pageSize }) })
   const batches = useQuery({ queryKey: ['marketing', 'affiliate-batches'], queryFn: () => get<HubPage['batch'][]>('/marketing/affiliate/batches') })
   const d = list.data
   const rows = d?.items ?? []
-  const set = (k: keyof typeof EMPTY, v: string) => { setF((s) => ({ ...s, [k]: v })); setPage(1) }
+  const set = (k: keyof typeof EMPTY, v: string) => keep({ [k]: v })
   const toggle = (id: string, version: number) => setSelected((s) => { const n = new Map(s); if (n.has(id)) n.delete(id); else n.set(id, version); return n })
   const pageAll = rows.length > 0 && rows.every((r) => selected.has(r.id))
   const togglePage = () => setSelected((s) => { const n = new Map(s); for (const r of rows) { if (pageAll) n.delete(r.id); else n.set(r.id, r.version) } return n })
@@ -50,7 +53,7 @@ export default function Kocs() {
           {canWrite && <Button variant="secondary" onClick={() => setImporting(true)}><Upload className="h-4 w-4" />Nhập từ Excel</Button>}
           {canWrite && <Button onClick={() => setForm({ koc: null })}><Plus className="h-4 w-4" />Thêm KOC</Button>}
         </>} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
         <ErrorBox error={exportError} />
@@ -65,7 +68,7 @@ export default function Kocs() {
             <label className="field block sm:col-span-2"><span>Tìm tên, @username, agency, phụ trách, SĐT, email (không cần dấu)</span>
               <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-300" aria-hidden /><input type="search" className="!pl-8" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
             </label>
-            <label className="field block"><span>Sắp xếp</span><select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1) }}><option value="gmv">Theo GMV Affiliate</option><option value="cost">Theo chi phí</option><option value="name">Theo tên</option></select></label>
+            <label className="field block"><span>Sắp xếp</span><select value={sort} onChange={(e) => { setSort(e.target.value) }}><option value="gmv">Theo GMV Affiliate</option><option value="cost">Theo chi phí</option><option value="name">Theo tên</option></select></label>
             {select('status', 'Hồ sơ', [['active', 'Đang dùng'], ['inactive', 'Lưu trữ'], ['all', 'Tất cả']])}
             {select('agency', 'Agency', [['', 'Tất cả'], ['__none__', 'Chưa gán'], ...(d?.agencies ?? []).map((a): [string, string] => [a.id, a.name])])}
             {select('owner', 'Phụ trách', [['', 'Tất cả'], ['__none__', 'Chưa phân công'], ...(d?.owners ?? []).map((o): [string, string] => [o, o])])}
@@ -76,7 +79,7 @@ export default function Kocs() {
           </div>
           <div className="flex flex-wrap items-center gap-2 border-y border-ink-100 bg-ink-50/60 px-4 py-2 text-sm">
             <span><strong>{fmtNum(d?.matching ?? 0)}</strong> / {fmtNum(d?.total ?? 0)} KOC · {d?.batch ? `GMV kỳ ${batchLabel(d.batch)}` : 'chưa có báo cáo Affiliate (chi phí tính toàn thời gian)'}</span>
-            <Button size="sm" variant="ghost" onClick={() => { setF(EMPTY); setSearch(''); setPage(1) }}>Đặt lại bộ lọc</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setSearch(''); keep({ ...EMPTY, sort: 'gmv', q: '' }) }}>Đặt lại bộ lọc</Button>
             {canWrite && <span className="ml-auto flex flex-wrap items-center gap-2">
               <span>Đã chọn <strong>{selected.size}</strong></span>
               <Button size="sm" variant="secondary" disabled={!d?.matching} onClick={selectAll}>Chọn tất cả {Math.min(d?.matching ?? 0, d?.bulk_limit ?? 500)} kết quả</Button>
@@ -104,10 +107,10 @@ export default function Kocs() {
             </Table>
           )}
           {d && d.matching > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
-              {canWrite ? <label className="flex items-center gap-2"><input type="checkbox" checked={pageAll} onChange={togglePage} />Chọn cả trang này</label> : <span />}
-              <span className="flex items-center gap-2"><Button size="sm" variant="secondary" disabled={d.page <= 1} onClick={() => setPage(d.page - 1)}>Trước</Button>Trang {d.page}/{d.pages}<Button size="sm" variant="secondary" disabled={d.page >= d.pages} onClick={() => setPage(d.page + 1)}>Sau</Button></span>
-            </div>
+            <>
+              {canWrite && <label className="flex min-h-10 items-center gap-2 border-t border-ink-100 px-5 py-2 text-sm"><input type="checkbox" checked={pageAll} onChange={togglePage} />Chọn cả trang này</label>}
+              <Pagination page={d.page} pageSize={pageSize} total={d.matching} unit="KOC" busy={list.isFetching} onPage={setPage} onPageSize={setPageSize} />
+            </>
           )}
         </Card>
         <p className="text-xs text-ink-500">Hai loại GMV không cộng với nhau: GMV toàn kênh là số nhập tay của cả kênh KOC; GMV Affiliate là doanh số bán cho shop trong kỳ báo cáo. GMV / chi phí không phải lợi nhuận.</p>

@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { get, post, put, upload } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Stat, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Stat, Table, Td, Copyable } from './ui'
 import { MutationError, ShipmentStateBadge, WarehouseSelect, useCarriers, useWmsAccess } from './wms-ui'
 import {
   CHANNEL_LABEL, STATE_NAME, downloadText, fmtDateTime, localToday, toCsv, type ImportTemplate, type ManifestHeader, type ManifestReport,
@@ -137,7 +137,7 @@ export function OrdersFileImport() {
     mutationFn: () => send(false, mapping),
     onSuccess: (r) => { setDone(r); setPreview(null); setFile(null); setMapping({}); if (input.current) input.current.value = ''; void qc.invalidateQueries({ queryKey: ['wms'] }) },
   })
-  const saveTemplate = useMutation({
+  const saveTemplate = useMutation({ meta: { success: 'Đã lưu mẫu nhập file.' },
     mutationFn: () => put<ImportTemplate>('/wms/import/templates', { name: templateName, mapping: preview!.mapping }),
     onSuccess: () => { setTemplateName(''); void qc.invalidateQueries({ queryKey: ['wms', 'import-templates'] }) },
   })
@@ -221,7 +221,7 @@ export function SourceFiles({ selected, onSelect }: { selected: string; onSelect
         <ErrorBox error={list.error} onRetry={() => list.refetch()} />
         {list.data && list.data.length === 0 && <Empty>{archived ? 'Chưa loại bỏ file nào.' : <>Chưa có file nguồn. Nhập tem PDF ở trang <Link className="text-brand-700 underline" to="/wms/data">Nhập dữ liệu</Link>.</>}</Empty>}
         {list.data && list.data.length > 0 && (
-          <Table head={[{ label: 'File' }, { label: 'Ngày cần xuất' }, { label: 'Kho' }, { label: 'Sàn / hãng' }, { label: 'Gian hàng' }, { label: 'Vận đơn', right: true }, { label: 'Nhập lúc' }, ...(archived ? [{ label: 'Lý do loại bỏ' }] : [])]}>
+          <Table paginate unit="file" pageParam="p224" head={[{ label: 'File' }, { label: 'Ngày cần xuất' }, { label: 'Kho' }, { label: 'Sàn / hãng' }, { label: 'Gian hàng' }, { label: 'Vận đơn', right: true }, { label: 'Nhập lúc' }, ...(archived ? [{ label: 'Lý do loại bỏ' }] : [])]}>
             {list.data.map((m) => (
               <tr key={m.id}>
                 <Td><button type="button" className="break-all text-left font-medium text-brand-700 hover:underline" onClick={() => onSelect(m.id)}>{m.filename}</button></Td>
@@ -251,7 +251,7 @@ function SourceReport({ id, onBack }: { id: string; onBack: () => void }) {
   const [reason, setReason] = useState('')
   const q = useQuery({ queryKey: ['wms', 'manifest', id], queryFn: () => get<ManifestReport>(`/wms/manifests/${id}`), refetchInterval: 15_000 })
   const archived = !!q.data?.manifest.archived_at
-  const act = useMutation({
+  const act = useMutation({ meta: { success: 'Đã cập nhật danh sách cần xuất.' },
     mutationFn: () => post(`/wms/manifests/${id}/${archived ? 'restore' : 'archive'}`, { reason }),
     onSuccess: () => { setActing(false); setReason(''); void qc.invalidateQueries({ queryKey: ['wms'] }) },
   })
@@ -291,7 +291,7 @@ function SourceReport({ id, onBack }: { id: string; onBack: () => void }) {
                 <Table head={[{ label: 'Mã vận đơn' }, { label: 'Mã đơn' }, { label: 'Trang' }, { label: 'Trạng thái' }, { label: 'Quét lúc' }, { label: 'Người quét' }, { label: 'Bàn giao' }]}>
                   {rows.slice(0, 1000).map((r) => (
                     <tr key={r.id}>
-                      <Td className="whitespace-nowrap font-mono"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(r.tracking_code)}`}>{r.tracking_code}</Link></Td>
+                      <Td className="whitespace-nowrap font-mono"><Copyable value={r.tracking_code} label="mã vận đơn"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(r.tracking_code)}`}>{r.tracking_code}</Link></Copyable></Td>
                       <Td className="font-mono text-xs">{r.order_id}</Td>
                       <Td className="text-xs">{r.pages.join(', ')}</Td>
                       <Td><ShipmentStateBadge state={r.state} />{r.context_changed && <span className="ml-1"><Badge tone="red">Đổi kho/hãng</Badge></span>}</Td>

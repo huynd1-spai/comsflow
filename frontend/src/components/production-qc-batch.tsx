@@ -7,7 +7,7 @@ import { get, post, put } from '../lib/api'
 import { fmtNum } from '../lib/format'
 import { Files, History, PickFiles, filesForm, sendForm, useCapabilities, useKeyedPost, useRefresh } from './production-quality-parts'
 import { BATCH_STATE, DISPOSITION_LABEL, type BatchDetail, type Criteria, type Disposition, type QcAnswer, type QcContent, type QcLine, type QcMeasure, type SnapshotMeasurement } from './production-quality-model'
-import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, useConfirm } from './ui'
 
 const num = (v: string): number => (v.trim() === '' ? 0 : Math.max(0, Math.round(Number(v) || 0)))
 const inBounds = (value: string, lower: string, upper: string): boolean | null => {
@@ -31,6 +31,7 @@ export function QcBatchModal({ id, onClose }: { id: string; onClose: () => void 
 }
 
 function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscarded: () => void; onRefusal: (e: unknown) => void }) {
+  const [ask, askDialog] = useConfirm()
   const can = useCapabilities()
   const refresh = useRefresh()
   const keyed = useKeyedPost()
@@ -52,8 +53,8 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
     checklist: c.checklist.filter((a) => a.result),
   })
   const dirty = JSON.stringify(body()) !== JSON.stringify({ lines: batch.content.lines, measurements: batch.content.measurements, checklist: batch.content.checklist, note: batch.content.note })
-  const save = useMutation({ mutationFn: () => put<BatchDetail>(`/production/qc-batches/${batch.id}`, { version: batch.version, standard_hash: batch.standard.hash, content: body() }), onSuccess: refresh })
-  const submit = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu nháp lô QC.' }, mutationFn: () => put<BatchDetail>(`/production/qc-batches/${batch.id}`, { version: batch.version, standard_hash: batch.standard.hash, content: body() }), onSuccess: refresh })
+  const submit = useMutation({ meta: { success: 'Đã gửi lô QC chờ duyệt.' },
     mutationFn: async () => {
       const saved = dirty ? await put<BatchDetail>(`/production/qc-batches/${batch.id}`, { version: batch.version, standard_hash: batch.standard.hash, content: body() }) : batch
       return keyed(`/production/qc-batches/${batch.id}/submit`, { version: saved.version })
@@ -62,10 +63,10 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
     onError: onRefusal,
     onSettled: refresh,
   })
-  const approve = useMutation({ mutationFn: () => keyed(`/production/qc-batches/${batch.id}/approve`, { version: batch.version, note: reason }), onSuccess: refresh })
-  const back = useMutation({ mutationFn: () => post(`/production/qc-batches/${batch.id}/send-back`, { version: batch.version, reason }), onSuccess: refresh })
-  const discard = useMutation({ mutationFn: () => post(`/production/qc-batches/${batch.id}/discard`, { version: batch.version, reason }), onSuccess: () => { refresh(); onDiscarded() } })
-  const attach = useMutation({ mutationFn: ({ files, kind }: { files: File[]; kind: string }) => sendForm(`/production/qc-batches/${batch.id}/files`, filesForm(files, { version: batch.version, kind })), onSuccess: refresh })
+  const approve = useMutation({ meta: { success: 'Đã duyệt lô QC.' }, mutationFn: () => keyed(`/production/qc-batches/${batch.id}/approve`, { version: batch.version, note: reason }), onSuccess: refresh })
+  const back = useMutation({ meta: { success: 'Đã trả lại lô QC để sửa.' }, mutationFn: () => post(`/production/qc-batches/${batch.id}/send-back`, { version: batch.version, reason }), onSuccess: refresh })
+  const discard = useMutation({ meta: { success: 'Đã hủy bản nháp lô QC.' }, mutationFn: () => post(`/production/qc-batches/${batch.id}/discard`, { version: batch.version, reason }), onSuccess: () => { refresh(); onDiscarded() } })
+  const attach = useMutation({ meta: { success: 'Đã tải tệp lên lô QC.' }, mutationFn: ({ files, kind }: { files: File[]; kind: string }) => sendForm(`/production/qc-batches/${batch.id}/files`, filesForm(files, { version: batch.version, kind })), onSuccess: refresh })
 
   const line = (sid: string, p: Partial<QcLine>) => setC((x) => ({ ...x, lines: x.lines.map((l) => (l.source_id === sid ? { ...l, ...p } : l)) }))
   const measure = (n: number, code: string) => c.measurements.find((m) => m.sample_no === n && m.code === code)
@@ -186,14 +187,15 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
             {editable && <Button type="button" variant="secondary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Lưu nháp</Button>}
             {editable && <Button type="button" loading={submit.isPending} onClick={() => submit.mutate()}><Send className="h-4 w-4" />Gửi duyệt</Button>}
             {batch.state === 'submitted' && can('qc_approve') && <>
-              <Button type="button" loading={approve.isPending} onClick={() => approve.mutate()}><Check className="h-4 w-4" />Duyệt kết quả QC</Button>
+              <Button type="button" loading={approve.isPending} onClick={() => ask({ title: 'Duyệt kết quả QC?', confirmLabel: 'Duyệt kết quả', body: <>Lô <b>{batch.code}</b> sau khi duyệt sẽ <b>không sửa được nữa</b>. Sản phẩm không đạt được mở hồ sơ hàng lỗi.</>, onConfirm: () => approve.mutate() })}><Check className="h-4 w-4" />Duyệt kết quả QC</Button>
               <Button type="button" variant="secondary" disabled={reason.trim().length < 3} loading={back.isPending} onClick={() => back.mutate()}>Trả lại</Button></>}
-            <Button type="button" variant="ghost" disabled={reason.trim().length < 3} loading={discard.isPending} onClick={() => discard.mutate()}>Bỏ lô chưa duyệt</Button>
+            <Button type="button" variant="ghost" disabled={reason.trim().length < 3} loading={discard.isPending} onClick={() => ask({ title: 'Bỏ lô chưa duyệt?', confirmLabel: 'Bỏ lô', variant: 'danger', body: <>Bỏ lô <b>{batch.code}</b> cùng kết quả đang nhập. Lý do: {reason}</>, onConfirm: () => discard.mutate() })}>Bỏ lô chưa duyệt</Button>
           </div>
         </div>
       )}
       <ErrorBox error={save.error ?? approve.error ?? back.error ?? discard.error ?? attach.error} />
       <History rows={batch.history} />
+      {askDialog}
     </div>
   )
 }

@@ -58,7 +58,7 @@ export default function ProductionReceiving() {
   return (
     <>
       <PageHeader title="Hàng về (cộng dồn)" subtitle="Chọn xưởng, nhập SKU và số lượng thực về, xem phân bổ theo lệnh cũ trước, rồi xác nhận. Nhận hàng không tăng tồn và chưa phải đạt QC." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice need="receive" />
         {done && (
           <Notice tone="success">Đã ghi nhận {fmtNum(done.received)} sản phẩm ({fmtNum(done.matched_received)} vào lệnh, {fmtNum(done.unmatched_received)} chưa đối chiếu).{' '}
@@ -156,10 +156,10 @@ function ReceiveRow({ row, items, orders, onChange, onRemove, label }: { row: In
       </div>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-1"><input type="checkbox" checked={free} onChange={(e) => { setFree(e.target.checked); onChange({ variant_id: null, sku: '', color: '', mode: e.target.checked ? 'unmatched' : 'auto', order_id: null }) }} />Chưa rõ SKU / màu</label>
-        <select className="!w-56" aria-label={`Cách phân bổ ${label}`} value={row.mode} disabled={free} onChange={(e) => onChange({ mode: e.target.value as IncomingRow['mode'], order_id: null, excess_order_id: null })}>
+        <select className="!w-64" aria-label={`Cách phân bổ ${label}`} value={row.mode} disabled={free} onChange={(e) => onChange({ mode: e.target.value as IncomingRow['mode'], order_id: null, excess_order_id: null })}>
           <option value="auto">Tự động: lệnh cũ nhận trước</option><option value="manual">Chọn lệnh nhận</option><option value="unmatched">Chưa đối chiếu lệnh</option></select>
-        {row.mode === 'manual' && <select className="!w-56" aria-label={`Lệnh nhận ${label}`} value={row.order_id ?? ''} onChange={(e) => onChange({ order_id: e.target.value || null })}><option value="">Chọn lệnh</option>{holding.map((o) => <option key={o.id} value={o.id}>{o.code} · {o.supplier}</option>)}</select>}
-        {row.mode === 'auto' && holding.length > 0 && <select className="!w-56" aria-label={`Lệnh nhận phần dư ${label}`} value={row.excess_order_id ?? ''} onChange={(e) => onChange({ excess_order_id: e.target.value || null })}><option value="">Phần dư: chưa chỉ định</option>{holding.map((o) => <option key={o.id} value={o.id}>Phần dư vào {o.code}</option>)}</select>}
+        {row.mode === 'manual' && <select className="!w-64" aria-label={`Lệnh nhận ${label}`} value={row.order_id ?? ''} onChange={(e) => onChange({ order_id: e.target.value || null })}><option value="">Chọn lệnh</option>{holding.map((o) => <option key={o.id} value={o.id}>{o.code} · {o.supplier}</option>)}</select>}
+        {row.mode === 'auto' && holding.length > 0 && <select className="!w-64" aria-label={`Lệnh nhận phần dư ${label}`} value={row.excess_order_id ?? ''} onChange={(e) => onChange({ excess_order_id: e.target.value || null })}><option value="">Phần dư: chưa chỉ định</option>{holding.map((o) => <option key={o.id} value={o.id}>Phần dư vào {o.code}</option>)}</select>}
         {row.split_by_standard && <Badge tone="brand">Đã xác nhận tách lô theo chuẩn</Badge>}
       </div>
     </li>

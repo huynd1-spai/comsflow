@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, ActionMenu } from './ui'
 import { DEPARTMENTS, DIRECTION_LABEL, fmtKpi, prevMonth, type CatalogKpi, type Target, type Thresholds } from './bi-model'
 import { del, get, post, put } from '../lib/api'
 
@@ -21,7 +21,7 @@ export function TargetsEditor({ open, month, onClose }: { open: boolean; month: 
   const kpis = catalog.data?.kpis ?? []
   const picked = kpis.find((k) => k.key === form.kpi_key && k.department === form.department)
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['bi', 'targets'] }); void qc.invalidateQueries({ queryKey: ['bi', 'scorecard'] }) }
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu mục tiêu KPI.' },
     mutationFn: () => {
       const body = { department: form.department, kpi_key: form.kpi_key.trim(), month, direction: form.direction, target: Number(form.target), weight: Number(form.weight || 1),
         target_max: form.direction === 'range' ? Number(form.target_max) : null, owner_user_id: form.owner_user_id || null, note: form.note, version: form.version }
@@ -29,7 +29,7 @@ export function TargetsEditor({ open, month, onClose }: { open: boolean; month: 
     },
     onSuccess: () => { setForm(blank()); refresh() },
   })
-  const remove = useMutation({ mutationFn: (id: string) => del(`/bi/kpi/targets/${id}`), onSuccess: () => { setDeleting(null); refresh() } })
+  const remove = useMutation({ meta: { success: 'Đã xóa mục tiêu KPI.' }, mutationFn: (id: string) => del(`/bi/kpi/targets/${id}`), onSuccess: () => { setDeleting(null); refresh() } })
   const copy = useMutation({ mutationFn: () => post<{ created: number; skipped_existing: number }>('/bi/kpi/targets/copy', { from_month: prevMonth(month), to_month: month }), onSuccess: refresh })
 
   const pickKpi = (key: string) => {
@@ -64,8 +64,10 @@ export function TargetsEditor({ open, month, onClose }: { open: boolean; month: 
                   <Td right>{t.weight}</Td>
                   <Td>{t.owner_name ?? '—'}</Td>
                   <Td className="whitespace-nowrap text-right">
-                    <Button size="sm" variant="ghost" aria-label={`Sửa mục tiêu ${t.kpi_key}`} onClick={() => setForm({ id: t.id, version: t.version, department: t.department, kpi_key: t.kpi_key, direction: t.direction, target: String(t.target), target_max: t.target_max == null ? '' : String(t.target_max), weight: String(t.weight), owner_user_id: t.owner_user_id ?? '', note: t.note })}><Pencil className="h-4 w-4" /></Button>
-                    <Button size="sm" variant="ghost" aria-label={`Xóa mục tiêu ${t.kpi_key}`} onClick={() => setDeleting(t)}><Trash2 className="h-4 w-4" /></Button>
+                    <ActionMenu label={`Thao tác với mục tiêu ${t.kpi_key}`} actions={[
+                      { label: 'Sửa', icon: Pencil, onSelect: () => setForm({ id: t.id, version: t.version, department: t.department, kpi_key: t.kpi_key, direction: t.direction, target: String(t.target), target_max: t.target_max == null ? '' : String(t.target_max), weight: String(t.weight), owner_user_id: t.owner_user_id ?? '', note: t.note }) },
+                      { label: 'Xóa mục tiêu', icon: Trash2, danger: true, onSelect: () => setDeleting(t) },
+                    ]} />
                   </Td>
                 </tr>
               )
@@ -125,7 +127,7 @@ export function ThresholdsModal({ open, onClose, current }: { open: boolean; onC
   const qc = useQueryClient()
   const [v, setV] = useState({ green_min: String(current.green_min), amber_min: String(current.amber_min), cap: String(current.cap) })
   useEffect(() => { if (open) setV({ green_min: String(current.green_min), amber_min: String(current.amber_min), cap: String(current.cap) }) }, [open, current])
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu ngưỡng đánh giá KPI.' },
     mutationFn: () => put('/bi/kpi/settings', { green_min: Number(v.green_min), amber_min: Number(v.amber_min), cap: Number(v.cap) }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['bi'] }); onClose() },
   })

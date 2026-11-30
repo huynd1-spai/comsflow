@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw, ScanLine, Vibrate, Volume2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Stat, Table, Td, Copyable } from '../../components/ui'
 import { ResultBadge, WarehouseSelect, useCarriers, useWmsAccess } from '../../components/wms-ui'
 import {
   CameraScanner, CameraToggle, MethodSwitch, isRetryable, newRequestId, playSound, prepareSound, useBarcodeInput, vibrate, type ScanMethod, type Sound,
@@ -133,7 +133,7 @@ export default function WmsScan() {
     <>
       <PageHeader title="Quét vận đơn" subtitle={c ? `${c.staff ? `Nhân viên: ${c.staff.name}` : `Tài khoản: ${c.user.name}`} · ${shift ? `Ca: ${shift.name} (đến ${fmtTime(shift.ends_at).slice(0, 5)})` : 'Chưa có ca đang chạy tại kho này'}` : undefined} />
       {!canScan && <div className="mb-4"><Notice tone="info">Bạn chỉ có quyền xem. Quét xuất kho dành cho nhân viên kho và quản lý.</Notice></div>}
-      <div className="space-y-4">
+      <div className="space-y-6">
         {canScan && (
           <Card>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -239,7 +239,7 @@ export default function WmsScan() {
           </div>
         )}
 
-        <section aria-label="Bộ đếm hôm nay" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section aria-label="Bộ đếm hôm nay" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <Stat label="Của tôi: đã tít" value={fmtNum(c?.mine.accepted ?? 0)} sub={c && isOffice ? `Cả kho: ${fmtNum(c.today.accepted)}` : 'Hôm nay'} tone="good" />
           <Stat label="Chờ đối soát" value={fmtNum(c?.mine.pending ?? 0)} sub={c && isOffice ? `Cả kho: ${fmtNum(c.today.pending)}` : 'Chưa tính là đã tít'} />
           <Stat label="Quét trùng" value={fmtNum(c?.mine.duplicate ?? 0)} tone={c && c.mine.duplicate > 0 ? 'bad' : 'neutral'} />
@@ -257,7 +257,7 @@ export default function WmsScan() {
                 {recent.data.map((r) => (
                   <tr key={r.id}>
                     <Td className="num whitespace-nowrap">{fmtTime(r.at)}</Td>
-                    <Td className="break-all font-mono">{r.code}</Td>
+                    <Td className="break-all font-mono"><Copyable value={r.code} label="mã">{r.code}</Copyable></Td>
                     <Td><ResultBadge result={r.result} />{r.reconciled && <span className="ml-1 text-xs text-ink-500">khớp sau</span>}</Td>
                     <Td>{r.carrier_name || '—'}</Td>
                     <Td>{r.order_number || '—'}</Td>

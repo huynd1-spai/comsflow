@@ -16,8 +16,8 @@ export default function ReturnsConfig() {
   const [cond, setCond] = useState<Condition | null>(null)
   const [reason, setReason] = useState<(Partial<Reason> & typeof EMPTY_R) | null>(null)
   const done = () => { setCond(null); setReason(null); void qc.invalidateQueries({ queryKey: ['returns'] }) }
-  const saveCond = useMutation({ mutationFn: (c: Condition) => put(`/returns/config/conditions/${c.id}`, c), onSuccess: done })
-  const saveReason = useMutation({
+  const saveCond = useMutation({ meta: { success: 'Đã lưu tình trạng.' }, mutationFn: (c: Condition) => put(`/returns/config/conditions/${c.id}`, c), onSuccess: done })
+  const saveReason = useMutation({ meta: { success: 'Đã lưu lý do hoàn.' },
     mutationFn: (r: Partial<Reason> & typeof EMPTY_R) => (r.id ? put(`/returns/config/reasons/${r.id}`, r) : post('/returns/config/reasons', r)), onSuccess: done,
   })
   const d = cfg.data

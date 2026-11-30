@@ -1,15 +1,17 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td, Pagination } from '../../components/ui'
 import { HandoverWorkspace } from '../../components/wms-handover'
 import { CarrierSelect, HandoverStatusBadge, MutationError, OfficeOnly, ReadOnlyNotice, WarehouseSelect, useWmsAccess } from '../../components/wms-ui'
 import { HANDOVER_NAME, fmtDateTime, type Handover } from '../../components/wms-model'
 import { post, get } from '../../lib/api'
 import { fmtNum } from '../../lib/format'
+import { useUrlPage } from '../../lib/listState'
+import { usePageSize } from '../../lib/prefs'
+import { useKept } from '../../lib/kept'
 
-const PAGE = 50
 
 export default function WmsHandovers() {
   return <OfficeOnly><HandoversPage /></OfficeOnly>
@@ -20,14 +22,16 @@ function HandoversPage() {
   const { canManage: canWrite } = useWmsAccess()
   const [params, setParams] = useSearchParams()
   const id = params.get('id')
-  const [status, setStatus] = useState('')
-  const [carrier, setCarrier] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [status, setStatus] = useKept('HandoversPage.status', '')
+  const [carrier, setCarrier] = useKept('HandoversPage.carrier', '')
+  const [pageSize, setPageSize] = usePageSize()
+  const [page, setPage] = useUrlPage(`${status}|${carrier}|${pageSize}`)
+  const offset = (page - 1) * pageSize
   const [creating, setCreating] = useState(false)
 
   const list = useQuery({
-    queryKey: ['wms', 'handovers', status, carrier, offset],
-    queryFn: () => get<{ total: number; items: Handover[] }>('/wms/handovers', { status: status || undefined, carrier_id: carrier || undefined, limit: PAGE, offset }),
+    queryKey: ['wms', 'handovers', status, carrier, offset, pageSize],
+    queryFn: () => get<{ total: number; items: Handover[] }>('/wms/handovers', { status: status || undefined, carrier_id: carrier || undefined, limit: pageSize, offset }),
     placeholderData: keepPreviousData,
     enabled: !id,
   })
@@ -52,16 +56,16 @@ function HandoversPage() {
         actions={canWrite ? <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" />Tạo phiếu bàn giao</Button> : undefined}
       />
       {!canWrite && <div className="mb-4"><ReadOnlyNotice /></div>}
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Card>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Trạng thái" className="w-full sm:w-48">
-              <select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0) }}>
+              <select value={status} onChange={(e) => { setStatus(e.target.value); }}>
                 <option value="">Tất cả</option>
                 {Object.entries(HANDOVER_NAME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </Field>
-            <CarrierSelect className="w-full sm:w-56" value={carrier} onChange={(v) => { setCarrier(v); setOffset(0) }} />
+            <CarrierSelect className="w-full sm:w-56" value={carrier} onChange={(v) => { setCarrier(v); }} />
           </div>
         </Card>
         <Card padded={false}>
@@ -91,15 +95,7 @@ function HandoversPage() {
               </div>
             )}
           </div>
-          {total > PAGE && (
-            <nav aria-label="Phân trang" className="flex items-center justify-between gap-2 border-t border-ink-100 px-4 py-3 text-sm">
-              <span className="num text-ink-500">{fmtNum(offset + 1)}–{fmtNum(Math.min(offset + PAGE, total))} / {fmtNum(total)} phiếu</span>
-              <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}><ChevronLeft className="h-4 w-4" />Trước</Button>
-                <Button size="sm" variant="secondary" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>Sau<ChevronRight className="h-4 w-4" /></Button>
-              </div>
-            </nav>
-          )}
+          {total > 0 && <Pagination page={page} pageSize={pageSize} total={total} unit="phiếu" busy={list.isFetching} onPage={setPage} onPageSize={setPageSize} />}
         </Card>
       </div>
       {creating && <CreateModal onClose={() => setCreating(false)} onCreated={(h) => { setCreating(false); openHandover(h.id) }} />}
@@ -112,7 +108,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   const [carrier, setCarrier] = useState('')
   const [warehouse, setWarehouse] = useState('')
   const [note, setNote] = useState('')
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã tạo phiếu bàn giao.' },
     mutationFn: () => post<Handover>('/wms/handovers', { carrier_id: carrier, warehouse_id: warehouse ? Number(warehouse) : null, note }),
     onSuccess: (h) => { void qc.invalidateQueries({ queryKey: ['wms', 'handovers'] }); onCreated(h) },
   })

@@ -10,6 +10,7 @@ import { Card, ErrorBox, Button, PageHeader, PeriodPicker, Spinner, Stat } from 
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtNum, fmtVnd } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 /** Optional extra: per-video numbers (manual or file) with verification, used only by the optional commission. */
 export function VideoMetrics() {
@@ -19,9 +20,9 @@ export function VideoMetrics() {
   const flash = useFlash()
   const camps = useCampaignList()
   const bookings = useBookingList({})
-  const [f, setF] = useState({ type: '', status: '', campaign_id: '', source: '', inPeriod: false })
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
+  const [f, setF] = useKept('VideoMetrics.f', { type: '', status: '', campaign_id: '', source: '', inPeriod: false })
+  const [search, setSearch] = useKept('VideoMetrics.search', '')
+  const [q, setQ] = useState(() => search.trim())
   useEffect(() => { const t = window.setTimeout(() => setQ(search.trim()), 300); return () => window.clearTimeout(t) }, [search])
   const list = useQuery({
     queryKey: ['marketing', 'content', f, q, f.inPeriod ? from : '', f.inPeriod ? to : ''],
@@ -40,7 +41,7 @@ export function VideoMetrics() {
       <div className="space-y-4">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="Dự kiến / Đã đăng / Đã xác minh" value={`${d?.counts.planned ?? 0} / ${d?.counts.posted ?? 0} / ${d?.counts.verified ?? 0}`} />
           <Stat label="Lượt xem (đã đăng + xác minh)" value={fmtNum(d?.totals.views ?? 0)} sub="Từ dữ liệu nhập / nhập tay" />
           <Stat label="Đơn hàng" value={fmtNum(d?.totals.orders ?? 0)} />
@@ -68,11 +69,11 @@ export function VideoMetrics() {
 }
 
 export default function Content() {
-  const [tab, setTab] = useState<'tasks' | 'videos'>('tasks')
+  const [tab, setTab] = useKept<'tasks' | 'videos'>('Content.tab', 'tasks')
   return (
     <>
       <PageHeader title="Video / LIVE / Follow-up" subtitle="Việc cần làm với KOC: hạn, người phụ trách, trạng thái và link bài đăng. Không bắt buộc có booking hay số liệu." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label="Chế độ xem">
           <Button size="sm" role="tab" aria-selected={tab === 'tasks'} variant={tab === 'tasks' ? 'primary' : 'secondary'} onClick={() => setTab('tasks')}>Công việc</Button>
           <Button size="sm" role="tab" aria-selected={tab === 'videos'} variant={tab === 'videos' ? 'primary' : 'secondary'} onClick={() => setTab('videos')}>Số liệu theo video (tùy chọn)</Button>

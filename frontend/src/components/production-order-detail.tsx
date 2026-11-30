@@ -9,7 +9,7 @@ import { Attachments, ImageViewer } from './production-images'
 import { ClosingSection, ScheduleSection, StandardsSection } from './production-order-quality'
 import { REVISION_LABEL, fmtDateTime, newId, type Order, type OrderStateSnapshot, type Receipt, type Revision } from './production-model'
 import { DeliveryBadge, ExportButtons, PriorityBadge, ProductThumb, Progress, today, usePermissions } from './production-parts'
-import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, toastResult } from './ui'
 
 export type OrderActionName = 'cancel' | 'reopen' | 'delete' | 'restore'
 const ACTION_TEXT: Record<OrderActionName, { title: string; body: string }> = {
@@ -102,13 +102,15 @@ export function OrderDetailModal({ id, onClose, onEdit }: { id: string; onClose:
   )
 }
 
+const badQty = (v: string | undefined) => !!v && v.trim() !== '' && (!/^\d+$/.test(v.trim()) || Number(v) > 1_000_000)
+
 function ReceiveTable({ order, canReceive }: { order: Order; canReceive: boolean }) {
   const qc = useQueryClient()
   const [qty, setQty] = useState<Record<number, string>>({})
   const [day, setDay] = useState(today())
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
-  const [done, setDone] = useState('')
+  const setDone = toastResult
   // one key per distinct payload: a retry of the same delivery can never be booked twice
   const retry = useRef<{ payload: string; key: string } | null>(null)
   const send = useMutation({
@@ -140,7 +142,7 @@ function ReceiveTable({ order, canReceive }: { order: Order; canReceive: boolean
             <Td right>{fmtNum(l.qty)}</Td><Td right>{fmtNum(l.received)}</Td>
             <Td right>{fmtNum(order.cancelled ? 0 : Math.max(0, l.qty - l.received))}</Td>
             <Td right className={l.received > l.qty ? 'font-semibold text-sky-700' : ''}>{fmtNum(Math.max(0, l.received - l.qty))}</Td>
-            {canReceive && <Td right><input inputMode="numeric" className="num !w-24 text-right" aria-label={`Nhận ${l.sku} ${l.color} ${l.size}`} value={qty[l.id] ?? ''} onChange={(e) => setQty({ ...qty, [l.id]: e.target.value })} /></Td>}
+            {canReceive && <Td right><input inputMode="numeric" className="num !w-24 text-right" aria-invalid={error && badQty(qty[l.id]) ? true : undefined} aria-describedby={error ? `receive-error-${order.id}` : undefined} aria-label={`Nhận ${l.sku} ${l.color} ${l.size}`} value={qty[l.id] ?? ''} onChange={(e) => setQty({ ...qty, [l.id]: e.target.value })} /></Td>}
           </tr>
         ))}
       </Table>
@@ -148,13 +150,12 @@ function ReceiveTable({ order, canReceive }: { order: Order; canReceive: boolean
       <p className="text-ink-500">QC: {order.quality.assessed ? `đạt ${fmtNum(order.quality.accepted)}` : 'chưa kiểm'} · chờ kiểm {fmtNum(order.quality.pending_qc)}{order.quality.blocked > 0 && ` (treo ${fmtNum(order.quality.blocked)})`} · chờ sửa {fmtNum(order.quality.rework_open)} · loại {fmtNum(order.quality.rejected)} · còn thiếu đạt QC {fmtNum(order.quality.quality_short)}{order.quality.legacy_unassessed > 0 && ` · hàng cũ chưa đánh giá ${fmtNum(order.quality.legacy_unassessed)}`}. <Link className="underline" to="/production/qc">Mở QC hàng về</Link></p>
       {canReceive && (
         <div className="grid gap-3 sm:grid-cols-[11rem_1fr_auto] sm:items-end">
-          <Field label="Ngày nhận hàng"><input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} /></Field>
+          <Field label="Ngày nhận hàng" error={/ngày nhận/i.test(error) ? error : undefined}><input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} /></Field>
           <Field label="Ghi chú đợt giao"><input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="VD: giao đợt 1, thiếu size M" /></Field>
           <Button type="submit" loading={send.isPending}><PackagePlus className="h-4 w-4" />Ghi nhận hàng giao</Button>
         </div>
       )}
-      {error && <div role="alert" className="text-rose-700">{error}</div>}
-      {done && <Notice tone="success">{done}</Notice>}
+      {error && !/tương lai/.test(error) && <div id={`receive-error-${order.id}`} role="alert" className="text-[13px] font-medium text-danger">{error}</div>}
       <ErrorBox error={send.error} />
     </form>
   )
@@ -166,6 +167,7 @@ async function postWithKey(path: string, body: unknown, key: string): Promise<{ 
   if (session.token) headers.Authorization = `Bearer ${session.token}`
   if (session.workspace) headers['X-Workspace-Id'] = session.workspace
   const res = await fetch(`/api${path}`, { method: 'POST', headers, body: JSON.stringify(body) })
+    .catch(() => { throw new ApiError(0, 'Không kết nối được máy chủ. Kiểm tra mạng rồi bấm lại; số đã nhập vẫn được giữ và phiếu không bị ghi hai lần.', null) })
   const data = await res.json().catch(() => null)
   if (!res.ok) {
     const detail = data?.detail
@@ -179,7 +181,7 @@ function Receipts({ order, canVoid }: { order: Order; canVoid: boolean }) {
   const [voiding, setVoiding] = useState<Receipt | null>(null)
   const [reason, setReason] = useState('')
   const [photos, setPhotos] = useState<string | null>(null)
-  const run = useMutation({
+  const run = useMutation({ meta: { success: 'Đã hủy phiếu nhận hàng.' },
     mutationFn: (r: Receipt) => api('POST', `/production/receipts/${r.id}/void`, { body: { reason: reason.trim() } }),
     onSuccess: () => { setVoiding(null); setReason(''); void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
@@ -198,7 +200,7 @@ function Receipts({ order, canVoid }: { order: Order; canVoid: boolean }) {
                   {canVoid && !r.void && <Button size="sm" variant="ghost" onClick={() => { run.reset(); setVoiding(r) }}>Đảo phiếu (quản trị)</Button>}
                 </span>
               </div>
-              <div className={`text-xs ${r.void ? 'text-ink-300 line-through' : 'text-ink-500'}`}>{r.lines.map((l) => `${l.sku} ${l.color} ${l.size} ×${l.qty}`).join(' · ')}{r.note && ` — ${r.note}`}</div>
+              <div className={`text-xs ${r.void ? 'text-ink-500 line-through' : 'text-ink-500'}`}>{r.lines.map((l) => `${l.sku} ${l.color} ${l.size} ×${l.qty}`).join(' · ')}{r.note && ` — ${r.note}`}</div>
               {r.void && <div className="text-xs text-rose-700">Đảo bởi {r.void.by}: {r.void.reason}</div>}
               {voiding?.id === r.id && (
                 <div className="mt-2 space-y-2 rounded-lg bg-rose-50 p-2">

@@ -25,10 +25,10 @@ function Editor({ data }: { data: Criteria }) {
   const editable = can('settings') || can('qc_approve')
   const [codes, setCodes] = useState(data.defect_codes)
   const [severities, setSeverities] = useState(data.severities.join('\n'))
-  const save = useMutation({ mutationFn: () => put('/production/qc-criteria', { version: data.version, severities: severities.split('\n').map((x) => x.trim()).filter(Boolean), defect_codes: codes }), onSuccess: refresh })
+  const save = useMutation({ meta: { success: 'Đã lưu tiêu chí QC.' }, mutationFn: () => put('/production/qc-criteria', { version: data.version, severities: severities.split('\n').map((x) => x.trim()).filter(Boolean), defect_codes: codes }), onSuccess: refresh })
   const edit = (i: number, p: Partial<Criteria['defect_codes'][number]>) => setCodes(codes.map((c, n) => (n === i ? { ...c, ...p } : c)))
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <Card title="Danh mục lỗi">
         <fieldset disabled={!editable} className="space-y-2">
           {codes.map((c, i) => (

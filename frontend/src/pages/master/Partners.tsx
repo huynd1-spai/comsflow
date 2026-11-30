@@ -1,11 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td, toastResult, ActionMenu, CopyButton } from '../../components/ui'
 import { EXTRA_FIELDS, PartnerFormModal } from '../../components/master-partner-form'
 import { PARTNER_TYPES, type PartnerDto, type PartnerType } from '../../components/master-model'
 import { ConfirmDialog, InUseHint, ReadOnlyNotice, StatusBadge, useMasterWrite } from '../../components/master-ui'
 import { del, get } from '../../lib/api'
+import { useListState } from '../../lib/listState'
 
 const extraText = (p: PartnerDto): string =>
   EXTRA_FIELDS[p.type].map((d) => {
@@ -17,14 +18,16 @@ const extraText = (p: PartnerDto): string =>
 export default function Partners() {
   const canWrite = useMasterWrite()
   const qc = useQueryClient()
-  const [type, setType] = useState<PartnerType>('koc')
-  const [q, setQ] = useState('')
-  const [dq, setDq] = useState('')
+  const [kept, keep] = useListState({ type: 'koc', q: '' })
+  const type = kept.type as PartnerType
+  const setType = (v: PartnerType) => keep({ type: v })
+  const dq = kept.q
+  const [q, setQ] = useState(dq)
   const [form, setForm] = useState<{ partner: PartnerDto | null } | null>(null)
   const [confirmDel, setConfirmDel] = useState<PartnerDto | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
 
-  useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 300); return () => clearTimeout(t) }, [q])
+  useEffect(() => { const t = setTimeout(() => { if (q.trim() !== dq) keep({ q: q.trim() }) }, 300); return () => clearTimeout(t) }, [q, dq, keep])
 
   const list = useQuery({
     queryKey: ['master', 'partners', type, dq],
@@ -47,9 +50,8 @@ export default function Partners() {
         subtitle="KOC, Agency, nhà cung cấp, đơn vị vận chuyển và khách sỉ dùng chung cho Đơn hàng."
         actions={canWrite ? <Button onClick={() => { setFlash(''); setForm({ partner: null }) }}><Plus className="h-4 w-4" />Thêm đối tác</Button> : undefined}
       />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNotice />}
-        {flash && <Notice tone="success">{flash}</Notice>}
 
         <div role="tablist" aria-label="Loại đối tác" className="flex gap-1 overflow-x-auto border-b border-ink-100">
           {PARTNER_TYPES.map((t) => (
@@ -78,10 +80,10 @@ export default function Partners() {
               <ErrorBox error={list.error} onRetry={() => list.refetch()} />
               {list.data && rows.length === 0 && <Empty>{dq ? 'Không có đối tác nào khớp tìm kiếm.' : `Chưa có đối tác loại ${label}.`}{!dq && canWrite && ' Bấm "Thêm đối tác" để bắt đầu.'}</Empty>}
               {rows.length > 0 && (
-                <Table head={[{ label: 'Mã' }, { label: 'Tên' }, { label: 'Liên hệ' }, { label: 'Thông tin riêng' }, { label: 'Trạng thái' }, ...(canWrite ? [{ label: 'Thao tác', right: true }] : [])]}>
+                <Table paginate unit="đối tác" head={[{ label: 'Mã' }, { label: 'Tên' }, { label: 'Liên hệ' }, { label: 'Thông tin riêng' }, { label: 'Trạng thái' }, ...(canWrite ? [{ label: 'Thao tác', right: true }] : [])]}>
                   {rows.map((p) => (
                     <tr key={p.id}>
-                      <Td className="whitespace-nowrap font-mono text-xs font-medium">{p.code}</Td>
+                      <Td className="whitespace-nowrap font-mono text-xs font-medium"><span className="inline-flex items-center gap-1">{p.code}<CopyButton value={p.code} label="mã đối tác" /></span></Td>
                       <Td>
                         <div className="font-medium">{p.name}</div>
                         {p.tax_code && <div className="text-xs text-ink-500">MST {p.tax_code}</div>}
@@ -96,10 +98,10 @@ export default function Partners() {
                       <Td><StatusBadge status={p.status} /></Td>
                       {canWrite && (
                         <Td right>
-                          <div className="flex justify-end gap-1">
-                            <Button size="sm" variant="ghost" aria-label={`Sửa ${p.code}`} onClick={() => { setFlash(''); setForm({ partner: p }) }}><Pencil className="h-4 w-4" /><span className="hidden xl:inline">Sửa</span></Button>
-                            <Button size="sm" variant="ghost" aria-label={`Xóa ${p.code}`} onClick={() => { remove.reset(); setConfirmDel(p) }}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
-                          </div>
+                          <ActionMenu label={`Thao tác với ${p.code}`} actions={[
+                            { label: 'Sửa', icon: Pencil, onSelect: () => { setFlash(''); setForm({ partner: p }) } },
+                            { label: 'Xóa đối tác', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setConfirmDel(p) } },
+                          ]} />
                         </Td>
                       )}
                     </tr>

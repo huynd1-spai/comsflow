@@ -1,3 +1,4 @@
+import { Banknote, Megaphone, Package, TrendingUp } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Link } from 'react-router-dom'
@@ -25,18 +26,18 @@ export default function OverviewPage() {
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {ov && t && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {!ov.all_ready && (
             <Notice tone="warning">
               Một số kênh còn thiếu dữ liệu hoặc giá vốn nên lợi nhuận chưa phải kết quả chốt.{' '}
               <Link to="/finance/alerts" className="font-medium underline">Xem cảnh báo</Link>
             </Notice>
           )}
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat label="GMV / Doanh thu" value={fmtVnd(t.gmv)} sub={`${fmtNum(t.orders)} đơn`} />
-            <Stat label="Giá vốn" value={fmtVnd(t.cogs)} sub={t.gmv ? `${fmtPct(t.cogs / t.gmv)} GMV` : undefined} />
-            <Stat label="ADS + chi phí bổ sung" value={fmtVnd(t.ads + t.additional_expense)} sub={`ADS ${fmtVnd(t.ads)}`} />
-            <Stat label="Lợi nhuận điều chỉnh" value={fmtVnd(t.profit)} tone={t.profit >= 0 ? 'good' : 'bad'} sub={t.gmv ? `${fmtPct(t.profit / t.gmv)} GMV` : undefined} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Stat label="GMV / Doanh thu" icon={Banknote} info="Doanh thu của ba kênh trong kỳ, đơn vị đồng. TikTok và Shopee theo file đã nhập, bán lẻ theo đơn Hoàn thành." value={fmtVnd(t.gmv)} sub={`${fmtNum(t.orders)} đơn`} />
+            <Stat label="Giá vốn" icon={Package} info="Tổng giá vốn của hàng đã tính doanh thu, theo bảng giá vốn. Đơn vị đồng." value={fmtVnd(t.cogs)} sub={t.gmv ? `${fmtPct(t.cogs / t.gmv)} GMV` : undefined} />
+            <Stat label="ADS + chi phí bổ sung" icon={Megaphone} info="Chi phí quảng cáo cộng định phí và biến phí đã duyệt được phân bổ cho kỳ. Đơn vị đồng." value={fmtVnd(t.ads + t.additional_expense)} sub={`ADS ${fmtVnd(t.ads)}`} />
+            <Stat label="Lợi nhuận điều chỉnh" icon={TrendingUp} info="Lợi nhuận sau giá vốn, phí, quảng cáo và chi phí bổ sung. Là số tạm tính khi còn kênh thiếu dữ liệu." value={fmtVnd(t.profit)} tone={t.profit >= 0 ? 'good' : 'bad'} sub={t.gmv ? `${fmtPct(t.profit / t.gmv)} GMV` : undefined} />
           </div>
           <Card title="So sánh kênh" padded={false}>
             <Table head={[{ label: 'Kênh' }, { label: 'Trạng thái' }, { label: 'GMV', right: true }, { label: 'Giá vốn', right: true }, { label: 'ADS', right: true }, { label: 'Phí/vận hành', right: true }, { label: 'LN gốc', right: true }, { label: 'Chi phí bổ sung', right: true }, { label: 'LN điều chỉnh', right: true }]}>

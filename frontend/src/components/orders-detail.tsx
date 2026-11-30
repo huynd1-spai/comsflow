@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { get } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
-import { Badge, Button, ErrorBox, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, CopyButton, Drawer, ErrorBox, Notice, Spinner, Table, Td } from './ui'
 import type { OrderDetail, SalesOrder, UnifiedOrder } from './orders-model'
 import { OrderChannelBadge, OrderStatusBadge, channelName } from './orders-parts'
 import type { RetailAmounts, RetailLineDto } from './retail-model'
@@ -106,7 +106,8 @@ export function OrderDetailModal({ order, onClose }: { order: UnifiedOrder; onCl
   })
 
   return (
-    <Modal open wide title={`Đơn ${order.number}`} onClose={onClose} footer={<Button variant="ghost" onClick={onClose}>Đóng</Button>}>
+    <Drawer open wide title={`Đơn ${order.number}`} subtitle={<span className="inline-flex items-center gap-1">Số đơn {order.number}<CopyButton value={order.number} label="số đơn" /></span>}
+      onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <OrderChannelBadge channel={order.channel} />
@@ -164,7 +165,7 @@ export function OrderDetailModal({ order, onClose }: { order: UnifiedOrder; onCl
           </>
         )}
       </div>
-    </Modal>
+    </Drawer>
   )
 }
 

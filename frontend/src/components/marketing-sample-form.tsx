@@ -40,7 +40,7 @@ export function SampleFormModal({ sample, onClose, onSaved }: { sample: SampleRo
     else setLine(i, { sku: value, code: '', color: '', size: '' })
   }
 
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu đơn hàng mẫu.' },
     mutationFn: () => {
       const body = {
         koc_partner_id: f.koc, booking_id: f.booking || null, source_type: f.booking ? null : f.source || null, code: f.code,
@@ -115,7 +115,7 @@ export function LinkOrderModal({ onClose, onSaved }: { onClose: () => void; onSa
   const [booking, setBooking] = useState('')
   const bookings = useBookingList({ koc_id: koc || undefined })
   const mine = koc ? (bookings.data ?? []).filter((b) => b.koc_partner_id === koc && b.status !== 'cancelled') : []
-  const save = useMutation({ mutationFn: () => post<SampleRow>('/marketing/samples/link-order', { order_id: order, koc_partner_id: koc || null, booking_id: booking || null }), onSuccess: onSaved })
+  const save = useMutation({ meta: { success: 'Đã liên kết đơn với đơn mẫu.' }, mutationFn: () => post<SampleRow>('/marketing/samples/link-order', { order_id: order, koc_partner_id: koc || null, booking_id: booking || null }), onSuccess: onSaved })
   return (
     <Modal open title="Gắn đơn nội bộ có sẵn" onClose={onClose}
       footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button loading={save.isPending} disabled={!order || !koc} onClick={() => save.mutate()}>Gắn đơn</Button></>)}>

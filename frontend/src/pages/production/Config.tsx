@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PlannerImportModal, StockImportModal } from '../../components/production-supply'
 import { ExportButtons, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
-import { Button, Card, Empty, ErrorBox, Notice, PageHeader, Table, Td } from '../../components/ui'
+import { Button, Card, Empty, ErrorBox, PageHeader, Table, Td, toastResult } from '../../components/ui'
 import { get, put } from '../../lib/api'
 
 type Maps = Record<string, [string, string][]>
@@ -24,7 +24,7 @@ export default function ProductionConfig() {
   const qc = useQueryClient()
   const perms = usePermissions()
   const [dialog, setDialog] = useState<'stock' | 'planner' | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
   const [text, setText] = useState<string | null>(null)
   const maps = useQuery({ queryKey: ['production', 'color-maps'], queryFn: () => get<{ maps: Maps }>('/production/color-maps') })
   const aliases = useQuery({ queryKey: ['production', 'aliases'], queryFn: () => get<{ sku: string; raw_color: string; color: string }[]>('/production/color-aliases') })
@@ -35,9 +35,8 @@ export default function ProductionConfig() {
   return (
     <>
       <PageHeader title="Nguồn dữ liệu" subtitle="Bán hàng, tồn kho và danh mục dùng cho đề xuất gối. Mọi dữ liệu đến từ file tải lên hoặc nhập tay; chưa có kết nối API." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
-        {flash && <Notice tone="success">{flash}</Notice>}
         <Card title="Nhập dữ liệu">
           <div className="space-y-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">

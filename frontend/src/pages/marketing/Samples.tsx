@@ -3,13 +3,14 @@ import { Link2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ExportReportButton, EMPTY_FILTERS, KocSummaryTable, Pager, ReportCharts, ReportFilterBar, ReportKpis, ReportWarnings, useSampleReport, type ReportFilters } from '../../components/marketing-report'
+import { ExportReportButton, EMPTY_FILTERS, KocSummaryTable, ReportCharts, ReportFilterBar, ReportKpis, ReportWarnings, useSampleReport, type ReportFilters } from '../../components/marketing-report'
 import { SAMPLE_STATUSES, SOURCE_LABEL, sampleTone, type SampleListData, type SampleRow } from '../../components/marketing-ref-model'
 import { LinkOrderModal, SampleFormModal } from '../../components/marketing-sample-form'
 import { ConfirmModal, Flash, ReadOnlyNote, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Table, Td, ActionMenu, useConfirm } from '../../components/ui'
 import { ApiError, del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 type ColumnKey = 'code' | 'koc' | 'source' | 'status' | 'items' | 'tracking' | 'ship_cost' | 'total' | 'created' | 'agency' | 'carrier' | 'ship_date' | 'delivered' | 'extras' | 'booking' | 'order' | 'notes'
 const COLUMNS: [ColumnKey, string, (s: SampleRow) => React.ReactNode, boolean?][] = [
@@ -34,28 +35,26 @@ const COLUMNS: [ColumnKey, string, (s: SampleRow) => React.ReactNode, boolean?][
 const DEFAULT_COLUMNS: ColumnKey[] = ['code', 'koc', 'source', 'status', 'items', 'tracking', 'ship_cost', 'total', 'created']
 
 export default function Samples() {
+  const [ask, askDialog] = useConfirm()
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const [filters, setFilters] = useState<ReportFilters>(EMPTY_FILTERS)
+  const [filters, setFilters] = useKept<ReportFilters>('filters', EMPTY_FILTERS)
   const report = useSampleReport(filters)
   // the report rows carry no linked-order / booking labels: merge them from the sample list
   const list = useQuery({ queryKey: ['marketing', 'samples'], queryFn: () => get<SampleListData>('/marketing/samples') })
-  const [view, setView] = useState<'koc' | 'orders'>('orders')
+  const [view, setView] = useKept<'koc' | 'orders'>('view', 'orders')
   const [columns, setColumns] = useState<Set<ColumnKey>>(new Set(DEFAULT_COLUMNS))
-  const [page, setPage] = useState(1)
   const [form, setForm] = useState<{ sample: SampleRow | null } | null>(null)
   const [linking, setLinking] = useState(false)
   const [archive, setArchive] = useState<SampleRow | null>(null)
   const d = report.data
   const extra = new Map((list.data?.items ?? []).map((s) => [s.id, s]))
   const rows = (d?.rows ?? []).map((r) => ({ ...r, ...(extra.get(r.id) ?? {}) }))
-  const pages = Math.max(1, Math.ceil(rows.length / 50))
-  const current = Math.min(page, pages)
   const shown = COLUMNS.filter(([k]) => columns.has(k))
 
   const saved = (s: SampleRow, msg: string) => { if (s.warnings?.length) flash.warn(`${msg} ${s.warnings.join(' ')}`); else flash.ok(msg); invalidate() }
-  const status = useMutation({
+  const status = useMutation({ meta: { success: 'Đã đổi trạng thái đơn mẫu.' },
     mutationFn: ({ s, to }: { s: SampleRow; to: string }) => post<SampleRow>(`/marketing/samples/${s.id}/status`, { status: to, version: s.version }),
     onSuccess: (s) => saved(s, `${s.code} chuyển sang "${s.status}".`),
     onError: (e) => { if (e instanceof ApiError && e.status === 409) invalidate() },
@@ -67,12 +66,12 @@ export default function Samples() {
     <>
       <PageHeader title="Đơn hàng mẫu" subtitle="Theo dõi hàng gửi KOC từ lúc tạo đến khi giao, chi phí và cơ cấu SKU. Booking không bắt buộc."
         actions={<><ExportReportButton kind="samples" filters={filters} label="Xuất Excel (3 sheet)" />{canWrite && <><Button variant="secondary" onClick={() => setLinking(true)}><Link2 className="h-4 w-4" />Gắn đơn có sẵn</Button><Button onClick={() => setForm({ sample: null })}><Plus className="h-4 w-4" />Tạo đơn mẫu</Button></>}</>} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
-        {!!list.data?.legacy_pending && <Notice tone="warning">Còn {list.data.legacy_pending} đơn nội bộ gắn theo cách cũ chưa thành đơn mẫu nên chưa có trong báo cáo.{canWrite && <Button size="sm" variant="secondary" className="ml-2" loading={adopt.isPending} onClick={() => adopt.mutate()}>Chuyển thành đơn mẫu</Button>}</Notice>}
+        {!!list.data?.legacy_pending && <Notice tone="warning">Còn {list.data.legacy_pending} đơn nội bộ gắn theo cách cũ chưa thành đơn mẫu nên chưa có trong báo cáo.{canWrite && <Button size="sm" variant="secondary" className="ml-2" loading={adopt.isPending} onClick={() => ask({ title: 'Chuyển thành đơn mẫu?', confirmLabel: 'Chuyển tất cả', body: <>Tạo đơn mẫu cho <b>{list.data?.legacy_pending}</b> đơn nội bộ đang gắn theo cách cũ. Các đơn này sẽ được tính vào báo cáo.</>, onConfirm: () => adopt.mutate() })}>Chuyển thành đơn mẫu</Button>}</Notice>}
         <ErrorBox error={report.error ?? list.error ?? status.error ?? adopt.error} onRetry={() => { void report.refetch(); void list.refetch() }} />
-        <ReportFilterBar f={filters} onChange={(f) => { setFilters(f); setPage(1) }} data={d} />
+        <ReportFilterBar f={filters} onChange={setFilters} data={d} />
         {report.isLoading && <Spinner />}
         {d && (
           <>
@@ -87,18 +86,20 @@ export default function Samples() {
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{COLUMNS.map(([k, label]) => <label key={k} className="flex items-center gap-1.5"><input type="checkbox" checked={columns.has(k)} onChange={() => setColumns((s) => { const n = new Set(s); if (!n.has(k)) n.add(k); else if (n.size > 1) n.delete(k); return n })} />{label}</label>)}<Button size="sm" variant="ghost" onClick={() => setColumns(new Set(DEFAULT_COLUMNS))}>Mặc định</Button></div>
                   </details>
                   {rows.length === 0 ? <div className="p-4"><Empty>{d.total_samples ? 'Không có đơn khớp bộ lọc.' : 'Chưa có đơn mẫu.'}</Empty></div> : (
-                    <Table head={[...shown.map(([, label, , right]) => ({ label, right })), ...(canWrite ? [{ label: 'Thao tác', right: true }] : [])]}>
-                      {rows.slice((current - 1) * 50, current * 50).map((s) => (
+                    <Table paginate unit="đơn" resetKey={JSON.stringify(filters)} head={[...shown.map(([, label, , right]) => ({ label, right })), ...(canWrite ? [{ label: 'Thao tác', right: true }] : [])]}>
+                      {rows.map((s) => (
                         <tr key={s.id} className={s.status === 'Đã hủy' ? 'opacity-60' : ''}>
                           {shown.map(([k, , render, right]) => <Td key={k} right={right}>{k !== 'status' ? render(s) : canWrite ? (
-                            <select className="!w-auto min-w-[10rem]" aria-label={`Trạng thái ${s.code}`} value={s.status} disabled={status.isPending} onChange={(e) => status.mutate({ s, to: e.target.value })}>{SAMPLE_STATUSES.map((x) => <option key={x}>{x}</option>)}</select>
+                            <select className="!w-auto min-w-[10rem]" aria-label={`Trạng thái ${s.code}`} value={s.status} disabled={status.isPending} onChange={(e) => { const to = e.target.value; if (to !== 'Đã hủy') status.mutate({ s, to }); else ask({ title: `Hủy đơn mẫu ${s.code}?`, confirmLabel: 'Hủy đơn mẫu', variant: 'danger', body: 'Đơn chuyển sang Đã hủy và không còn tính vào chi phí gửi mẫu.', onConfirm: () => status.mutate({ s, to }) }) }}>{SAMPLE_STATUSES.map((x) => <option key={x}>{x}</option>)}</select>
                           ) : <Badge tone={sampleTone(s.status)}>{s.status}</Badge>}</Td>)}
-                          {canWrite && <Td right><span className="inline-flex gap-1"><Button size="sm" variant="ghost" aria-label={`Sửa ${s.code}`} onClick={() => setForm({ sample: s })}><Pencil className="h-3.5 w-3.5" /></Button><Button size="sm" variant="ghost" aria-label={`Lưu trữ ${s.code}`} onClick={() => { remove.reset(); setArchive(s) }}><Trash2 className="h-3.5 w-3.5 text-rose-600" /></Button></span></Td>}
+                          {canWrite && <Td right><ActionMenu label={`Thao tác với đơn mẫu ${s.code}`} actions={[
+                            { label: 'Sửa đơn mẫu', icon: Pencil, onSelect: () => setForm({ sample: s }) },
+                            { label: 'Lưu trữ', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setArchive(s) } },
+                          ]} /></Td>}
                         </tr>
                       ))}
                     </Table>
                   )}
-                  <Pager page={current} pages={pages} onChange={setPage} total={`${rows.length} đơn · 50 dòng / trang`} />
                 </>
               )}
             </Card>
@@ -111,6 +112,7 @@ export default function Samples() {
       {archive && <ConfirmModal title="Lưu trữ đơn mẫu" confirmLabel="Lưu trữ" variant="danger" loading={remove.isPending} error={remove.error} onClose={() => setArchive(null)} onConfirm={() => remove.mutate(archive)}>
         Đơn mẫu <strong>{archive.code}</strong> sẽ ẩn khỏi mọi danh sách và báo cáo (lịch sử vẫn giữ). Đơn nội bộ do đơn mẫu tạo mà còn Nháp sẽ bị hủy; nếu hàng đã xuất, hãy chuyển sang "Đã hủy" trước. Đơn gắn từ Đơn hàng chỉ được gỡ liên kết.
       </ConfirmModal>}
+      {askDialog}
     </>
   )
 }

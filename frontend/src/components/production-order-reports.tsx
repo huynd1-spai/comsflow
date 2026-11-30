@@ -5,7 +5,8 @@ import { get } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import { SIZES, STATUSES } from './production-model'
 import { Bars, ExportButtons } from './production-parts'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Spinner, Stat, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Spinner, Stat, Table, Td, Copyable } from './ui'
+import { useKept } from '../lib/kept'
 
 interface Source { id: string; code: string; supplier: string; status: string; delivery: string | null; overdue: boolean; quantities: Record<string, number>; pending: number }
 interface PendingRow { sku: string; color: string; quantities: Record<string, number>; pending: number; sources: Source[]; due: string | null; overdue: boolean }
@@ -16,7 +17,7 @@ interface Pending {
 const pct = (v: number) => `${v.toFixed(1).replace('.', ',')}%`
 
 export function PendingPanel({ onOpen }: { onOpen: (id: string) => void }) {
-  const [f, setF] = useState({ query: '', sku: '', size: '', status: '', include_drafts: false, include_paused: false })
+  const [f, setF] = useKept('PendingPanel.f', { query: '', sku: '', size: '', status: '', include_drafts: false, include_paused: false })
   const [sources, setSources] = useState<{ title: string; rows: Source[]; size: string } | null>(null)
   const [limit, setLimit] = useState(100)
   const query = { ...f, include_drafts: f.include_drafts ? true : undefined, include_paused: f.include_paused ? true : undefined }
@@ -64,7 +65,7 @@ export function PendingPanel({ onOpen }: { onOpen: (id: string) => void }) {
       <Modal open={!!sources} wide title={`Lệnh nguồn — ${sources?.title ?? ''}`} onClose={() => setSources(null)}>
         <Table head={[{ label: 'Lệnh' }, { label: 'Xưởng' }, { label: 'Nội bộ' }, ...(sources?.size ? [{ label: sources.size, right: true }] : SIZES.map((s) => ({ label: s, right: true }))), { label: 'Hẹn giao' }]}>
           {sources?.rows.map((s) => (
-            <tr key={s.id}><Td><button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => { setSources(null); onOpen(s.id) }}>{s.code}</button></Td><Td>{s.supplier}</Td><Td>{s.status}</Td>
+            <tr key={s.id}><Td><Copyable value={s.code} label="mã lệnh"><button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => { setSources(null); onOpen(s.id) }}>{s.code}</button></Copyable></Td><Td>{s.supplier}</Td><Td>{s.status}</Td>
               {(sources.size ? [sources.size] : [...SIZES]).map((z) => <Td key={z} right>{fmtNum(s.quantities[z])}</Td>)}<Td>{s.delivery ? fmtDate(s.delivery) : '—'}</Td></tr>
           ))}
         </Table>
@@ -81,7 +82,7 @@ interface Share {
 }
 
 export function ShareReport({ onOpen }: { onOpen: (id: string) => void }) {
-  const [f, setF] = useState({ date_from: '', date_to: '', order_id: '', supplier: '', sku: '', scope: 'pending', basis: 'pending', include_drafts: false, include_paused: false })
+  const [f, setF] = useKept('ShareReport.f', { date_from: '', date_to: '', order_id: '', supplier: '', sku: '', scope: 'pending', basis: 'pending', include_drafts: false, include_paused: false })
   const [open, setOpen] = useState<string | null>(null)
   const query = { ...f, include_drafts: f.include_drafts ? true : undefined, include_paused: f.include_paused ? true : undefined }
   const q = useQuery({ queryKey: ['production', 'share', f], queryFn: () => get<Share>('/production/reports/share', query), placeholderData: keepPreviousData })
@@ -130,7 +131,7 @@ export function ShareReport({ onOpen }: { onOpen: (id: string) => void }) {
                           </Table>
                           <div className="text-xs font-semibold uppercase text-ink-500">Các lệnh đang có {p.sku}</div>
                           <Table head={[{ label: 'Lệnh' }, { label: 'Xưởng' }, { label: 'Hẹn giao' }, { label: 'Đặt', right: true }, { label: 'Nhận', right: true }, { label: 'Còn chờ', right: true }, { label: 'Tỷ trọng mã trong lệnh', right: true }]}>
-                            {p.sources.map((s) => <tr key={s.id}><Td><button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => onOpen(s.id)}>{s.code}</button></Td><Td>{s.supplier}</Td><Td>{s.delivery ? fmtDate(s.delivery) : '—'} {s.overdue && <Badge tone="red">Quá hạn</Badge>}</Td><Td right>{fmtNum(s.placed)}</Td><Td right>{fmtNum(s.received)}</Td><Td right>{fmtNum(s.pending)}</Td><Td right>{pct(s.share_in_order)}</Td></tr>)}
+                            {p.sources.map((s) => <tr key={s.id}><Td><Copyable value={s.code} label="mã lệnh"><button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => onOpen(s.id)}>{s.code}</button></Copyable></Td><Td>{s.supplier}</Td><Td>{s.delivery ? fmtDate(s.delivery) : '—'} {s.overdue && <Badge tone="red">Quá hạn</Badge>}</Td><Td right>{fmtNum(s.placed)}</Td><Td right>{fmtNum(s.received)}</Td><Td right>{fmtNum(s.pending)}</Td><Td right>{pct(s.share_in_order)}</Td></tr>)}
                           </Table>
                         </td></tr>
                       )}

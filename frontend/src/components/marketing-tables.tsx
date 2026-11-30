@@ -6,7 +6,7 @@ import { fmtDate, fmtNum, fmtPct, fmtVnd } from '../lib/format'
 import { BOOKING_LIVE, type ContentItem, type Payment } from './marketing-model'
 import { PayModal } from './marketing-money-forms'
 import { ConfirmModal, StatusTag } from './marketing-ui'
-import { Badge, Button, Empty, Table, Td } from './ui'
+import { Badge, Button, Empty, Table, Td, ActionMenu } from './ui'
 
 const live = (s?: string) => !s || (BOOKING_LIVE as string[]).includes(s)
 
@@ -15,12 +15,12 @@ export function ContentTable({ items, canWrite, showBooking, onChanged, onEdit }
   { items: ContentItem[]; canWrite: boolean; showBooking?: boolean; onChanged: (msg: string) => void; onEdit: (c: ContentItem) => void }) {
   const [verifyTarget, setVerify] = useState<{ item: ContentItem; to: 'verified' | 'posted' } | null>(null)
   const [delTarget, setDel] = useState<ContentItem | null>(null)
-  const status = useMutation({
+  const status = useMutation({ meta: { success: 'Đã đổi trạng thái nội dung.' },
     mutationFn: ({ item, to }: { item: ContentItem; to: string }) => post<ContentItem>(`/marketing/content/${item.id}/status`, { status: to, version: item.version }),
     onSuccess: (_r, v) => { setVerify(null); onChanged(v.to === 'verified' ? 'Đã xác minh nội dung: hoa hồng được tính trên GMV này.' : 'Đã bỏ xác minh: hoa hồng của nội dung này không còn được tính.') },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) onChanged('') },
   })
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã xóa nội dung.' },
     mutationFn: (c: ContentItem) => del(`/marketing/content/${c.id}`),
     onSuccess: () => { setDel(null); onChanged('Đã xóa nội dung.') },
   })
@@ -31,7 +31,7 @@ export function ContentTable({ items, canWrite, showBooking, onChanged, onEdit }
   ]
   return (
     <>
-      <Table head={head}>
+      <Table paginate unit="nội dung" pageParam="p34" head={head}>
         {items.map((c) => (
           <tr key={c.id}>
             {showBooking && <Td><div className="font-medium">{c.koc_name}</div><div className="text-xs text-ink-500">{c.campaign_code}{c.handle ? ` · @${c.handle}` : ''}</div></Td>}
@@ -49,11 +49,13 @@ export function ContentTable({ items, canWrite, showBooking, onChanged, onEdit }
             <Td><StatusTag kind="content" value={c.status} /></Td>
             <Td right>
               {canWrite && live(c.booking_status) && (
-                <div className="flex justify-end gap-1">
+                <div className="flex items-center justify-end gap-1">
                   {c.status === 'posted' && <Button size="sm" variant="secondary" onClick={() => setVerify({ item: c, to: 'verified' })}><CheckCircle2 className="h-3.5 w-3.5" />Xác minh</Button>}
-                  {c.status === 'verified' && <Button size="sm" variant="ghost" onClick={() => setVerify({ item: c, to: 'posted' })}><Undo2 className="h-3.5 w-3.5" />Bỏ xác minh</Button>}
-                  {c.status !== 'verified' && <Button size="sm" variant="ghost" aria-label="Sửa nội dung" onClick={() => onEdit(c)}><Pencil className="h-3.5 w-3.5" /></Button>}
-                  {c.status !== 'verified' && <Button size="sm" variant="ghost" aria-label="Xóa nội dung" onClick={() => setDel(c)}><Trash2 className="h-3.5 w-3.5 text-rose-600" /></Button>}
+                  <ActionMenu label="Thao tác khác với nội dung" actions={[
+                    c.status === 'verified' && { label: 'Bỏ xác minh', icon: Undo2, onSelect: () => setVerify({ item: c, to: 'posted' }) },
+                    c.status !== 'verified' && { label: 'Sửa nội dung', icon: Pencil, onSelect: () => onEdit(c) },
+                    c.status !== 'verified' && { label: 'Xóa nội dung', icon: Trash2, danger: true, onSelect: () => setDel(c) },
+                  ]} />
                 </div>
               )}
             </Td>
@@ -84,11 +86,11 @@ export function PaymentTable({ items, canWrite, showKoc, onChanged, onEdit }:
   const [payTarget, setPay] = useState<Payment | null>(null)
   const [cancelTarget, setCancel] = useState<Payment | null>(null)
   const [reverseTarget, setReverse] = useState<Payment | null>(null)
-  const cancel = useMutation({
+  const cancel = useMutation({ meta: { success: 'Đã hủy khoản thanh toán.' },
     mutationFn: (p: Payment) => post<Payment>(`/marketing/payments/${p.id}/cancel`, { version: p.version }),
     onSuccess: () => { setCancel(null); onChanged('Đã hủy khoản chờ trả (vẫn còn trong lịch sử).') },
   })
-  const reverse = useMutation({
+  const reverse = useMutation({ meta: { success: 'Đã đảo khoản thanh toán.' },
     mutationFn: (p: Payment) => post<Payment>(`/marketing/payments/${p.id}/reverse`, {}),
     onSuccess: () => { setReverse(null); onChanged('Đã ghi nhận khoản hoàn lại đảo khoản đã trả.') },
   })
@@ -99,11 +101,11 @@ export function PaymentTable({ items, canWrite, showKoc, onChanged, onEdit }:
   ]
   return (
     <>
-      <Table head={head}>
+      <Table paginate unit="khoản" pageParam="p102" head={head}>
         {items.map((p) => {
           const refund = p.kind === 'refund'
           return (
-            <tr key={p.id} className={p.status === 'cancelled' ? 'text-ink-300' : ''}>
+            <tr key={p.id} className={p.status === 'cancelled' ? 'text-ink-500' : ''}>
               <Td className={p.overdue ? 'font-medium text-rose-700' : ''}>{fmtDate(p.due_date)}</Td>
               <Td>{fmtDate(p.paid_date)}</Td>
               {showKoc && <Td><div className="font-medium">{p.koc_name}</div><div className="text-xs text-ink-500">{p.campaign_code}</div></Td>}
@@ -114,11 +116,13 @@ export function PaymentTable({ items, canWrite, showKoc, onChanged, onEdit }:
               <Td right>
                 {canWrite && live(p.booking_status) && (
                   <div className="flex justify-end gap-1">
-                    {p.status === 'pending' && <Button size="sm" onClick={() => setPay(p)}><Wallet className="h-3.5 w-3.5" />Đã trả</Button>}
-                    {p.status === 'pending' && <Button size="sm" variant="ghost" aria-label="Sửa khoản" onClick={() => onEdit(p)}><Pencil className="h-3.5 w-3.5" /></Button>}
-                    {p.status === 'pending' && <Button size="sm" variant="ghost" aria-label="Hủy khoản" onClick={() => setCancel(p)}><Ban className="h-3.5 w-3.5 text-rose-600" /></Button>}
-                    {p.status === 'paid' && !refund && <Button size="sm" variant="secondary" onClick={() => setReverse(p)}><RotateCcw className="h-3.5 w-3.5" />Hoàn lại</Button>}
-                  </div>
+                      {p.status === 'pending' && <Button size="sm" onClick={() => setPay(p)}><Wallet className="h-3.5 w-3.5" />Đã trả</Button>}
+                      <ActionMenu label="Thao tác khác với khoản thanh toán" actions={[
+                        p.status === 'pending' && { label: 'Sửa khoản', icon: Pencil, onSelect: () => onEdit(p) },
+                        p.status === 'pending' && { label: 'Hủy khoản', icon: Ban, danger: true, onSelect: () => setCancel(p) },
+                        p.status === 'paid' && !refund && { label: 'Hoàn lại', icon: RotateCcw, danger: true, onSelect: () => setReverse(p) },
+                      ]} />
+                    </div>
                 )}
               </Td>
             </tr>

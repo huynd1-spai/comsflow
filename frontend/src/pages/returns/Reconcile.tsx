@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Link2, RefreshCw, UserPlus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, toastResult, Pagination, Copyable } from '../../components/ui'
 import { CaseTable, OfficeOnly, useReturnCarriers, useReturnMembers, useReturnWarehouses, useReturnsAccess } from '../../components/returns-parts'
 import {
   MATCH_NAME, SOURCE_NAME, channelLabel, downloadFile, fmtDateTime, type CaseBrief, type CasesPage, type Receipt,
@@ -10,6 +10,8 @@ import {
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
+import { useKept } from '../../lib/kept'
+import { usePageSize } from '../../lib/prefs'
 
 const TABS = [['check', 'Chưa nhận – cần kiểm tra'], ['ledger', 'Sổ nhận thực tế'], ['differences', 'Chênh lệch & đơn chưa có hồ sơ']] as const
 type Tab = (typeof TABS)[number][0]
@@ -43,11 +45,11 @@ function NeedsCheck() {
   const { canManage } = useReturnsAccess()
   const carriers = useReturnCarriers()
   const members = useReturnMembers()
-  const [carrier, setCarrier] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [dateType, setDateType] = useState('requested')
-  const [order, setOrder] = useState('oldest')
+  const [carrier, setCarrier] = useKept('NeedsCheck.carrier', '')
+  const [from, setFrom] = useKept('NeedsCheck.from', '')
+  const [to, setTo] = useKept('NeedsCheck.to', '')
+  const [dateType, setDateType] = useKept('NeedsCheck.dateType', 'requested')
+  const [order, setOrder] = useKept('NeedsCheck.order', 'oldest')
   const [picked, setPicked] = useState<Record<string, CaseBrief>>({})
   const [assigning, setAssigning] = useState(false)
   const [assignee, setAssignee] = useState('')
@@ -59,7 +61,7 @@ function NeedsCheck() {
     queryFn: () => get<CasesPage>('/returns/cases', { ...filters, state: 'needs_check', order, limit: 200 }),
   })
   const chosen = Object.values(picked)
-  const assign = useMutation({
+  const assign = useMutation({ meta: { success: 'Đã gán kiện hoàn vào hồ sơ.' },
     mutationFn: () => post<{ updated: number }>('/returns/assign', { items: chosen.map((c) => ({ id: c.id, version: c.version })), assigned_to: assignee || null, reason }),
     onSuccess: () => { setAssigning(false); setPicked({}); setReason(''); void qc.invalidateQueries({ queryKey: ['returns'] }) },
   })
@@ -71,7 +73,7 @@ function NeedsCheck() {
   })
   const clear = () => setPicked({})
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <Card>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Hãng vận chuyển" className="w-full sm:w-52"><select value={carrier} onChange={(e) => { setCarrier(e.target.value); clear() }}><option value="">Tất cả</option>{(carriers.data ?? []).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}</select></Field>
@@ -116,11 +118,15 @@ function Ledger() {
   const navigate = useNavigate()
   const { canManage } = useReturnsAccess()
   const warehouses = useReturnWarehouses()
-  const [state, setState] = useState('waiting')
-  const [q, setQ] = useState('')
+  const [state, setState] = useKept('Ledger.state', 'waiting')
+  const [q, setQ] = useKept('Ledger.q', '')
   const [linking, setLinking] = useState<Receipt | null>(null)
-  const [info, setInfo] = useState('')
-  const list = useQuery({ queryKey: ['returns', 'receipts', state, q], queryFn: () => get<{ total: number; items: Receipt[] }>('/returns/receipts', { match_state: state, q, limit: 200 }) })
+  const setInfo = toastResult
+  const [pageSize, setPageSize] = usePageSize()
+  const [page, setPage] = useKept('Ledger.page', 1)
+  const list = useQuery({ queryKey: ['returns', 'receipts', state, q, page, pageSize], queryFn: () => get<{ total: number; items: Receipt[] }>('/returns/receipts', { match_state: state, q, limit: pageSize, offset: (page - 1) * pageSize }), placeholderData: (prev) => prev })
+  const total = list.data?.total
+  useEffect(() => { if (total !== undefined && page > 1 && (page - 1) * pageSize >= total) setPage(1) }, [total, page, pageSize, setPage])
   const rematch = useMutation({
     mutationFn: () => post<{ matched: number; ambiguous: number; checked: number }>('/returns/receipts/reconcile'),
     onSuccess: (r) => { setInfo(`Đã kiểm ${fmtNum(r.checked)} bản ghi: ghép được ${fmtNum(r.matched)}, cần xác minh ${fmtNum(r.ambiguous)}.`); void qc.invalidateQueries({ queryKey: ['returns'] }) },
@@ -130,23 +136,22 @@ function Ledger() {
     <Card padded={false} title={`Sổ nhận thực tế (${fmtNum(list.data?.total ?? 0)})`}
       actions={(
         <>
-          <input className="!w-44" aria-label="Tìm mã trong sổ" placeholder="Tìm mã…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className="!w-auto" aria-label="Trạng thái đối chiếu" value={state} onChange={(e) => setState(e.target.value)}><option value="waiting">Chờ đối chiếu</option><option value="">Tất cả</option><option value="matched">Đã ghép</option><option value="unmatched">Chưa có nguồn</option><option value="ambiguous">Cần xác minh</option></select>
+          <input className="!w-44" aria-label="Tìm mã trong sổ" placeholder="Tìm mã…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} />
+          <select className="!w-auto" aria-label="Trạng thái đối chiếu" value={state} onChange={(e) => { setState(e.target.value); setPage(1) }}><option value="waiting">Chờ đối chiếu</option><option value="">Tất cả</option><option value="matched">Đã ghép</option><option value="unmatched">Chưa có nguồn</option><option value="ambiguous">Cần xác minh</option></select>
           {canManage && <Button size="sm" variant="secondary" loading={rematch.isPending} onClick={() => rematch.mutate()}><RefreshCw className="h-4 w-4" />Đối chiếu lại</Button>}
         </>
       )}>
       <div className="space-y-3 p-4">
         <p className="text-sm text-ink-500">Mỗi dòng là bằng chứng một kiện đã về kho (quét tại trạm hoặc file kho đã nhận). Bản ghi tự ghép khi đúng mã, đúng kho và chỉ khớp một hồ sơ; không ghép theo tên, ngày hay giá trị.</p>
-        {info && <Notice tone="success">{info}</Notice>}
         <ErrorBox error={list.error ?? rematch.error} />
         {list.isLoading && <Spinner />}
         {list.data && list.data.items.length === 0 && <Empty>Không có bản ghi nào.</Empty>}
         {list.data && list.data.items.length > 0 && (
           <Table head={[{ label: 'Nhận lúc' }, { label: 'Mã vận đơn / mã đơn' }, { label: 'Kho' }, { label: 'Người nhận' }, { label: 'ĐVVC / người giao' }, { label: 'Nguồn' }, { label: 'SKU nhận' }, { label: 'Đối chiếu' }, { label: '' }]}>
             {list.data.items.map((r) => (
-              <tr key={r.id} className={r.active ? '' : 'text-ink-300'}>
+              <tr key={r.id} className={r.active ? '' : 'text-ink-500'}>
                 <Td className="num whitespace-nowrap">{fmtDateTime(r.received_at)}</Td>
-                <Td><div className="font-mono">{r.tracking_code || '—'}</div><div className="text-xs text-ink-500">{r.order_code}{r.shop ? ` · ${r.shop}` : ''}</div></Td>
+                <Td><div className="font-mono"><Copyable value={r.tracking_code} label="mã vận đơn">{r.tracking_code || '—'}</Copyable></div><div className="text-xs text-ink-500">{r.order_code}{r.shop ? ` · ${r.shop}` : ''}</div></Td>
                 <Td>{warehouseName(r.warehouse_id)}</Td>
                 <Td>{r.employee_source || r.by}</Td>
                 <Td>{[r.carrier_name, r.courier_name].filter(Boolean).join(' · ') || '—'}</Td>
@@ -162,6 +167,7 @@ function Ledger() {
           </Table>
         )}
       </div>
+      {(list.data?.total ?? 0) > 0 && <Pagination page={page} pageSize={pageSize} total={list.data!.total} unit="bản ghi" busy={list.isFetching} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1) }} />}
       {linking && <LinkDialog receipt={linking} onClose={() => setLinking(null)} onDone={() => { setLinking(null); void qc.invalidateQueries({ queryKey: ['returns'] }) }} />}
     </Card>
   )
@@ -176,7 +182,7 @@ function LinkDialog({ receipt, onClose, onDone }: { receipt: Receipt; onClose: (
   const chosen = found.data?.items.find((c) => c.id === caseId)
   const detail = useQuery({ queryKey: ['returns', 'case', caseId], queryFn: () => get<{ parcels: { id: string; tracking_code: string; active: boolean }[] }>(`/returns/cases/${caseId}`), enabled: !!caseId })
   const parcels = (detail.data?.parcels ?? []).filter((p) => p.active && (!receipt.tracking_code || p.tracking_code === receipt.tracking_code))
-  const verify = useMutation({
+  const verify = useMutation({ meta: { success: 'Đã xác nhận kết quả kiểm đếm.' },
     mutationFn: () => post(`/returns/receipts/${receipt.id}/verify`, { version: receipt.version, case_id: caseId, parcel_id: parcelId || parcels[0]?.id || null, reason }),
     onSuccess: onDone,
   })
@@ -228,7 +234,7 @@ function Differences() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && (
         <>
-          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Tỷ lệ đã nhận (hồ sơ cần hàng về)" value={d.summary.receive_rate == null ? '—' : fmtPct(d.summary.receive_rate)} sub={`${fmtNum(d.summary.received_cases)} / ${fmtNum(d.summary.required_cases)} trong kỳ`} />
             <Stat label="Chưa nhận – cần kiểm tra" value={fmtNum(d.summary.needs_check)} sub={`${fmtNum(d.summary.overdue)} quá ngày dự kiến`} tone={d.summary.needs_check ? 'bad' : 'neutral'} />
             <Stat label="Bản ghi nhận chờ đối chiếu" value={fmtNum(d.summary.waiting_receipts)} sub={`${fmtNum(d.summary.shared_codes)} mã dùng chung nhiều hồ sơ`} />
@@ -239,7 +245,7 @@ function Differences() {
             <Card title={`Đơn hoàn ở module Đơn hàng chưa có hồ sơ (${fmtNum(d.summary.orders_without_case)})`} padded={false}>
               <div className="p-4">{d.orders_without_case.length === 0 ? <Empty>Mọi đơn hoàn đều đã có hồ sơ.</Empty> : (
                 <Table head={[{ label: 'Kênh' }, { label: 'Mã đơn' }, { label: 'Ngày' }, { label: 'SL', right: true }]}>
-                  {d.orders_without_case.map((o) => <tr key={`${o.channel}-${o.order_number}`}><Td>{channelLabel(o.channel)}</Td><Td className="font-mono">{o.order_number}</Td><Td>{fmtDate(o.date)}</Td><Td right>{fmtNum(o.qty)}</Td></tr>)}
+                  {d.orders_without_case.map((o) => <tr key={`${o.channel}-${o.order_number}`}><Td>{channelLabel(o.channel)}</Td><Td className="font-mono"><Copyable value={o.order_number} label="mã đơn">{o.order_number}</Copyable></Td><Td>{fmtDate(o.date)}</Td><Td right>{fmtNum(o.qty)}</Td></tr>)}
                 </Table>
               )}</div>
             </Card>

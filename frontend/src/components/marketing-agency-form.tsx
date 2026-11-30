@@ -9,7 +9,7 @@ export function AgencyProfileModal({ agency, onClose, onSaved }: { agency: Agenc
   const id = useId()
   const [f, setF] = useState({ contact_name: agency.contact_name, owner_name: agency.owner_name, coop_status: agency.coop_status || 'Đang hợp tác', fee: agency.reference_fee == null ? '' : String(agency.reference_fee), contract: agency.contract })
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu hồ sơ agency.' },
     mutationFn: () => put(`/marketing/agencies/${agency.id}/profile`, { contact_name: f.contact_name, owner_name: f.owner_name, coop_status: f.coop_status, reference_fee: f.fee === '' ? null : Number(f.fee), contract: f.contract, version: agency.profile_version }),
     onSuccess: onSaved,
   })

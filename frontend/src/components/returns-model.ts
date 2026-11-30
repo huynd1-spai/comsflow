@@ -1,3 +1,4 @@
+import { fmtStamp } from '../lib/format'
 import { ApiError, session } from '../lib/api'
 
 export type Disposition = 'pending' | 'restock' | 'repair' | 'scrap' | 'supplier' | 'claim'
@@ -82,11 +83,7 @@ export function errText(e: unknown): string {
   return e instanceof Error ? e.message : 'Có lỗi xảy ra.'
 }
 
-export const fmtDateTime = (iso: string | null | undefined): string => {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
-}
+export const fmtDateTime = fmtStamp
 
 /** Protected files need the session headers, so they are fetched and then handed to the browser as a download. */
 export async function downloadFile(path: string, filename: string, query: Record<string, string | undefined> = {}): Promise<void> {

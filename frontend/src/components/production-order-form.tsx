@@ -9,7 +9,7 @@ import {
   GOODS_TYPES, PRIORITIES, SIZES, STATUSES, type ForecastTable, type Order, type Priority, type QuickLine, type Size,
 } from './production-model'
 import { ProductThumb, useLookups } from './production-parts'
-import { Button, ErrorBox, Field, Modal, Notice } from './ui'
+import { Button, ErrorBox, Field, Modal, Notice, problemOf } from './ui'
 
 interface Cell { lineId: number | null; variantId: number | null; qty: string; received: number; ordered: number; cost: number | null }
 interface Group { key: string; sku: string; color: string; priority: Priority; goods: string; cells: Partial<Record<Size, Cell>> }
@@ -150,10 +150,10 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
       <form id="po-form" onSubmit={submit} className="space-y-4" noValidate>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
-          <Field label="Ngày giờ lập lệnh (giờ Việt Nam)"><input type="datetime-local" value={orderedAt} onChange={(e) => setOrderedAt(e.target.value)} /></Field>
-          <Field label="Nhà xưởng" hint="Gõ tên mới sẽ tạo đối tác loại NCC khi lưu."><input list="po-suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={200} /></Field>
+          <Field error={problemOf(errors, 'ngày giờ lập lệnh')} label="Ngày giờ lập lệnh (giờ Việt Nam)"><input type="datetime-local" value={orderedAt} onChange={(e) => setOrderedAt(e.target.value)} /></Field>
+          <Field error={problemOf(errors, 'Nhập nhà xưởng')} label="Nhà xưởng" hint="Gõ tên mới sẽ tạo đối tác loại NCC khi lưu."><input list="po-suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={200} /></Field>
           <Field label="Ngày yêu cầu giao"><input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
-          <Field label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
+          <Field error={problemOf(errors, 'người đặt lệnh')} label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
           <Field label="Trạng thái nội bộ" hint={statusLocked ? 'Lưu nháp trước; sau đó dùng "Xác nhận sản xuất" (cần mẫu chốt cho từng dòng).' : undefined}>
             <select value={status} disabled={statusLocked} onChange={(e) => setStatus(e.target.value)}>{STATUSES.filter((s) => !order?.confirmation || s !== 'Nháp').map((s) => <option key={s}>{s}</option>)}</select></Field>
         </div>
@@ -178,7 +178,8 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
                       <option value="">Chưa chọn</option>{g.goods === '__mixed__' && <option value="__mixed__">Khác nhau theo size</option>}{GOODS_TYPES.map((t) => <option key={t}>{t}</option>)}</select></td>
                     {SIZES.map((s) => (
                       <td key={s} className="px-1 py-1 align-top">
-                        <input disabled={frozen} inputMode="numeric" className="num !w-16 text-right" aria-label={`${g.sku} ${g.color} ${s}`} value={g.cells[s]?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
+                        <input disabled={frozen} inputMode="numeric" className="num !w-16 text-right" aria-invalid={problemOf(errors, `${g.sku} ${g.color} ${s}:`) ? true : undefined} title={problemOf(errors, `${g.sku} ${g.color} ${s}:`)} aria-label={`${g.sku} ${g.color} ${s}`} value={g.cells[s]?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
+                        {problemOf(errors, `${g.sku} ${g.color} ${s}:`) && <div role="alert" className="mt-0.5 max-w-28 text-[11px] font-medium text-danger">{problemOf(errors, `${g.sku} ${g.color} ${s}:`)!.split(': ').slice(1).join(': ')}</div>}
                         {!!g.cells[s]?.received && <div className="text-[11px] text-ink-500">đã nhận {fmtNum(g.cells[s]!.received)}</div>}
                         {showCost && !!(Number(g.cells[s]?.qty) || 0) && <input disabled={frozen} inputMode="numeric" className="num mt-1 !w-16 text-right text-xs" placeholder="đơn giá" aria-label={`Đơn giá ${g.sku} ${g.color} ${s}`} value={g.cells[s]?.cost ?? ''}
                           onChange={(e) => patchGroup(g.key, { cells: { ...g.cells, [s]: { ...g.cells[s]!, cost: e.target.value.trim() === '' ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) } } })} />}
@@ -213,7 +214,7 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
         </fieldset>
 
         <Field label="Ghi chú gửi xưởng"><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={3000} /></Field>
-        {order && <Field label="Lý do chỉnh sửa (bắt buộc)"><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={450} /></Field>}
+        {order && <Field error={problemOf(errors, 'lý do chỉnh sửa')} label="Lý do chỉnh sửa (bắt buộc)"><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={450} /></Field>}
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <label className="flex items-center gap-2 text-ink-500"><input type="checkbox" checked={showCost} onChange={(e) => setShowCost(e.target.checked)} />Nhập đơn giá (tùy chọn)</label>
           {showCost && value > 0 && <span>Giá trị theo đơn giá đã nhập: <b className="num">{fmtVnd(value)}</b></span>}

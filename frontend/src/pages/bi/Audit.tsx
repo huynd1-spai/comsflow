@@ -1,28 +1,32 @@
 import { useQuery } from '@tanstack/react-query'
 import { Download, Search } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Pagination } from '../../components/ui'
 import { downloadFile, fmtDateTime, type AuditFacets, type AuditPage, type AuditRow } from '../../components/bi-model'
 import { useAuth } from '../../context/AuthContext'
 import { get } from '../../lib/api'
 import { fmtNum } from '../../lib/format'
+import { useUrlPage } from '../../lib/listState'
+import { usePageSize } from '../../lib/prefs'
+import { useKept } from '../../lib/kept'
 
-const PAGE = 50
 interface Filters { user_id: string; action: string; entity: string; date_from: string; date_to: string; q: string }
 const EMPTY: Filters = { user_id: '', action: '', entity: '', date_from: '', date_to: '', q: '' }
 
 export default function BiAudit() {
   const { workspace } = useAuth()
   const allowed = !!workspace?.can.modules.bi.write
-  const [draft, setDraft] = useState<Filters>(EMPTY)
-  const [applied, setApplied] = useState<Filters>(EMPTY)
-  const [offset, setOffset] = useState(0)
+  const [applied, setApplied] = useKept<Filters>('BiAudit.applied', EMPTY)
+  const [draft, setDraft] = useState<Filters>(applied)
+  const [pageSize, setPageSize] = usePageSize()
+  const [page, setPage] = useUrlPage(`${JSON.stringify(applied)}|${pageSize}`)
+  const offset = (page - 1) * pageSize
   const [detail, setDetail] = useState<AuditRow | null>(null)
   const [exportError, setExportError] = useState<unknown>(null)
   const [exporting, setExporting] = useState(false)
 
   const facets = useQuery({ queryKey: ['bi', 'audit-facets'], queryFn: () => get<AuditFacets>('/bi/audit/facets'), enabled: allowed })
-  const q = useQuery({ queryKey: ['bi', 'audit', applied, offset], queryFn: () => get<AuditPage>('/bi/audit', { ...applied, limit: PAGE, offset }), enabled: allowed, placeholderData: (p) => p })
+  const q = useQuery({ queryKey: ['bi', 'audit', applied, offset, pageSize], queryFn: () => get<AuditPage>('/bi/audit', { ...applied, limit: pageSize, offset }), enabled: allowed, placeholderData: (p) => p })
 
   if (!allowed) return (
     <>
@@ -30,8 +34,8 @@ export default function BiAudit() {
       <Notice tone="warning">Audit log chỉ dành cho Owner và Admin của workspace.</Notice>
     </>
   )
-  const apply = (e: React.FormEvent) => { e.preventDefault(); setOffset(0); setApplied(draft) }
-  const reset = () => { setDraft(EMPTY); setApplied(EMPTY); setOffset(0) }
+  const apply = (e: React.FormEvent) => { e.preventDefault(); setApplied(draft) }
+  const reset = () => { setDraft(EMPTY); setApplied(EMPTY); }
   const exportCsv = async () => {
     setExporting(true); setExportError(null)
     try { await downloadFile('/bi/audit/export', applied as unknown as Record<string, string>, 'audit-log.csv') } catch (e) { setExportError(e) } finally { setExporting(false) }
@@ -41,7 +45,7 @@ export default function BiAudit() {
   return (
     <>
       <PageHeader title="Audit log" subtitle="Nhật ký thao tác của người dùng trong ERP (chỉ đọc)." actions={<Button variant="secondary" loading={exporting} onClick={exportCsv}><Download className="h-4 w-4" />Xuất CSV theo bộ lọc</Button>} />
-      <div className="space-y-5">
+      <div className="space-y-6">
         <Notice tone="warning">{q.data?.notice ?? 'Nhật ký ở mức ứng dụng, không phải bằng chứng chống sửa đổi.'} Ngày lọc tính theo giờ Việt Nam (UTC+7).</Notice>
 
         <form onSubmit={apply} className="grid gap-3 rounded-xl border border-ink-100 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4" aria-label="Bộ lọc audit log">
@@ -87,13 +91,7 @@ export default function BiAudit() {
                 ))}
               </Table>
             )}
-            <div className="flex items-center justify-between border-t border-ink-100 px-4 py-3 text-sm text-ink-500">
-              <span>{total ? `${offset + 1}–${Math.min(offset + PAGE, total)} / ${fmtNum(total)}` : '0'}</span>
-              <span className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Trước</Button>
-                <Button size="sm" variant="secondary" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>Sau</Button>
-              </span>
-            </div>
+            {total > 0 && <Pagination page={page} pageSize={pageSize} total={total} unit="sự kiện" busy={q.isFetching} onPage={setPage} onPageSize={setPageSize} />}
           </Card>
         )}
       </div>

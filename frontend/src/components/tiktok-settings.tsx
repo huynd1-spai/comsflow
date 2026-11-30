@@ -66,7 +66,7 @@ function Editor({ initial }: { initial: TiktokSettings }) {
         </Field>
         <Field label="Cách tính thuế TNDN tăng thêm" hint="Nếu không trừ, thuế tăng thêm vẫn được thể hiện ở dòng “LN dự phòng thuế”.">
           <select value={f.taxTreatment} onChange={(e) => set('taxTreatment', e.target.value)}>
-            <option value="settlement">Không trừ vào lợi nhuận (chỉ hiển thị dự phòng)</option><option value="reserve">Trừ vào lợi nhuận</option>
+            <option value="settlement">Không trừ, chỉ hiển thị</option><option value="reserve">Trừ vào lợi nhuận</option>
           </select>
         </Field>
       </div>

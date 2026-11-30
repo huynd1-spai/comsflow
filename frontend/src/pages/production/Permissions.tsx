@@ -15,7 +15,7 @@ export default function ProductionPermissions() {
   return (
     <>
       <PageHeader title="Phân quyền Sản xuất" subtitle="Một người có thể kiêm nhiều quyền. Người mới nhận mặc định theo vai trò workspace; quyền QC phải được cấp riêng." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.isLoading && <Spinner />}
         {d && (
@@ -43,7 +43,7 @@ function EditModal({ member, labels, onClose }: { member: Member; labels: Record
   const refresh = useRefresh()
   const [caps, setCaps] = useState(member.capabilities)
   const [reason, setReason] = useState('')
-  const save = useMutation({ mutationFn: (value: string[] | null) => put(`/production/permissions/${member.user_id}`, { version: member.version, capabilities: value, reason }), onSuccess: () => { refresh(); onClose() } })
+  const save = useMutation({ meta: { success: 'Đã lưu phân quyền sản xuất.' }, mutationFn: (value: string[] | null) => put(`/production/permissions/${member.user_id}`, { version: member.version, capabilities: value, reason }), onSuccess: () => { refresh(); onClose() } })
   const list = Object.entries(labels).filter(([k]) => k !== 'admin' || member.role === 'admin')
   return (
     <Modal open title={`Quyền của ${member.name}`} onClose={onClose}

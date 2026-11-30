@@ -7,7 +7,7 @@ export default function Imports() {
   return (
     <>
       <PageHeader title="Trung tâm dữ liệu" subtitle="Nhập file TikTok, Shopee, ADS, payout và sao kê. Mỗi lần nhập đều xem trước, kiểm tra trùng/chồng kỳ rồi mới ghi nhận." />
-      <div className="space-y-5">
+      <div className="space-y-6">
         <ImportWizard />
         <ImportCoverage />
         <ImportHistory />

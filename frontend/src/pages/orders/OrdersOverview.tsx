@@ -2,20 +2,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PackagePlus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td, Copyable } from '../../components/ui'
 import { OrderChannelBadge, OrderStatusBadge, channelName } from '../../components/orders-parts'
 import { STATUS_ORDER, type OrdersChannelSummary, type OrdersSummary } from '../../components/orders-model'
 import { useAuth } from '../../context/AuthContext'
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post } from '../../lib/api'
-import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { fmtDate, fmtNum, fmtVnd, fmtStamp } from '../../lib/format'
 import { SERIES } from '../../lib/chart'
 
-const fmtDateTime = (iso: string | null): string => {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN')
-}
+const fmtDateTime = fmtStamp
 
 export default function OrdersOverview() {
   const { from, to } = usePeriod()
@@ -46,7 +42,7 @@ export default function OrdersOverview() {
         actions={<Link to="/orders/list" className="inline-flex items-center rounded-lg border border-ink-100 bg-white px-3.5 py-2 text-sm font-medium text-ink-800 hover:bg-ink-50">Xem danh sách đơn</Link>}
       />
 
-      <div className="space-y-5">
+      <div className="space-y-6">
         <Notice tone="info">
           <strong>Chưa có kết nối API trực tiếp với TikTok Shop hay Shopee.</strong> Đơn của hai sàn được đồng bộ từ các file xuất đơn/quyết toán đã nhập ở{' '}
           {canFinance ? <Link to="/finance/imports" className="font-medium underline">Tài chính &gt; Trung tâm dữ liệu</Link> : <span className="font-medium">Tài chính &gt; Trung tâm dữ liệu</span>}.
@@ -58,10 +54,10 @@ export default function OrdersOverview() {
 
         {s && (
           <>
-            <section aria-label="Chỉ số tổng hợp" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Tổng số đơn" value={fmtNum(s.total_orders)} sub="Mọi trạng thái, 5 kênh" />
-              <Stat label="Tổng doanh thu" value={fmtVnd(s.total_revenue)} sub="Không gồm Nháp, Đã hủy, Hoàn/trả" />
-              <Stat label="Kênh có đơn" value={`${s.channels.filter((c) => c.orders > 0).length}/${s.channels.length}`} sub="Trong kỳ đang chọn" />
+            <section aria-label="Chỉ số tổng hợp" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <Stat label="Tổng số đơn" info="Số đơn có ngày nằm trong kỳ, gồm mọi trạng thái của cả 5 kênh." value={fmtNum(s.total_orders)} sub="Mọi trạng thái, 5 kênh" />
+              <Stat label="Tổng doanh thu" info="Doanh thu các đơn trong kỳ, đơn vị đồng. Không gồm đơn Nháp, Đã hủy, Hoàn/trả." value={fmtVnd(s.total_revenue)} sub="Không gồm Nháp, Đã hủy, Hoàn/trả" />
+              <Stat label="Kênh có đơn" info="Số kênh bán có ít nhất một đơn trong kỳ." value={`${s.channels.filter((c) => c.orders > 0).length}/${s.channels.length}`} sub="Trong kỳ đang chọn" />
               <Stat
                 label="Mã chưa có Master Data" value={fmtNum(s.unmapped_codes.length)}
                 tone={s.unmapped_codes.length ? 'bad' : 'good'} sub={s.unmapped_codes.length ? 'Cần bổ sung để tra giá vốn' : 'Mọi mã đã được khai báo'}
@@ -105,7 +101,7 @@ export default function OrdersOverview() {
                   <Table head={[{ label: 'Mã sản phẩm' }, { label: 'Số đơn', right: true }, { label: 'Kênh' }]}>
                     {s.unmapped_codes.map((u) => (
                       <tr key={u.code}>
-                        <Td className="font-medium">{u.code}</Td>
+                        <Td className="font-medium"><Copyable value={u.code} label="mã sản phẩm">{u.code}</Copyable></Td>
                         <Td right>{fmtNum(u.orders)}</Td>
                         <Td><div className="flex flex-wrap gap-1">{u.channels.map((ch) => <OrderChannelBadge key={ch} channel={ch} />)}</div></Td>
                       </tr>

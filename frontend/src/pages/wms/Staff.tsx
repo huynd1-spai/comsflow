@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Copyable, ActionMenu } from '../../components/ui'
 import { ScheduleGrid } from '../../components/wms-schedule'
 import { MutationError, OfficeOnly, useWmsAccess } from '../../components/wms-ui'
 import type { Member, Shift, Staff } from '../../components/wms-model'
 import { ApiError, del, get, post, put } from '../../lib/api'
+import { useKept } from '../../lib/kept'
 
 type Tab = 'schedule' | 'staff' | 'shifts'
 
@@ -15,7 +16,7 @@ export default function WmsStaff() {
 
 function StaffPage() {
   const { canManage } = useWmsAccess()
-  const [tab, setTab] = useState<Tab>('schedule')
+  const [tab, setTab] = useKept<Tab>('StaffPage.tab', 'schedule')
   const staff = useQuery({ queryKey: ['wms', 'staff'], queryFn: () => get<Staff[]>('/wms/staff') })
   const shifts = useQuery({ queryKey: ['wms', 'shifts'], queryFn: () => get<Shift[]>('/wms/shifts') })
   const tabBtn = (id: Tab, label: string) => (
@@ -53,7 +54,7 @@ function StaffTab({ rows, canManage }: { rows: Staff[]; canManage: boolean }) {
   const [form, setForm] = useState<{ row: Staff | null } | null>(null)
   const [removing, setRemoving] = useState<Staff | null>(null)
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms'] }) }
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã xóa nhân viên.' },
     mutationFn: (s: Staff) => del(`/wms/staff/${s.id}`),
     onSuccess: () => { setRemoving(null); refresh() },
   })
@@ -61,18 +62,20 @@ function StaffTab({ rows, canManage }: { rows: Staff[]; canManage: boolean }) {
     <Card title="Nhân viên kho" actions={canManage ? <Button size="sm" onClick={() => setForm({ row: null })}><Plus className="h-4 w-4" />Thêm nhân viên</Button> : undefined} padded={false}>
       <div className="p-4">
         {rows.length === 0 ? <Empty>Chưa có nhân viên. {canManage ? 'Thêm nhân viên và gắn tài khoản đăng nhập để ghi nhận người quét.' : ''}</Empty> : (
-          <Table head={[{ label: 'Mã' }, { label: 'Họ tên' }, { label: 'Điện thoại' }, { label: 'Tài khoản đăng nhập' }, { label: 'Trạng thái' }, ...(canManage ? [{ label: '' }] : [])]}>
+          <Table paginate unit="nhân viên" head={[{ label: 'Mã' }, { label: 'Họ tên' }, { label: 'Điện thoại' }, { label: 'Tài khoản đăng nhập' }, { label: 'Trạng thái' }, ...(canManage ? [{ label: '' }] : [])]}>
             {rows.map((s) => (
               <tr key={s.id}>
-                <Td className="font-mono">{s.code}</Td>
+                <Td className="font-mono"><Copyable value={s.code} label="mã nhân viên">{s.code}</Copyable></Td>
                 <Td className="font-medium">{s.name}</Td>
                 <Td>{s.phone || '—'}</Td>
                 <Td>{s.user_email ?? <span className="text-ink-500">Chưa gắn</span>}</Td>
                 <Td><StatusBadge s={s.status} /></Td>
                 {canManage && (
                   <Td className="whitespace-nowrap text-right">
-                    <button className="rounded p-1 text-ink-500 hover:bg-ink-100" aria-label={`Sửa ${s.name}`} onClick={() => setForm({ row: s })}><Pencil className="h-4 w-4" /></button>
-                    <button className="rounded p-1 text-rose-600 hover:bg-rose-50" aria-label={`Xóa ${s.name}`} onClick={() => { remove.reset(); setRemoving(s) }}><Trash2 className="h-4 w-4" /></button>
+                    <ActionMenu label={`Thao tác với ${s.name}`} actions={[
+                      { label: 'Sửa', icon: Pencil, onSelect: () => setForm({ row: s }) },
+                      { label: 'Xóa nhân viên', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setRemoving(s) } },
+                    ]} />
                   </Td>
                 )}
               </tr>
@@ -137,7 +140,7 @@ function ShiftsTab({ rows, canManage }: { rows: Shift[]; canManage: boolean }) {
   const [form, setForm] = useState<{ row: Shift | null } | null>(null)
   const [removing, setRemoving] = useState<Shift | null>(null)
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms'] }) }
-  const remove = useMutation({ mutationFn: (s: Shift) => del(`/wms/shifts/${s.id}`), onSuccess: () => { setRemoving(null); refresh() } })
+  const remove = useMutation({ meta: { success: 'Đã xóa ca làm việc.' }, mutationFn: (s: Shift) => del(`/wms/shifts/${s.id}`), onSuccess: () => { setRemoving(null); refresh() } })
   return (
     <Card title="Ca làm việc" actions={canManage ? <Button size="sm" onClick={() => setForm({ row: null })}><Plus className="h-4 w-4" />Thêm ca</Button> : undefined} padded={false}>
       <div className="p-4">
@@ -151,8 +154,10 @@ function ShiftsTab({ rows, canManage }: { rows: Shift[]; canManage: boolean }) {
                 <Td><StatusBadge s={s.status} /></Td>
                 {canManage && (
                   <Td className="whitespace-nowrap text-right">
-                    <button className="rounded p-1 text-ink-500 hover:bg-ink-100" aria-label={`Sửa ${s.name}`} onClick={() => setForm({ row: s })}><Pencil className="h-4 w-4" /></button>
-                    <button className="rounded p-1 text-rose-600 hover:bg-rose-50" aria-label={`Xóa ${s.name}`} onClick={() => { remove.reset(); setRemoving(s) }}><Trash2 className="h-4 w-4" /></button>
+                    <ActionMenu label={`Thao tác với ${s.name}`} actions={[
+                      { label: 'Sửa', icon: Pencil, onSelect: () => setForm({ row: s }) },
+                      { label: 'Xóa ca', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setRemoving(s) } },
+                    ]} />
                   </Td>
                 )}
               </tr>

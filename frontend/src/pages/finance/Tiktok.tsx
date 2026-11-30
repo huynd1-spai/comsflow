@@ -52,7 +52,7 @@ export default function Tiktok() {
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {r && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <Notice tone={r.quality.ready ? 'info' : 'warning'}>
             <b>Bản tạm tính</b> cho {fmtDate(r.from)} → {fmtDate(r.to)}. {r.quality.ready ? 'Đủ điều kiện dữ liệu theo kiểm tra tự động, nhưng vẫn là ước tính (tỷ lệ hoàn, thuế, ADS phân bổ).' : 'Chưa đủ điều kiện để coi là kết quả chốt: xem các cảnh báo bên dưới.'}
           </Notice>
@@ -82,7 +82,7 @@ export default function Tiktok() {
             <Empty>Chưa có dữ liệu TikTok trong kỳ này. <Link to="/finance/imports" className="font-medium text-brand-600 underline">Nhập file “Sẽ quyết toán”</Link> hoặc bù ngày thiếu bằng nhập tay bên dưới.</Empty>
           ) : (
             <>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <Stat label="GMV" value={fmtVnd(r.total.gmv)} sub={`${fmtNum(r.total.orders)} đơn · ${fmtNum(r.total.shirts)} áo`} />
                 <Stat label="Sẽ quyết toán" value={fmtVnd(r.total.settle)} sub={r.total.gmv ? `${fmtPct(r.total.settle / r.total.gmv)} GMV` : undefined} />
                 <Stat label="Giá vốn" value={fmtVnd(r.total.cogs)} sub={r.total.gmv ? `${fmtPct(r.total.cogs / r.total.gmv)} GMV` : undefined} />

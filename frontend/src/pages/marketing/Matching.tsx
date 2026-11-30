@@ -3,27 +3,28 @@ import { Link2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { KocPicker } from '../../components/marketing-koc-forms'
-import { Pager } from '../../components/marketing-report'
 import { batchLabel, type Batch } from '../../components/marketing-ref-model'
 import { ConfirmModal, Flash, ReadOnlyNote, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Pagination, Copyable } from '../../components/ui'
 import { del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
+import { usePageSize } from '../../lib/prefs'
 
 interface Unmatched { total: number; offset: number; items: { username: string; username_norm: string; gmv: number; orders: number; live_gmv: number; video_gmv: number }[]; batch: Batch | null; batches: Batch[] }
 interface Decision { id: string; username: string; shop_key: string; koc_id: string | null; koc_name: string | null; note: string; verified_at: string }
-const SIZE = 75
 
 export default function Matching() {
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const [batch, setBatch] = useState('')
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
-  const [page, setPage] = useState(1)
-  useEffect(() => { const t = window.setTimeout(() => { setQ(search.trim()); setPage(1) }, 300); return () => window.clearTimeout(t) }, [search])
-  const list = useQuery({ queryKey: ['marketing', 'unmatched', batch, q, page], queryFn: () => get<Unmatched>('/marketing/affiliate/unmatched', { batch_id: batch, q, offset: (page - 1) * SIZE, limit: SIZE }) })
+  const [batch, setBatch] = useKept('batch', '')
+  const [search, setSearch] = useKept('search', '')
+  const [q, setQ] = useState(() => search.trim())
+  const [pageSize, setPageSize] = usePageSize()
+  const [page, setPage] = useKept('page', 1)
+  useEffect(() => { const t = window.setTimeout(() => { if (search.trim() !== q) { setQ(search.trim()); setPage(1) } }, 300); return () => window.clearTimeout(t) }, [search, q, setPage])
+  const list = useQuery({ queryKey: ['marketing', 'unmatched', batch, q, page, pageSize], queryFn: () => get<Unmatched>('/marketing/affiliate/unmatched', { batch_id: batch, q, offset: (page - 1) * pageSize, limit: pageSize }) })
   const decisions = useQuery({ queryKey: ['marketing', 'decisions'], queryFn: () => get<Decision[]>('/marketing/affiliate/decisions') })
   const [link, setLink] = useState<string | null>(null)
   const [koc, setKoc] = useState('')
@@ -39,7 +40,7 @@ export default function Matching() {
   return (
     <>
       <PageHeader title="Đối soát tài khoản TikTok" subtitle="Liên kết tài khoản trong báo cáo Affiliate với hồ sơ KOC. Không tự coi mọi creator là KOC của mình." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <Notice tone="info">Hệ thống chỉ tự khớp khi username trùng chính xác một KOC (hồ sơ hoặc tài khoản phụ). Quyết định tay được ưu tiên.</Notice>
         <Flash items={flash.items} />
@@ -54,18 +55,18 @@ export default function Matching() {
             <>
               <Table head={[{ label: 'Username TikTok' }, { label: 'GMV', right: true }, { label: 'Đơn', right: true }, { label: 'GMV LIVE', right: true }, { label: 'GMV Video', right: true }, { label: 'Đối soát', right: true }]}>
                 {d.items.map((r) => (
-                  <tr key={r.username_norm}><Td>@{r.username_norm}</Td><Td right>{fmtNum(r.gmv)}</Td><Td right>{fmtNum(r.orders)}</Td><Td right>{fmtNum(r.live_gmv)}</Td><Td right>{fmtNum(r.video_gmv)}</Td>
+                  <tr key={r.username_norm}><Td><Copyable value={r.username_norm} label="username">@{r.username_norm}</Copyable></Td><Td right>{fmtNum(r.gmv)}</Td><Td right>{fmtNum(r.orders)}</Td><Td right>{fmtNum(r.live_gmv)}</Td><Td right>{fmtNum(r.video_gmv)}</Td>
                     <Td right>{canWrite && <span className="inline-flex gap-1"><Button size="sm" variant="secondary" onClick={() => { save.reset(); setKoc(''); setNote(''); setThisShop(false); setLink(r.username_norm) }}><Link2 className="h-3.5 w-3.5" />Liên kết KOC</Button><Button size="sm" variant="ghost" onClick={() => { setNote(''); setThisShop(false); save.mutate({ username: r.username_norm, koc_id: null }) }}>Không phải KOC của mình</Button></span>}</Td></tr>
                 ))}
               </Table>
-              <Pager page={page} pages={Math.max(1, Math.ceil(d.total / SIZE))} onChange={setPage} total={`${fmtNum(d.total)} tài khoản`} />
+              <Pagination page={page} pageSize={pageSize} total={d.total} unit="tài khoản" busy={list.isFetching} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1) }} />
             </>
           )}
         </Card>
         <Card title="Quyết định đối soát tay" padded={false}>
           <div className="px-4"><ErrorBox error={decisions.error ?? (link ? null : save.error)} /></div>
           {decisions.data?.length === 0 ? <div className="p-4"><Empty>Chưa có quyết định tay.</Empty></div> : (
-            <Table head={[{ label: 'Username' }, { label: 'KOC' }, { label: 'Phạm vi' }, { label: 'Ghi chú' }, { label: 'Ngày' }, { label: '' }]}>
+            <Table paginate unit="quyết định" pageParam="p69" head={[{ label: 'Username' }, { label: 'KOC' }, { label: 'Phạm vi' }, { label: 'Ghi chú' }, { label: 'Ngày' }, { label: '' }]}>
               {(decisions.data ?? []).map((x) => <tr key={x.id}><Td>@{x.username}</Td><Td>{x.koc_id ? <Link to={`/marketing/kocs/${x.koc_id}`} className="text-brand-700 underline">{x.koc_name}</Link> : 'Không phải KOC của mình'}</Td><Td>{x.shop_key === '*' ? 'Mọi gian hàng' : x.shop_key}</Td><Td>{x.note || '—'}</Td><Td>{fmtDate(x.verified_at)}</Td><Td right>{canWrite && <Button size="sm" variant="ghost" onClick={() => { remove.reset(); setDrop(x) }}>Bỏ</Button>}</Td></tr>)}
             </Table>
           )}

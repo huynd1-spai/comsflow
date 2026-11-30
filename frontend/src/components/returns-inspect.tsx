@@ -5,7 +5,7 @@ import { PackagePlus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, post, put } from '../lib/api'
 import { fmtNum } from '../lib/format'
-import { Badge, Button, ErrorBox, Field, Notice, Table, Td } from './ui'
+import { Badge, Button, ErrorBox, Field, Notice, Table, Td, toastResult, useConfirm } from './ui'
 import { newRequestId } from './wms-scanner'
 import { useReturnWarehouses, useReturnsConfig } from './returns-parts'
 import { fmtDateTime, labelOf, type Disposition, type ReturnCase } from './returns-model'
@@ -117,10 +117,11 @@ export function InspectionEditor({ c, onSaved, onConflict }: { c: ReturnCase; on
 }
 
 export function DispositionPanel({ c, canWrite, onSaved, onConflict }: { c: ReturnCase; canWrite: boolean; onSaved: (next: ReturnCase) => void; onConflict: () => void }) {
+  const [ask, askDialog] = useConfirm()
   const cfg = useReturnsConfig()
   const warehouses = useReturnWarehouses()
   const [target, setTarget] = useState('')
-  const [info, setInfo] = useState('')
+  const setInfo = toastResult
   const items = c.items.filter((i) => i.active)
   const fail = (e: unknown) => { if (e instanceof ApiError && e.status === 409) onConflict() }
   const choose = useMutation({
@@ -153,13 +154,13 @@ export function DispositionPanel({ c, canWrite, onSaved, onConflict }: { c: Retu
               ) : labelOf(cfg.data?.dispositions, i.disposition)}
             </Td>
             <Td right>{fmtNum(i.restocked_qty)}</Td>
-            <Td>{canWrite && i.restock_remaining > 0 && !c.inspection_partial && <Button size="sm" loading={restock.isPending && restock.variables === i.id} onClick={() => restock.mutate(i.id)}><PackagePlus className="h-4 w-4" />Nhập kho {i.restock_remaining}</Button>}</Td>
+            <Td>{canWrite && i.restock_remaining > 0 && !c.inspection_partial && <Button size="sm" loading={restock.isPending && restock.variables === i.id} onClick={() => ask({ title: 'Nhập lại kho?', confirmLabel: `Nhập kho ${i.restock_remaining}`, body: <>Ghi nhập <b>{i.restock_remaining}</b> sản phẩm đạt của dòng này vào sổ kho. Tồn kho sẽ tăng ngay.</>, onConfirm: () => restock.mutate(i.id) })}><PackagePlus className="h-4 w-4" />Nhập kho {i.restock_remaining}</Button>}</Td>
           </tr>
         ))}
       </Table>
-      {info && <Notice tone="success">{info}</Notice>}
       <ErrorBox error={choose.error ?? restock.error} />
       <p className="text-xs text-ink-500">Nhập lại kho là thao tác riêng, ghi vào sổ tồn kho chung; không bắt buộc để hoàn tất hồ sơ và không bao giờ vượt số hàng tốt.</p>
+      {askDialog}
     </div>
   )
 }

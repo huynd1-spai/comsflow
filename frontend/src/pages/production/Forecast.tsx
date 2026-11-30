@@ -6,9 +6,10 @@ import { Link, useNavigate } from 'react-router-dom'
 import { PlannerImportModal, StockImportModal } from '../../components/production-supply'
 import { SIZES, STAGES, fmtDec, matches, type ForecastItem, type ForecastTable, type QuickLine, type Variant } from '../../components/production-model'
 import { ExportButtons, FlagBadge, ProductThumb, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, toastResult, ActionMenu } from '../../components/ui'
 import { del, get, post, put } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 const PAGE = 100
 type Dialog = 'add' | 'stock' | 'planner' | null
@@ -17,9 +18,9 @@ export default function ProductionForecast() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
-  const [query, setQuery] = useState('')
-  const [stage, setStage] = useState('')
-  const [onlyNeed, setOnlyNeed] = useState(false)
+  const [query, setQuery] = useKept('ProductionForecast.query', '')
+  const [stage, setStage] = useKept('ProductionForecast.stage', '')
+  const [onlyNeed, setOnlyNeed] = useKept('ProductionForecast.onlyNeed', false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [dialog, setDialog] = useState<Dialog>(null)
   const [editing, setEditing] = useState<ForecastItem | null>(null)
@@ -27,7 +28,7 @@ export default function ProductionForecast() {
   const [bulkCode, setBulkCode] = useState('')
   const [bulkStage, setBulkStage] = useState<string>(STAGES[1])
   const [confirmBulk, setConfirmBulk] = useState(false)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
   const [shown, setShown] = useState(PAGE)
 
   const q = useQuery({ queryKey: ['production', 'forecast'], queryFn: () => get<ForecastTable>('/production/forecast') })
@@ -38,7 +39,7 @@ export default function ProductionForecast() {
   const selectedNeed = items.filter((s) => selected.has(s.id)).reduce((n, s) => n + s.forecast.need, 0)
   const codes = [...new Set(items.map((s) => s.product_code))]
 
-  const patch = useMutation({
+  const patch = useMutation({ meta: { success: 'Đã lưu dòng dự kiến.' },
     mutationFn: ({ item, change }: { item: ForecastItem; change: Partial<Variant> }) => put<Variant>(`/production/variants/${item.id}`, { version: item.version, ...change }),
     onSettled: () => qc.invalidateQueries({ queryKey: ['production'] }),
   })
@@ -48,6 +49,7 @@ export default function ProductionForecast() {
     onSuccess: (r) => { setConfirmBulk(false); setFlash(`Đã đổi vòng đời ${r.changed} SKU của ${bulkCode}.`); void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
   const remove = useMutation({
+    meta: { success: 'Đã xóa SKU khỏi danh sách dự kiến.' },
     mutationFn: (s: ForecastItem) => del(`/production/variants/${s.id}`, { version: s.version }),
     onSuccess: () => { setRemoving(null); void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
@@ -68,9 +70,8 @@ export default function ProductionForecast() {
           {perms.plan && <Button variant="secondary" onClick={() => setDialog('planner')}><Upload className="h-4 w-4" />Nhập file kế hoạch</Button>}
           {perms.plan && <Button onClick={() => setDialog('add')}><Plus className="h-4 w-4" />Thêm SKU / nhiều size</Button>}
         </>} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
-        {flash && <Notice tone="success">{flash}</Notice>}
         {policy && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge tone="brand">CHUẨN {policy.target_days} NGÀY</Badge>
@@ -129,11 +130,11 @@ export default function ProductionForecast() {
                     <Td><select className="!w-32" aria-label={`Vòng đời ${s.id}`} disabled={!perms.plan} value={s.health} onChange={(e) => save(s, { health: e.target.value })}>{STAGES.map((v) => <option key={v}>{v}</option>)}</select></Td>
                     <Td right>{s.health === 'Mở bán' ? <NumberCell label={`SL test ${s.id}`} value={s.pilot_qty} integer disabled={!perms.plan} onSave={(v) => save(s, { pilot_qty: v ?? 0 })} /> : '—'}</Td>
                     <Td className="min-w-32"><FlagBadge forecast={s.forecast} />{s.eta_warning && <div className="text-[11px] text-rose-700">{s.eta_warning}</div>}{s.forecast.window_note && <div className="text-[11px] text-amber-800">{s.forecast.window_note}</div>}</Td>
-                    <Td right><span className="inline-flex gap-1">
-                      {perms.order && <Button size="sm" variant="ghost" disabled={s.forecast.need <= 0} aria-label={`Lên lệnh nhanh ${s.product_code} ${s.color} ${s.size}`} onClick={() => quickOrder([s])}><ClipboardPlus className="h-4 w-4" /></Button>}
-                      {perms.plan && <Button size="sm" variant="ghost" aria-label={`Sửa SKU ${s.product_code} ${s.color} ${s.size}`} onClick={() => setEditing(s)}><Pencil className="h-4 w-4" /></Button>}
-                      {perms.plan && <Button size="sm" variant="ghost" aria-label={`Xóa SKU ${s.product_code} ${s.color} ${s.size}`} onClick={() => { remove.reset(); setRemoving(s) }}><Trash2 className="h-4 w-4 text-rose-600" /></Button>}
-                    </span></Td>
+                    <Td right><ActionMenu label={`Thao tác với SKU ${s.product_code} ${s.color} ${s.size}`} actions={[
+                      perms.order && { label: 'Lên lệnh nhanh', icon: ClipboardPlus, disabled: s.forecast.need <= 0, onSelect: () => quickOrder([s]) },
+                      perms.plan && { label: 'Sửa SKU', icon: Pencil, onSelect: () => setEditing(s) },
+                      perms.plan && { label: 'Xóa SKU', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setRemoving(s) } },
+                    ]} /></Td>
                   </tr>
                 ))}
               </Table>

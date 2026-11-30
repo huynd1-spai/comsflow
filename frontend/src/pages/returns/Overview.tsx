@@ -39,14 +39,14 @@ function OperationsBoard({ from, to }: { from: string; to: string }) {
   return (
     <section aria-label="Tình trạng hồ sơ hoàn" className="mb-6 space-y-4">
       <h2 className="text-base font-semibold">Tình trạng hồ sơ phát sinh trong kỳ</h2>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {CARDS.map(([key, label, state, bad]) => (
           <Link key={key} to={state ? `/returns/aftercare?state=${encodeURIComponent(state)}` : '/returns/aftercare'} className="block">
             <Stat label={label} value={fmtNum(t[key] ?? 0)} tone={bad && t[key] ? 'bad' : 'neutral'} />
           </Link>
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Giá trị hàng chưa nhận cần kiểm" value={fmtVnd(t.check_value)} sub={t.unknown_check_value ? `${fmtNum(t.unknown_check_value)} hồ sơ chưa có giá trị` : undefined} />
         <Stat label="Giá trị hàng có vấn đề" value={fmtVnd(t.problem_value)} sub={t.unknown_problem_value ? `${fmtNum(t.unknown_problem_value)} hồ sơ chưa có giá trị` : undefined} />
         <Stat label="Bồi thường đã thực nhận" value={fmtVnd(t.compensation)} />
@@ -99,12 +99,12 @@ function OverviewBody() {
       <OperationsBoard from={from} to={to} />
       <h2 className="mb-3 text-base font-semibold">Tỷ lệ hoàn kỳ {fmtDate(from)} – {fmtDate(to)} (tạm tính: số hoàn ÷ số bán cùng kỳ; tiền thiệt hại ước tính theo giá vốn)</h2>
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} onRetry={() => q.refetch()} /> : d && t && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Tỷ lệ hoàn" value={t.return_rate == null ? '—' : fmtPct(t.return_rate)} tone={tone(t.return_rate)} sub={t.return_rate == null ? 'Chưa có số lượng bán trong kỳ' : `${fmtNum(t.returned_units)} hoàn / ${fmtNum(t.units_sold)} bán`} />
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <Stat label="Tỷ lệ hoàn" info="Số lượng hoàn chia số lượng bán trong kỳ." value={t.return_rate == null ? '—' : fmtPct(t.return_rate)} tone={tone(t.return_rate)} sub={t.return_rate == null ? 'Chưa có số lượng bán trong kỳ' : `${fmtNum(t.returned_units)} hoàn / ${fmtNum(t.units_sold)} bán`} />
             <Stat label="Số lượng hoàn" value={fmtNum(t.returned_units)} sub={`${fmtNum(t.cases)} hồ sơ`} />
-            <Stat label="Tỷ lệ thu hồi nhập kho" value={t.recovery_rate == null ? '—' : fmtPct(t.recovery_rate)} tone="good" sub={`${fmtNum(t.restocked_units)} / ${fmtNum(t.inspected_physical_units)} đã kiểm`} />
-            <Stat label="Thiệt hại (ước tính)" value={fmtVnd(t.value_lost_estimate)} tone={t.value_lost_estimate ? 'bad' : 'neutral'} sub={`${fmtNum(t.damaged_units)} hỏng + ${fmtNum(t.missing_units)} thiếu · sau bồi thường ${fmtVnd(t.net_value_lost_estimate)}`} />
+            <Stat label="Tỷ lệ thu hồi nhập kho" info="Số lượng nhập lại kho chia số lượng đã kiểm thực tế." value={t.recovery_rate == null ? '—' : fmtPct(t.recovery_rate)} tone="good" sub={`${fmtNum(t.restocked_units)} / ${fmtNum(t.inspected_physical_units)} đã kiểm`} />
+            <Stat label="Thiệt hại (ước tính)" info="Giá trị theo giá vốn của hàng hỏng và hàng thiếu. Là số ước tính." value={fmtVnd(t.value_lost_estimate)} tone={t.value_lost_estimate ? 'bad' : 'neutral'} sub={`${fmtNum(t.damaged_units)} hỏng + ${fmtNum(t.missing_units)} thiếu · sau bồi thường ${fmtVnd(t.net_value_lost_estimate)}`} />
             <Stat label="Giá trị thu hồi (ước tính)" value={fmtVnd(t.value_recovered_estimate)} sub="Hàng đã nhập lại kho × giá vốn" />
             <Stat label="Khiếu nại ĐVVC đang mở" value={fmtVnd(t.claim_open_value)} sub={`${fmtNum(t.claims)} khiếu nại trong kỳ · đã bồi thường ${fmtVnd(t.claim_paid)}`} />
           </div>

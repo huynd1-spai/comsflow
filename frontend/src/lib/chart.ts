@@ -1,12 +1,12 @@
 /**
- * Chart series colours. `SERIES` is a categorical set used in this fixed order (checked with the dataviz palette
- * validator on white: lightness, chroma, colour-blind separation and 3:1 contrast all pass for the six hues).
- * Grid, axis and tooltip styling is global, in index.css.
+ * Chart series colours, in fixed order. The first is the bright brand orange. Checked with the dataviz palette
+ * validator on white: colour-blind separation passes; the orange is under 3:1 against white, so every chart that
+ * uses it also has a legend or axis labels and its numbers in a table or list. Grid and tooltip styles: index.css.
  */
-export const SERIES = ['#eb690b', '#2a78d6', '#12a58c', '#7a5af8', '#d1457a', '#5b8c1a'] as const
+export const SERIES = ['#f97316', '#2a78d6', '#12a58c', '#7a5af8', '#d1457a', '#5b8c1a'] as const
 
 /** Everything that is "the rest": folded categories and reference lines. */
-export const MUTED = '#98a2b3'
+export const MUTED = '#9ca3af'
 
 /** Reserved for state, never for "series number n". Always paired with a text label. */
-export const STATUS = { good: '#079455', warning: '#dc8a04', info: '#1570cd', bad: '#d92d20' } as const
+export const STATUS = { good: '#15803d', warning: '#f59e0b', info: '#1d4ed8', bad: '#b91c1c' } as const

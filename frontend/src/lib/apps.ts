@@ -21,32 +21,32 @@ export const MODULES: AppModule[] = [
 
 const FINANCE_NAV: NavItem[] = [
   { to: '/finance', label: 'Tổng quan', icon: LayoutDashboard, end: true },
-  { to: '/finance/tiktok', label: 'P&L TikTok', icon: Music2 },
-  { to: '/finance/shopee', label: 'P&L Shopee', icon: ShoppingBag },
-  { to: '/finance/retail', label: 'Bán lẻ', icon: Store },
-  { to: '/finance/imports', label: 'Trung tâm dữ liệu', icon: Upload },
-  { to: '/finance/costs', label: 'Giá vốn & SKU', icon: Calculator },
-  { to: '/finance/expenses', label: 'Chi phí', icon: Receipt },
-  { to: '/finance/reports', label: 'Báo cáo đã lưu', icon: FileText },
-  { to: '/finance/cashbook', label: 'Dòng tiền & kế hoạch', icon: Landmark },
-  { to: '/finance/reconcile', label: 'Đối soát', icon: Scale },
-  { to: '/finance/alerts', label: 'Cảnh báo', icon: BellRing },
-  { to: '/finance/settings', label: 'Thiết lập', icon: Settings },
+  { to: '/finance/tiktok', label: 'P&L TikTok', icon: Music2, group: 'Lãi lỗ theo kênh' },
+  { to: '/finance/shopee', label: 'P&L Shopee', icon: ShoppingBag, group: 'Lãi lỗ theo kênh' },
+  { to: '/finance/retail', label: 'Bán lẻ', icon: Store, group: 'Lãi lỗ theo kênh' },
+  { to: '/finance/imports', label: 'Trung tâm dữ liệu', icon: Upload, group: 'Dữ liệu & chi phí' },
+  { to: '/finance/costs', label: 'Giá vốn & SKU', icon: Calculator, group: 'Dữ liệu & chi phí' },
+  { to: '/finance/expenses', label: 'Chi phí', icon: Receipt, group: 'Dữ liệu & chi phí' },
+  { to: '/finance/reports', label: 'Báo cáo đã lưu', icon: FileText, group: 'Dữ liệu & chi phí' },
+  { to: '/finance/cashbook', label: 'Dòng tiền & kế hoạch', icon: Landmark, group: 'Kiểm soát' },
+  { to: '/finance/reconcile', label: 'Đối soát', icon: Scale, group: 'Kiểm soát' },
+  { to: '/finance/alerts', label: 'Cảnh báo', icon: BellRing, group: 'Kiểm soát' },
+  { to: '/finance/settings', label: 'Thiết lập', icon: Settings, group: 'Thiết lập' },
 ]
 
 const MASTER_NAV: NavItem[] = [
-  { to: '/master/products', label: 'Sản phẩm & SKU', icon: Package },
-  { to: '/master/shops', label: 'Kênh bán / Shop / Sàn', icon: Store },
-  { to: '/master/warehouses', label: 'Kho & vị trí kho', icon: Warehouse },
-  { to: '/master/partners', label: 'Đối tác', icon: Handshake },
-  { to: '/master/accounts', label: 'Tài khoản & phân quyền', icon: Users },
-  { to: '/master/config', label: 'Giá vốn & cấu hình', icon: SlidersHorizontal },
+  { to: '/master/products', label: 'Sản phẩm & SKU', icon: Package, group: 'Hàng hóa & kênh' },
+  { to: '/master/shops', label: 'Kênh bán / Shop / Sàn', icon: Store, group: 'Hàng hóa & kênh' },
+  { to: '/master/warehouses', label: 'Kho & vị trí kho', icon: Warehouse, group: 'Hàng hóa & kênh' },
+  { to: '/master/partners', label: 'Đối tác', icon: Handshake, group: 'Đối tác & tài khoản' },
+  { to: '/master/accounts', label: 'Tài khoản & phân quyền', icon: Users, group: 'Đối tác & tài khoản' },
+  { to: '/master/config', label: 'Giá vốn & cấu hình', icon: SlidersHorizontal, group: 'Thiết lập' },
 ]
 
 const ORDERS_NAV: NavItem[] = [
-  { to: '/orders', label: 'Đồng bộ & tổng quan', icon: ClipboardList, end: true },
-  { to: '/orders/list', label: 'Danh sách đơn', icon: ListOrdered },
-  { to: '/orders/sales', label: 'Đơn sỉ & nội bộ', icon: Truck },
+  { to: '/orders', label: 'Đồng bộ & tổng quan', icon: ClipboardList, end: true, group: 'Bán hàng đa kênh' },
+  { to: '/orders/list', label: 'Danh sách đơn', icon: ListOrdered, group: 'Bán hàng đa kênh' },
+  { to: '/orders/sales', label: 'Đơn sỉ & nội bộ', icon: Truck, group: 'Bán hàng đa kênh' },
 ]
 
 export function navOf(moduleId: string): NavItem[] {

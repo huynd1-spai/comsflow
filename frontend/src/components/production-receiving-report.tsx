@@ -7,8 +7,9 @@ import { get } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import { SIZES } from './production-model'
 import { Bars, ExportButtons, addDays, today } from './production-parts'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Spinner, Stat, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Spinner, Stat, Table, Td, Copyable } from './ui'
 import { MUTED, SERIES } from '../lib/chart'
+import { useKept } from '../lib/kept'
 
 interface Entry { id: string; date: string; supplier: string; sku: string; color: string; size: string; qty: number; classification: 'matched' | 'unmatched'; order_id: string | null; code: string; bag: string; actor: string; note: string; reason: string }
 interface Debt { order_id: string; code: string; supplier: string; delivery: string | null; sku: string; color: string; size: string; placed: number; received: number; pending: number; overdue: boolean }
@@ -20,7 +21,7 @@ interface Report {
 }
 
 export function ReceivingReport() {
-  const [f, setF] = useState(() => ({ date_from: addDays(today(), -29), date_to: today(), sku: '', size: '', supplier: '', classification: 'all', search: '' }))
+  const [f, setF] = useKept('ReceivingReport.f', () => ({ date_from: addDays(today(), -29), date_to: today(), sku: '', size: '', supplier: '', classification: 'all', search: '' }))
   const [limit, setLimit] = useState(100)
   const q = useQuery({ queryKey: ['production', 'receiving-report', f, limit], queryFn: () => get<Report>('/production/incoming-report', { ...f, limit }), placeholderData: keepPreviousData })
   const d = q.data
@@ -73,7 +74,7 @@ export function ReceivingReport() {
           <Card title={`Xưởng còn thiếu theo lệnh (${d.debt_count} dòng, số hiện tại)`} padded={false}>
             {d.debt.length === 0 ? <div className="p-4"><Empty>Không còn dòng nào thiếu.</Empty></div> : (
               <Table head={[{ label: 'Lệnh' }, { label: 'Xưởng' }, { label: 'Mã · màu · size' }, { label: 'Đặt', right: true }, { label: 'Nhận', right: true }, { label: 'Còn thiếu', right: true }, { label: 'Hẹn giao' }]}>
-                {d.debt.map((r, i) => <tr key={i}><Td><Link className="font-semibold text-brand-700 underline" to={`/production/history?order=${r.order_id}`}>{r.code}</Link></Td><Td>{r.supplier}</Td><Td>{r.sku} · {r.color} · {r.size}</Td><Td right>{fmtNum(r.placed)}</Td><Td right>{fmtNum(r.received)}</Td><Td right className="font-semibold">{fmtNum(r.pending)}</Td><Td>{r.delivery ? fmtDate(r.delivery) : '—'} {r.overdue && <Badge tone="red">Quá hạn</Badge>}</Td></tr>)}
+                {d.debt.map((r, i) => <tr key={i}><Td><Copyable value={r.code} label="mã lệnh"><Link className="font-semibold text-brand-700 underline" to={`/production/history?order=${r.order_id}`}>{r.code}</Link></Copyable></Td><Td>{r.supplier}</Td><Td>{r.sku} · {r.color} · {r.size}</Td><Td right>{fmtNum(r.placed)}</Td><Td right>{fmtNum(r.received)}</Td><Td right className="font-semibold">{fmtNum(r.pending)}</Td><Td>{r.delivery ? fmtDate(r.delivery) : '—'} {r.overdue && <Badge tone="red">Quá hạn</Badge>}</Td></tr>)}
               </Table>
             )}
             <p className="px-4 py-2 text-xs text-ink-500">Bảng còn thiếu không bị cắt theo ngày nhận; hàng chưa đối chiếu không được trừ vào nợ lệnh.</p>

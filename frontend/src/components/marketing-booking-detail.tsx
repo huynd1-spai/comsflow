@@ -35,7 +35,7 @@ export function BookingDetailModal({ id, canWrite, campaigns, onClose }: { id: s
     onSuccess: (b) => { setTarget(null); setReason(''); const msg = `Booking chuyển sang "${b.status_label}".`; if (b.warnings?.length) flash.warn(`${msg} ${b.warnings.join(' ')}`); else flash.ok(msg); invalidate() },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) invalidate() },
   })
-  const remove = useMutation({ mutationFn: () => del(`/marketing/bookings/${id}`), onSuccess: () => { invalidate(); onClose() } })
+  const remove = useMutation({ meta: { success: 'Đã xóa booking.' }, mutationFn: () => del(`/marketing/bookings/${id}`), onSuccess: () => { invalidate(); onClose() } })
 
   const d = q.data
   const b = d?.booking

@@ -11,6 +11,7 @@ import { usePeriod } from '../../context/PeriodContext'
 import { get, post, upload } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
 import { SERIES } from '../../lib/chart'
+import { useKept } from '../../lib/kept'
 
 type View = 'matrix' | 'charts' | 'detail' | 'issues'
 const SIGNAL_TONE: Record<string, 'green' | 'red' | 'gray' | 'blue'> = { 'Tăng trưởng': 'green', 'Giảm sút': 'red', 'Duy trì': 'blue', 'Chưa rõ': 'gray' }
@@ -20,11 +21,11 @@ export default function ProductionAnalysis() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
-  const [view, setView] = useState<View>('matrix')
-  const [code, setCode] = useState('')
-  const [search, setSearch] = useState('')
-  const [mode, setMode] = useState<'2' | '7'>('2')
-  const [bucket, setBucket] = useState('combo')
+  const [view, setView] = useKept<View>('ProductionAnalysis.view', 'matrix')
+  const [code, setCode] = useKept('ProductionAnalysis.code', '')
+  const [search, setSearch] = useKept('ProductionAnalysis.search', '')
+  const [mode, setMode] = useKept<'2' | '7'>('ProductionAnalysis.mode', '2')
+  const [bucket, setBucket] = useKept('ProductionAnalysis.bucket', 'combo')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
   const [transfer, setTransfer] = useState<SalesVariant[] | null>(null)
@@ -63,7 +64,7 @@ export default function ProductionAnalysis() {
     <>
       <PageHeader title="Phân tích bán hàng" subtitle="Sản phẩm lẻ từ file xuất đơn hàng TikTok Shop · combo và dòng chưa rõ được tách riêng để đối soát."
         actions={perms.plan ? <Button onClick={() => setImporting(true)}><Upload className="h-4 w-4" />Nhập đơn hàng Excel / CSV</Button> : undefined} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
         {flash && <Notice tone="success">{flash} <button type="button" className="font-semibold underline" onClick={() => navigate('/production')}>Mở Dự kiến sản xuất</button></Notice>}
         <Notice tone="info">{d?.source_note ?? 'Số bán lấy từ file đã nhập (chưa có kết nối API).'}</Notice>
@@ -124,7 +125,7 @@ export default function ProductionAnalysis() {
         {d && view === 'issues' && (
           <Card title="Combo và dòng cần đối soát" actions={<select aria-label="Nhóm đối soát" value={bucket} onChange={(e) => setBucket(e.target.value)}>{(['combo', 'unknown', 'excluded'] as const).map((k) => <option key={k} value={k}>{KIND_LABEL[k]} ({fmtNum(d.issue_totals[k])})</option>)}</select>} padded={false}>
             {(() => { const rows = d.issues.filter((r) => r.kind === bucket && (!code || r.sku === code)); return rows.length === 0 ? <div className="p-4"><Empty>Không có dòng nào trong nhóm này.</Empty></div> : (
-              <Table head={[{ label: 'Ngày' }, { label: 'Mã' }, { label: 'Phân loại gốc' }, { label: 'Size' }, { label: 'Số lượng', right: true }, { label: 'Lý do' }]}>
+              <Table paginate unit="dòng" pageParam="p128" head={[{ label: 'Ngày' }, { label: 'Mã' }, { label: 'Phân loại gốc' }, { label: 'Size' }, { label: 'Số lượng', right: true }, { label: 'Lý do' }]}>
                 {rows.map((r, i) => <tr key={i}><Td>{fmtDate(r.date)}</Td><Td>{r.sku}</Td><Td>{r.variation}</Td><Td>{r.size}</Td><Td right>{r.qty}</Td><Td className="text-xs">{r.reason}</Td></tr>)}
               </Table>) })()}
             <p className="px-4 py-2 text-xs text-ink-500">Các nhóm này không được cộng vào số sản phẩm lẻ. Combo đếm theo lượt combo, chưa phân bổ màu/size. Bảng hiện tối đa 500 dòng mới nhất; file xuất có đầy đủ.</p>
@@ -132,7 +133,7 @@ export default function ProductionAnalysis() {
         )}
         {d && d.imports.length > 0 && (
           <Card title="File đã nhập" padded={false}>
-            <Table head={[{ label: 'File' }, { label: 'Kỳ' }, { label: 'Thời điểm xuất' }, { label: 'Chế độ' }, { label: 'Dòng ghi / bỏ trùng', right: true }, { label: 'Người nhập' }]}>
+            <Table paginate unit="file" pageParam="p136" head={[{ label: 'File' }, { label: 'Kỳ' }, { label: 'Thời điểm xuất' }, { label: 'Chế độ' }, { label: 'Dòng ghi / bỏ trùng', right: true }, { label: 'Người nhập' }]}>
               {d.imports.map((i) => <Fragment key={i.id}><tr><Td className="max-w-60 truncate">{i.filename}</Td><Td>{fmtDate(i.period_start)} – {fmtDate(i.period_end)}</Td><Td>{fmtDateTime(i.exported_at)}</Td><Td>{i.mode === 'replace' ? 'Thay thế kỳ' : 'Bổ sung'}</Td><Td right>{i.rows} / {i.skipped}</Td><Td>{i.by}</Td></tr></Fragment>)}
             </Table>
           </Card>

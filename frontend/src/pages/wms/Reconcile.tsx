@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Truck } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, toastResult, Pagination, Copyable } from '../../components/ui'
 import {
   CarrierSelect, HandoverStatusBadge, MutationError, OfficeOnly, OrderCell, ResultBadge, ShipmentDrawer, ShipmentStateBadge, WarehouseSelect, useWmsAccess,
 } from '../../components/wms-ui'
@@ -14,6 +14,8 @@ import {
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
+import { usePageSize } from '../../lib/prefs'
+import { useKept } from '../../lib/kept'
 
 const TABS = [['parcels', 'Theo vận đơn'], ['sources', 'Theo file nguồn'], ['exceptions', 'Ngoại lệ'], ['scans', 'Nhật ký quét'], ['orders', 'Theo đơn hàng']] as const
 type Tab = (typeof TABS)[number][0]
@@ -47,32 +49,33 @@ const PARCEL_FILTERS = [
   ['eligible', 'Cần xuất', 'eligible'], ['unscanned', 'Chưa tít', 'unscanned'], ['waiting', 'Đã tít, chờ bàn giao', 'waiting'],
   ['handed_over', 'Đã bàn giao', 'handed'], ['exceptions', 'Ngoại lệ', 'exceptions'],
 ] as const
-const PAGE = 100
 
 function ByParcel() {
   const navigate = useNavigate()
   const { canManage } = useWmsAccess()
-  const [from, setFrom] = useState(localToday())
-  const [to, setTo] = useState(localToday())
-  const [warehouse, setWarehouse] = useState('')
-  const [carrier, setCarrier] = useState('')
-  const [channel, setChannel] = useState('')
-  const [status, setStatus] = useState<string>('unscanned')
-  const [offset, setOffset] = useState(0)
+  const [from, setFrom] = useKept('ByParcel.from', localToday())
+  const [to, setTo] = useKept('ByParcel.to', localToday())
+  const [warehouse, setWarehouse] = useKept('ByParcel.warehouse', '')
+  const [carrier, setCarrier] = useKept('ByParcel.carrier', '')
+  const [channel, setChannel] = useKept('ByParcel.channel', '')
+  const [status, setStatus] = useKept<string>('ByParcel.status', 'unscanned')
+  const [pageSize, setPageSize] = usePageSize()
+  const [page, setPage] = useKept('due.page', 1)
+  const offset = (page - 1) * pageSize
   const [picked, setPicked] = useState<Record<string, Shipment>>({})
   const [open, setOpen] = useState<string | null>(null)
-  const [msg, setMsg] = useState('')
+  const setMsg = toastResult
 
   const filters = { warehouse_id: warehouse || undefined, carrier_id: carrier || undefined, channel: channel || undefined }
   const board = useQuery({ queryKey: ['wms', 'dashboard', from, to, filters], queryFn: () => get<DashboardData>('/wms/dashboard', { date_from: from, date_to: to, ...filters }), refetchInterval: 15_000 })
   const query = { ...filters, status, date_from: from, date_to: to, date_basis: 'due' }
-  const list = useQuery({ queryKey: ['wms', 'shipments', 'due', query, offset], queryFn: () => get<ShipmentsPage>('/wms/shipments', { ...query, limit: PAGE, offset }), refetchInterval: 15_000 })
-  const reset = () => { setOffset(0); setPicked({}) }
+  const list = useQuery({ queryKey: ['wms', 'shipments', 'due', query, offset, pageSize], queryFn: () => get<ShipmentsPage>('/wms/shipments', { ...query, limit: pageSize, offset }), refetchInterval: 15_000 })
+  const reset = () => { setPage(1); setPicked({}) }
   const range = (a: string, b: string) => { setFrom(a); setTo(b); reset() }
   const chosen = Object.values(picked)
   const carriersChosen = new Set(chosen.map((s) => `${s.carrier_id ?? s.carrier_name}`))
   const warehousesChosen = new Set(chosen.map((s) => s.warehouse_id))
-  const create = useMutation({
+  const create = useMutation({ meta: { success: 'Đã tạo phiếu bàn giao.' },
     mutationFn: () => post<Handover>('/wms/handovers', {
       carrier_id: chosen[0].carrier_id, carrier_name: chosen[0].carrier_name, warehouse_id: chosen[0].warehouse_id, shipment_ids: chosen.map((s) => s.id),
     }),
@@ -91,7 +94,7 @@ function ByParcel() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <Card>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Ngày cần xuất từ"><input type="date" value={from} max={to} onChange={(e) => e.target.value && range(e.target.value, to)} /></Field>
@@ -108,7 +111,7 @@ function ByParcel() {
         <p className="mt-2 text-xs text-ink-500">Vận đơn không có ngày cần xuất được tính vào ngày tạo.</p>
       </Card>
       <ErrorBox error={board.error} onRetry={() => board.refetch()} />
-      <section aria-label="Tổng hợp" className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <section aria-label="Tổng hợp" className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         {PARCEL_FILTERS.map(([id, name, key]) => (
           <button key={id} type="button" aria-pressed={status === id} onClick={() => { setStatus(id); reset() }}
             className={`rounded-xl border-2 text-left ${status === id ? 'border-brand-500' : 'border-transparent'}`}>
@@ -136,7 +139,7 @@ function ByParcel() {
                 <tr key={s.id}>
                   {selectable && <Td><input type="checkbox" aria-label={`Chọn ${s.tracking_code}`} disabled={!!s.handover_id} checked={!!picked[s.id]}
                     onChange={(e) => setPicked((cur) => { const next = { ...cur }; if (e.target.checked) next[s.id] = s; else delete next[s.id]; return next })} /></Td>}
-                  <Td className="whitespace-nowrap font-mono"><button type="button" className="text-brand-700 hover:underline" onClick={() => setOpen(s.id)}>{s.tracking_code}</button></Td>
+                  <Td className="whitespace-nowrap font-mono"><Copyable value={s.tracking_code} label="mã vận đơn"><button type="button" className="text-brand-700 hover:underline" onClick={() => setOpen(s.id)}>{s.tracking_code}</button></Copyable></Td>
                   <Td><OrderCell s={s} /></Td>
                   <Td>{[CHANNEL_LABEL[s.order_channel] ?? s.order_channel, s.shop].filter(Boolean).join(' · ') || '—'}</Td>
                   <Td>{s.carrier_name || '—'}</Td>
@@ -149,18 +152,9 @@ function ByParcel() {
               ))}
             </Table>
           )}
-          {(list.data?.total ?? 0) > PAGE && (
-            <div className="flex items-center justify-between text-sm">
-              <span className="num text-ink-500">{fmtNum(offset + 1)}–{fmtNum(Math.min(offset + PAGE, list.data!.total))} / {fmtNum(list.data!.total)}</span>
-              <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Trước</Button>
-                <Button size="sm" variant="secondary" disabled={offset + PAGE >= list.data!.total} onClick={() => setOffset(offset + PAGE)}>Sau</Button>
-              </div>
-            </div>
-          )}
+          {(list.data?.total ?? 0) > 0 && <Pagination page={page} pageSize={pageSize} total={list.data!.total} unit="vận đơn" busy={list.isFetching} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1) }} />}
         </div>
       </Card>
-      {msg && <Notice tone="success">{msg}</Notice>}
       {open && <ShipmentDrawer id={open} onClose={() => setOpen(null)} />}
     </div>
   )
@@ -171,11 +165,11 @@ function ByParcel() {
 function Exceptions() {
   const qc = useQueryClient()
   const { canManage } = useWmsAccess()
-  const [status, setStatus] = useState<'open' | 'resolved'>('open')
+  const [status, setStatus] = useKept<'open' | 'resolved'>('Exceptions.status', 'open')
   const [target, setTarget] = useState<ScanExceptionItem | null>(null)
   const [reason, setReason] = useState('')
   const q = useQuery({ queryKey: ['wms', 'exceptions', status], queryFn: () => get<{ total: number; items: ScanExceptionItem[] }>('/wms/exceptions', { status }) })
-  const resolve = useMutation({
+  const resolve = useMutation({ meta: { success: 'Đã xử lý ngoại lệ.' },
     mutationFn: () => post(`/wms/exceptions/${target!.id}/resolve`, { reason }),
     onSuccess: () => { setTarget(null); setReason(''); void qc.invalidateQueries({ queryKey: ['wms', 'exceptions'] }) },
   })
@@ -192,7 +186,7 @@ function Exceptions() {
             {q.data.items.map((x) => (
               <tr key={x.id}>
                 <Td className="num whitespace-nowrap">{fmtDateTime(x.at)}</Td>
-                <Td className="break-all font-mono">{x.code}</Td>
+                <Td className="break-all font-mono"><Copyable value={x.code} label="mã">{x.code}</Copyable></Td>
                 <Td><ResultBadge result={x.kind} /></Td>
                 <Td>{x.by || '—'}</Td>
                 <Td>{x.warehouse_name || '—'}</Td>
@@ -218,7 +212,7 @@ const HISTORY_RESULTS: ScanResult[] = ['ok', 'duplicate', 'pending', 'cancelled'
 
 function ScanHistory() {
   const [result, setResult] = useState('')
-  const [code, setCode] = useState('')
+  const [code, setCode] = useKept('ScanHistory.code', '')
   const q = useQuery({ queryKey: ['wms', 'scans', result, code], queryFn: () => get<ScanLogEntry[]>('/wms/scans', { result, code, limit: 500 }) })
   return (
     <Card padded={false} title="Nhật ký quét (500 lượt gần nhất)"
@@ -237,7 +231,7 @@ function ScanHistory() {
             {q.data.map((r) => (
               <tr key={r.id}>
                 <Td className="num whitespace-nowrap">{fmtDateTime(r.at)}</Td>
-                <Td className="break-all font-mono">{r.code}</Td>
+                <Td className="break-all font-mono"><Copyable value={r.code} label="mã">{r.code}</Copyable></Td>
                 <Td><ResultBadge result={r.result} />{r.reconciled && <span className="ml-1 text-xs text-ink-500">quét trước, khớp sau</span>}</Td>
                 <Td>{r.by || '—'}</Td>
                 <Td>{r.shift || '—'}</Td>
@@ -270,7 +264,7 @@ function Section({ title, count, shown, children, note }: { title: string; count
 
 function ByOrder() {
   const { from, to } = usePeriod()
-  const [stale, setStale] = useState(24)
+  const [stale, setStale] = useKept('ByOrder.stale', 24)
   const q = useQuery({
     queryKey: ['wms', 'reconcile', from, to, stale],
     queryFn: () => get<ReconcileData>('/wms/reconcile', { date_from: from, date_to: to, stale_hours: stale }),
@@ -304,7 +298,7 @@ function ByOrder() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && s && (
         <div className="space-y-4">
-          <section aria-label="Tóm tắt đối soát" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section aria-label="Tóm tắt đối soát" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Đơn cần xuất kho" value={fmtNum(s.orders_expected)} sub="Không gồm đơn Nháp / Đã hủy / Hoàn-trả" />
             <Stat label="Tỷ lệ đã quét xuất kho" value={fmtPct(s.ship_rate)} sub={`${fmtNum(s.orders_shipped)} / ${fmtNum(s.orders_expected)} đơn`} tone={s.orders_expected && s.ship_rate < 0.9 ? 'bad' : 'good'} />
             <Stat label="Đơn chưa có vận đơn quét" value={fmtNum(s.orders_unshipped)} sub={`${fmtNum(s.orders_unshipped_over_48h)} đơn quá 48 giờ`} tone={s.orders_unshipped_over_48h ? 'bad' : 'neutral'} />
@@ -321,7 +315,7 @@ function ByOrder() {
             <Table head={[{ label: 'Số đơn' }, { label: 'Kênh' }, { label: 'Ngày đơn' }, { label: 'Khách hàng' }, { label: 'SL', right: true }, { label: 'Tuổi đơn' }, { label: 'Vận đơn' }, { label: '' }]}>
               {d.unshipped_orders.map((o) => (
                 <tr key={`${o.channel}:${o.ref}`} className={o.age_hours > 48 ? 'bg-rose-50/50' : ''}>
-                  <Td className="whitespace-nowrap font-medium"><Link className="text-brand-700 hover:underline" to={`/orders/list?channel=${o.channel}`} title="Mở danh sách đơn của kênh này">{o.number}</Link></Td>
+                  <Td className="whitespace-nowrap font-medium"><Copyable value={o.number} label="số đơn"><Link className="text-brand-700 hover:underline" to={`/orders/list?channel=${o.channel}`} title="Mở danh sách đơn của kênh này">{o.number}</Link></Copyable></Td>
                   <Td>{CHANNEL_LABEL[o.channel] ?? o.channel}</Td>
                   <Td className="whitespace-nowrap">{fmtDate(o.date)}</Td>
                   <Td className="max-w-[14rem] truncate">{o.customer || '—'}</Td>
@@ -339,7 +333,7 @@ function ByOrder() {
             <Table head={[{ label: 'Mã vận đơn' }, { label: 'ĐVVC' }, { label: 'Quét lúc' }, { label: 'Người quét' }, { label: 'Kho' }, { label: 'Đơn hàng' }]}>
               {d.unmatched_shipments.map((x) => (
                 <tr key={x.id}>
-                  <Td className="whitespace-nowrap font-mono"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(x.tracking_code)}`}>{x.tracking_code}</Link></Td>
+                  <Td className="whitespace-nowrap font-mono"><Copyable value={x.tracking_code} label="mã vận đơn"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(x.tracking_code)}`}>{x.tracking_code}</Link></Copyable></Td>
                   <Td>{x.carrier_name || '—'}</Td>
                   <Td className="num whitespace-nowrap">{fmtDateTime(x.scanned_at)}</Td>
                   <Td>{x.scanned_by_name || '—'}</Td>
@@ -354,7 +348,7 @@ function ByOrder() {
             <Table head={[{ label: 'Mã vận đơn' }, { label: 'ĐVVC' }, { label: 'Đơn hàng' }, { label: 'Quét lúc' }, { label: 'Tồn' }, { label: 'Người quét' }]}>
               {d.stale_shipments.map((x) => (
                 <tr key={x.id}>
-                  <Td className="whitespace-nowrap font-mono"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(x.tracking_code)}`}>{x.tracking_code}</Link></Td>
+                  <Td className="whitespace-nowrap font-mono"><Copyable value={x.tracking_code} label="mã vận đơn"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(x.tracking_code)}`}>{x.tracking_code}</Link></Copyable></Td>
                   <Td>{x.carrier_name || '—'}</Td>
                   <Td><OrderCell s={x} /></Td>
                   <Td className="num whitespace-nowrap">{fmtDateTime(x.scanned_at)}</Td>
@@ -370,7 +364,7 @@ function ByOrder() {
             <Table head={[{ label: 'Phiếu' }, { label: 'ĐVVC' }, { label: 'Xác nhận lúc' }, { label: 'Đã quét', right: true }, { label: 'VC nhận', right: true }, { label: 'Chênh lệch', right: true }, { label: 'Ghi chú' }, { label: 'Trạng thái' }]}>
               {d.discrepancy_handovers.map((h) => (
                 <tr key={h.id}>
-                  <Td className="whitespace-nowrap font-medium"><Link className="text-brand-700 hover:underline" to={`/wms/handovers?id=${h.id}`}>{h.number}</Link></Td>
+                  <Td className="whitespace-nowrap font-medium"><Copyable value={h.number} label="số phiếu"><Link className="text-brand-700 hover:underline" to={`/wms/handovers?id=${h.id}`}>{h.number}</Link></Copyable></Td>
                   <Td>{h.carrier_name}</Td>
                   <Td className="num whitespace-nowrap">{fmtDateTime(h.confirmed_at)}</Td>
                   <Td right>{fmtNum(h.expected_count)}</Td>
@@ -387,7 +381,7 @@ function ByOrder() {
             <Table head={[{ label: 'Mã vận đơn' }, { label: 'Số lần trùng', right: true }, { label: 'Lần đầu' }, { label: 'Lần cuối' }]}>
               {d.duplicate_scans.map((x) => (
                 <tr key={x.code}>
-                  <Td className="font-mono"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(x.code)}`}>{x.code}</Link></Td>
+                  <Td className="font-mono"><Copyable value={x.code} label="mã vận đơn"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(x.code)}`}>{x.code}</Link></Copyable></Td>
                   <Td right>{fmtNum(x.count)}</Td>
                   <Td className="num whitespace-nowrap">{fmtDateTime(x.first_at)}</Td>
                   <Td className="num whitespace-nowrap">{fmtDateTime(x.last_at)}</Td>

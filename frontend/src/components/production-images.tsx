@@ -4,7 +4,7 @@ import { Download, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useState } from 'react'
 import { get, upload } from '../lib/api'
 import { today, saveFile, useAuthImage, usePermissions } from './production-parts'
-import { Button, ErrorBox, Field, Modal, Notice, Spinner } from './ui'
+import { Button, ErrorBox, Field, Modal, Spinner, toastResult } from './ui'
 
 export const CATEGORIES = ['Phiếu kiểm hàng', 'Phiếu giao hàng', 'Biên bản đối soát', 'Khác']
 
@@ -35,7 +35,7 @@ export function ImageUpload({ kind, targetId, defaultDate, onDone }: { kind: 'dr
   const [day, setDay] = useState(defaultDate || today())
   const [category, setCategory] = useState(CATEGORIES[0])
   const [note, setNote] = useState('')
-  const [done, setDone] = useState('')
+  const setDone = toastResult
   const [inputKey, setInputKey] = useState(0)
   const save = useMutation({
     mutationFn: () => {
@@ -59,7 +59,6 @@ export function ImageUpload({ kind, targetId, defaultDate, onDone }: { kind: 'dr
       </div>
       <Field label="Ghi chú"><input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></Field>
       <Button type="button" size="sm" variant="secondary" disabled={!files.length} loading={save.isPending} onClick={() => save.mutate()}>Lưu thêm ảnh phiếu kiểm</Button>
-      {done && <Notice tone="success">{done}</Notice>}
       <ErrorBox error={save.error} />
     </div>
   )

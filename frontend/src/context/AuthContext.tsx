@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { TOKEN_STORAGE_KEY, get, post, session } from '../lib/api'
 import type { Me, Workspace } from '../lib/types'
+import { forgetScreenState } from '../lib/kept'
 
 interface AuthState {
   me: Me | null
@@ -64,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session.token = r.token
       apply(r.me)
     },
-    logout() { session.token = null; session.workspace = null; setMe(null); setWsId(null) },
+    logout() { forgetScreenState(); session.token = null; session.workspace = null; setMe(null); setWsId(null) },
     selectWorkspace(id) { session.workspace = id; setWsId(id) },
   }), [me, loading, wsId, apply])
 

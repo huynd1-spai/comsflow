@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts'
 import { Link } from 'react-router-dom'
 import { fmtRoi, type Overview as OverviewData, type PerfGroup } from '../../components/marketing-model'
@@ -10,6 +10,7 @@ import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtNum, fmtPct, fmtVnd } from '../../lib/format'
 import { SERIES } from '../../lib/chart'
+import { useKept } from '../../lib/kept'
 
 const short = (v: number) => (Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}tỷ` : Math.abs(v) >= 1e6 ? `${Math.round(v / 1e6)}tr` : String(v))
 
@@ -17,7 +18,7 @@ function Ranking({ title, rows, empty, metric }: { title: string; rows: PerfGrou
   return (
     <Card title={title} padded={false}>
       {rows.length === 0 ? <div className="p-4"><Empty>{empty}</Empty></div> : (
-        <Table head={[{ label: 'KOC' }, { label: 'Đã chi', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'Đơn', right: true }, { label: 'ROI', right: true }, { label: 'CPO', right: true }]}>
+        <Table paginate unit="KOC" pageParam="p21" head={[{ label: 'KOC' }, { label: 'Đã chi', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'Đơn', right: true }, { label: 'ROI', right: true }, { label: 'CPO', right: true }]}>
           {rows.map((r) => (
             <tr key={r.key}><Td>{r.name}</Td><Td right>{fmtNum(r.spend)}</Td><Td right className={metric === 'gmv' ? 'font-semibold' : ''}>{fmtNum(r.gmv)}</Td><Td right>{fmtNum(r.orders)}</Td>
               <Td right className={metric === 'roi' ? 'font-semibold' : ''}>{fmtRoi(r.roi)}</Td><Td right>{r.cpo == null ? '—' : fmtNum(r.cpo)}</Td></tr>
@@ -44,13 +45,13 @@ function VideoPerformance() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && k && (
         <div className="space-y-5">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat label="Chiến dịch đang chạy" value={String(k.active_campaigns)} sub={<Link to="/marketing/campaigns" className="underline">Xem chiến dịch</Link>} />
-            <Stat label="Chi phí đã trả" value={fmtVnd(k.spend)} sub="Thanh toán đã trả trong kỳ (trừ hoàn lại)" />
-            <Stat label="GMV theo video" value={fmtVnd(k.gmv)} sub={`${fmtNum(k.orders)} đơn · từ dữ liệu nhập / nhập tay`} />
-            <Stat label="ROI video (GMV / đã trả)" value={fmtRoi(k.roi)} tone={k.roi == null ? undefined : k.roi >= 1 ? 'good' : 'bad'} sub={k.cpo != null ? `CPO ${fmtVnd(k.cpo)} / đơn` : 'Chưa tính được (chưa chi hoặc chưa có đơn)'} />
-            <Stat label="Công nợ KOC còn phải trả" value={fmtVnd(k.outstanding_payables)} sub={<Link to="/marketing/payments" className="underline">Đối soát</Link>} />
-            <Stat label="Khoản quá hạn" value={String(k.overdue_payments)} tone={k.overdue_payments ? 'bad' : 'good'} sub={k.overdue_payments ? fmtVnd(k.overdue_amount) : 'Không có khoản quá hạn'} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Stat label="Chiến dịch đang chạy" info="Chiến dịch đang ở trạng thái chạy." value={String(k.active_campaigns)} sub={<Link to="/marketing/campaigns" className="underline">Xem chiến dịch</Link>} />
+            <Stat label="Chi phí đã trả" info="Tổng thanh toán KOC đã trả trong kỳ, trừ khoản hoàn lại. Đơn vị đồng." value={fmtVnd(k.spend)} sub="Thanh toán đã trả trong kỳ (trừ hoàn lại)" />
+            <Stat label="GMV theo video" info="Doanh số gắn với video và LIVE từ file đã nhập hoặc nhập tay. Không phải lợi nhuận." value={fmtVnd(k.gmv)} sub={`${fmtNum(k.orders)} đơn · từ dữ liệu nhập / nhập tay`} />
+            <Stat label="ROI video (GMV / đã trả)" info="GMV theo video chia cho chi phí đã trả. Chỉ tính được khi đã có chi phí." value={fmtRoi(k.roi)} tone={k.roi == null ? undefined : k.roi >= 1 ? 'good' : 'bad'} sub={k.cpo != null ? `CPO ${fmtVnd(k.cpo)} / đơn` : 'Chưa tính được (chưa chi hoặc chưa có đơn)'} />
+            <Stat label="Công nợ KOC còn phải trả" info="Số tiền còn nợ trên các khoản thanh toán chưa trả hết. Đơn vị đồng." value={fmtVnd(k.outstanding_payables)} sub={<Link to="/marketing/payments" className="underline">Đối soát</Link>} />
+            <Stat label="Khoản quá hạn" info="Số khoản thanh toán đã qua hạn mà chưa trả hết." value={String(k.overdue_payments)} tone={k.overdue_payments ? 'bad' : 'good'} sub={k.overdue_payments ? fmtVnd(k.overdue_amount) : 'Không có khoản quá hạn'} />
             <Stat label="Booking hoàn thành đúng hạn" value={k.on_time_rate == null ? '—' : fmtPct(k.on_time_rate, 0)} sub={k.on_time_total ? `${k.on_time}/${k.on_time_total} booking có hạn giao trong kỳ` : 'Chưa có booking giao trong kỳ'} />
             <Stat label="Nội dung được tính" value={fmtNum(d.data_basis.content_counted)} sub={`${d.data_basis.from_import} từ file đã nhập · ${d.data_basis.manual} nhập tay`} />
           </div>
@@ -82,14 +83,14 @@ function VideoPerformance() {
 
           <Card title="Hiệu quả theo chiến dịch" padded={false}>
             {d.campaigns.length === 0 ? <div className="p-4"><Empty>Chưa có chiến dịch có booking.</Empty></div> : (
-              <Table head={[{ label: 'Chiến dịch' }, { label: 'Booking', right: true }, { label: 'Đã chi', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'Đơn', right: true }, { label: 'ROI', right: true }, { label: 'CPO', right: true }, { label: 'Tương tác', right: true }]}>
+              <Table paginate unit="chiến dịch" pageParam="p86" head={[{ label: 'Chiến dịch' }, { label: 'Booking', right: true }, { label: 'Đã chi', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'Đơn', right: true }, { label: 'ROI', right: true }, { label: 'CPO', right: true }, { label: 'Tương tác', right: true }]}>
                 {d.campaigns.map((c) => <tr key={c.key}><Td>{c.name}</Td><Td right>{c.bookings}</Td><Td right>{fmtNum(c.spend)}</Td><Td right>{fmtNum(c.gmv)}</Td><Td right>{fmtNum(c.orders)}</Td><Td right>{fmtRoi(c.roi)}</Td><Td right>{c.cpo == null ? '—' : fmtNum(c.cpo)}</Td><Td right>{fmtPct(c.engagement, 2)}</Td></tr>)}
               </Table>
             )}
           </Card>
           <Card title="Hiệu quả theo agency" padded={false}>
             {d.agencies.length === 0 ? <div className="p-4"><Empty>Chưa có booking qua agency.</Empty></div> : (
-              <Table head={[{ label: 'Agency' }, { label: 'Booking', right: true }, { label: 'Đã chi', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'ROI', right: true }, { label: 'Công nợ còn lại', right: true }]}>
+              <Table paginate unit="agency" pageParam="p93" head={[{ label: 'Agency' }, { label: 'Booking', right: true }, { label: 'Đã chi', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'ROI', right: true }, { label: 'Công nợ còn lại', right: true }]}>
                 {d.agencies.map((c) => <tr key={c.key}><Td>{c.name}</Td><Td right>{c.bookings}</Td><Td right>{fmtNum(c.spend)}</Td><Td right>{fmtNum(c.gmv)}</Td><Td right>{fmtRoi(c.roi)}</Td><Td right>{fmtNum(c.outstanding)}</Td></tr>)}
               </Table>
             )}
@@ -101,11 +102,11 @@ function VideoPerformance() {
 }
 
 export default function Overview() {
-  const [tab, setTab] = useState<'hub' | 'video'>('hub')
+  const [tab, setTab] = useKept<'hub' | 'video'>('Overview.tab', 'hub')
   return (
     <>
       <PageHeader title="Tổng quan & hiệu quả" subtitle="KOC, đơn hàng mẫu và GMV Affiliate theo kỳ báo cáo." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label="Chế độ xem">
           <Button size="sm" role="tab" aria-selected={tab === 'hub'} variant={tab === 'hub' ? 'primary' : 'secondary'} onClick={() => setTab('hub')}>Điều hành KOC</Button>
           <Button size="sm" role="tab" aria-selected={tab === 'video'} variant={tab === 'video' ? 'primary' : 'secondary'} onClick={() => setTab('video')}>Hiệu quả theo video và thanh toán (tùy chọn)</Button>

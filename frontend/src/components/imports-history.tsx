@@ -3,15 +3,12 @@ import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
 import { del, get, post } from '../lib/api'
-import { fmtDate, fmtNum } from '../lib/format'
+import { fmtDate, fmtNum, fmtStamp } from '../lib/format'
 import { DATA_QUERY_KEYS, type ImportList, type ImportRecordRow } from './imports-types'
 
 interface DeleteResult { alreadyDeleted: boolean; rows_deleted?: number; storage_deleted: boolean }
 
-const fmtDateTime = (iso: string) => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
-}
+const fmtDateTime = fmtStamp
 
 export default function ImportHistory() {
   const qc = useQueryClient()
@@ -61,7 +58,7 @@ export default function ImportHistory() {
       <div className="px-4"><ErrorBox error={q.error} onRetry={() => q.refetch()} /></div>
       {q.data && q.data.imports.length === 0 && <div className="p-4"><Empty>Chưa có file nào được nhập.</Empty></div>}
       {q.data && q.data.imports.length > 0 && (
-        <Table head={[{ label: 'Loại' }, { label: 'File' }, { label: 'Kỳ' }, { label: 'Tổng dòng', right: true }, { label: 'Mới', right: true }, { label: 'Cập nhật', right: true }, { label: 'Nhập lúc' }, { label: 'File gốc' }, { label: '' }]}>
+        <Table paginate unit="file nhập" head={[{ label: 'Loại' }, { label: 'File' }, { label: 'Kỳ' }, { label: 'Tổng dòng', right: true }, { label: 'Mới', right: true }, { label: 'Cập nhật', right: true }, { label: 'Nhập lúc' }, { label: 'File gốc' }, { label: '' }]}>
           {q.data.imports.map((r) => (
             <tr key={r.id}>
               <Td className="whitespace-nowrap">{r.label}</Td>

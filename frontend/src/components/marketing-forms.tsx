@@ -15,7 +15,7 @@ export function CampaignFormModal({ campaign, onClose, onSaved }: { campaign: Ca
   })
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
   const locked = campaign != null && campaign.status !== 'draft'
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu chiến dịch.' },
     mutationFn: () => {
       const body = {
         code: f.code.trim(), name: f.name.trim(), start_date: f.start_date, end_date: f.end_date, budget: toInt(f.budget), goal: f.goal.trim(),
@@ -64,7 +64,7 @@ export function BookingFormModal({ booking, campaign, campaigns, onClose, onSave
   const set = (k: keyof typeof f, v: string | boolean) => setF((s) => ({ ...s, [k]: v }))
   const accounts = useQuery({ queryKey: ['marketing', 'accounts', f.koc], queryFn: () => get<Account[]>('/marketing/accounts', { partner_id: f.koc }), enabled: !!f.koc })
   const isAgency = f.type === 'AGENCY'
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu booking.' },
     mutationFn: () => {
       const body = {
         campaign_id: f.campaign_id || null, campaign_label: f.campaign_id ? '' : f.campaign_label.trim(), koc_partner_id: f.koc, account_id: f.account || null,
@@ -150,7 +150,7 @@ export function AccountFormModal({ account, partner, onClose, onSaved }:
   const id = useId()
   const [f, setF] = useState({ handle: account?.handle ?? '', followers: strNum(account?.followers), category: account?.category ?? '', status: account?.status ?? 'active', note: account?.note ?? '' })
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu tài khoản KOC.' },
     mutationFn: () => {
       const body = { handle: f.handle.trim(), platform: 'tiktok', followers: toInt(f.followers), category: f.category.trim(), status: f.status, note: f.note.trim(), version: account?.version }
       return account ? put(`/marketing/accounts/${account.id}`, body) : post(`/marketing/kocs/${partner.id}/accounts`, body)

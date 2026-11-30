@@ -17,11 +17,11 @@ export function SessionPanel({ warehouse, selected, onSelect, canScan }: { wareh
   const list = useQuery({ queryKey: ['returns', 'sessions'], queryFn: () => get<HandoverSession[]>('/returns/sessions', { open_only: true }) })
   const open = (list.data ?? []).filter((s) => String(s.warehouse_id) === warehouse)
   const detail = useQuery({ queryKey: ['returns', 'session', selected], queryFn: () => get<HandoverSession>(`/returns/sessions/${selected}`), enabled: !!selected })
-  const create = useMutation({
+  const create = useMutation({ meta: { success: 'Đã mở phiên nhận hàng hoàn.' },
     mutationFn: () => post<HandoverSession>('/returns/sessions', { warehouse_id: Number(warehouse), carrier_id: carrier || null, courier_name: courier, note }),
     onSuccess: (s) => { setCourier(''); setNote(''); onSelect(s.id); void qc.invalidateQueries({ queryKey: ['returns'] }) },
   })
-  const close = useMutation({
+  const close = useMutation({ meta: { success: 'Đã đóng phiên nhận hàng hoàn.' },
     mutationFn: () => post(`/returns/sessions/${selected}/close`),
     onSuccess: () => { onSelect(''); void qc.invalidateQueries({ queryKey: ['returns'] }) },
   })

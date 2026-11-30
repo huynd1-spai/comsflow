@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { CaseDetailModal } from '../../components/production-case-detail'
 import { ExportButtons } from '../../components/production-parts'
 import { CASE_STATUS, type CaseList, type Criteria } from '../../components/production-quality-model'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td, Copyable } from '../../components/ui'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 
@@ -27,7 +27,7 @@ export default function ProductionDefects() {
   return (
     <>
       <PageHeader title="Hàng lỗi / hỏng" subtitle="Nợ xử lý theo case: số còn mở, đang ở đâu, ai xử lý, hạn nào. Sửa về không làm tăng số nhận mới." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Card>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Tìm case, lệnh, SKU, phiếu"><input type="search" value={filters.q} onChange={(e) => set({ q: e.target.value })} /></Field>
@@ -52,10 +52,10 @@ export default function ProductionDefects() {
         {d && (
           <Card title={`${fmtNum(d.items.length)} case · còn mở ${fmtNum(d.open_units)} sản phẩm`} padded={false}>
             {!d.items.length ? <div className="p-4"><Empty>Không có case trong phạm vi này. Case được mở khi duyệt QC có hàng cần sửa hoặc loại.</Empty></div> : (
-              <Table head={[{ label: 'Case / nguồn' }, { label: 'SKU / chuẩn' }, { label: 'Xưởng · lệnh' }, { label: 'Lỗi' }, { label: 'SL đầu', right: true }, { label: 'SL còn mở', right: true }, { label: 'Đang ở đâu' }, { label: 'Phương án · chủ việc' }, { label: 'Hạn / trạng thái' }, { label: 'Tuổi (ngày)', right: true }]}>
+              <Table paginate unit="case" pageParam="p55" head={[{ label: 'Case / nguồn' }, { label: 'SKU / chuẩn' }, { label: 'Xưởng · lệnh' }, { label: 'Lỗi' }, { label: 'SL đầu', right: true }, { label: 'SL còn mở', right: true }, { label: 'Đang ở đâu' }, { label: 'Phương án · chủ việc' }, { label: 'Hạn / trạng thái' }, { label: 'Tuổi (ngày)', right: true }]}>
                 {d.items.map((c) => (
                   <tr key={c.id}>
-                    <Td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={() => set({ case: c.id })}>{c.code}</button><div className="text-xs text-ink-500">{c.receipt_number}{c.parent && ` · tách từ ${c.parent}`}</div></Td>
+                    <Td><Copyable value={c.code} label="mã case"><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={() => set({ case: c.id })}>{c.code}</button></Copyable><div className="text-xs text-ink-500">{c.receipt_number}{c.parent && ` · tách từ ${c.parent}`}</div></Td>
                     <Td className="min-w-40">{c.sku} · {c.color} · {c.size}<div className="text-xs text-ink-500">{c.standard}</div></Td>
                     <Td>{c.supplier}<div className="text-xs text-ink-500">{c.order_code}</div></Td>
                     <Td className="text-xs">{c.defect_codes.join(', ')}{c.severity && <div className="text-ink-500">{c.severity}</div>}</Td>

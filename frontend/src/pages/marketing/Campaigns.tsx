@@ -7,9 +7,10 @@ import { type Booking, type Campaign, type CampaignStatus, BOOKING_LABEL, BOOKIN
 import {
   BudgetBar, ConfirmModal, Flash, ReadOnlyNote, StatusTag, campaignText, useCampaignList, useFlash, useInvalidateMk, useMkWrite,
 } from '../../components/marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td, Copyable, ActionMenu } from '../../components/ui'
 import { ApiError, del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 const STATUS_COPY: Record<string, string[]> = {
   active: ['Kích hoạt chiến dịch để theo dõi ngân sách. Trạng thái chiến dịch không chặn việc đổi trạng thái booking.'],
@@ -18,9 +19,9 @@ const STATUS_COPY: Record<string, string[]> = {
 
 /** Every booking (a campaign is optional): the main booking list of the reference flow. */
 function BookingList({ canWrite, campaigns, onOpen, onCreate }: { canWrite: boolean; campaigns: Campaign[]; onOpen: (id: string) => void; onCreate: () => void }) {
-  const [q, setQ] = useState('')
-  const [status, setStatus] = useState('')
-  const [type, setType] = useState('')
+  const [q, setQ] = useKept('BookingList.q', '')
+  const [status, setStatus] = useKept('BookingList.status', '')
+  const [type, setType] = useKept('BookingList.type', '')
   const list = useQuery({ queryKey: ['marketing', 'bookings', { status }], queryFn: () => get<Booking[]>('/marketing/bookings', { status }) })
   const needle = q.trim().toLowerCase()
   const rows = (list.data ?? []).filter((b) => (!type || b.booking_type === type) && (!needle || `${b.koc_name} ${b.handle ?? ''} ${campaignText(b)} ${b.agency_name ?? ''} ${b.owner_name}`.toLowerCase().includes(needle)))
@@ -36,7 +37,7 @@ function BookingList({ canWrite, campaigns, onOpen, onCreate }: { canWrite: bool
       {list.isLoading && <Spinner />}
       <div className="px-4"><ErrorBox error={list.error} onRetry={() => list.refetch()} /></div>
       {!list.isLoading && rows.length === 0 ? <div className="p-4"><Empty>Chưa có booking{campaigns.length ? '' : ' (không cần tạo chiến dịch trước)'}.</Empty></div> : (
-        <Table head={[{ label: 'KOC' }, { label: 'Chiến dịch' }, { label: 'Loại' }, { label: 'Phụ trách' }, { label: 'Thời gian' }, { label: 'Trạng thái' }, { label: 'Booking fee', right: true }, { label: 'Phí Agency', right: true }, { label: 'Đơn mẫu', right: true }, { label: 'Chi phí ghi nhận', right: true }, { label: 'Đã trả', right: true }, { label: '' }]}>
+        <Table paginate unit="booking" pageParam="bpage" head={[{ label: 'KOC' }, { label: 'Chiến dịch' }, { label: 'Loại' }, { label: 'Phụ trách' }, { label: 'Thời gian' }, { label: 'Trạng thái' }, { label: 'Booking fee', right: true }, { label: 'Phí Agency', right: true }, { label: 'Đơn mẫu', right: true }, { label: 'Chi phí ghi nhận', right: true }, { label: 'Đã trả', right: true }, { label: '' }]}>
           {rows.map((b) => (
             <tr key={b.id}>
               <Td><div className="font-medium">{b.koc_name}</div><div className="text-xs text-ink-500">{b.handle ? `@${b.handle}` : b.koc_code}</div></Td>
@@ -59,9 +60,9 @@ export default function Campaigns() {
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const [tab, setTab] = useState<'bookings' | 'campaigns'>('bookings')
+  const [tab, setTab] = useKept<'bookings' | 'campaigns'>('Campaigns.tab', 'bookings')
   const [newBooking, setNewBooking] = useState(false)
-  const [filter, setFilter] = useState<'' | CampaignStatus>('')
+  const [filter, setFilter] = useKept<'' | CampaignStatus>('Campaigns.filter', '')
   const camps = useCampaignList()
   const all = camps.data ?? []
   const rows = filter ? all.filter((c) => c.status === filter) : all
@@ -85,7 +86,7 @@ export default function Campaigns() {
     <>
       <PageHeader title="Booking & chiến dịch" subtitle="Mỗi lần hợp tác là một booking (Shop hoặc Agency). Chiến dịch có ngân sách là tùy chọn."
         actions={canWrite ? (tab === 'bookings' ? <Button onClick={() => setNewBooking(true)}><Plus className="h-4 w-4" />Thêm booking</Button> : <Button onClick={() => setForm({ c: null })}><Plus className="h-4 w-4" />Tạo chiến dịch</Button>) : undefined} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
         <div className="flex gap-2" role="tablist" aria-label="Chế độ xem">
@@ -105,10 +106,10 @@ export default function Campaigns() {
           <div className="p-3"><ErrorBox error={camps.error} onRetry={() => camps.refetch()} /></div>
           {!camps.isLoading && rows.length === 0 && <div className="p-4"><Empty>Chưa có chiến dịch{filter ? ' ở trạng thái này' : ''}.{canWrite ? ' Bấm "Tạo chiến dịch" để bắt đầu.' : ''}</Empty></div>}
           {rows.length > 0 && (
-            <Table head={[{ label: 'Chiến dịch' }, { label: 'Thời gian' }, { label: 'Trạng thái' }, { label: 'Ngân sách' }, { label: 'Chi phí ghi nhận', right: true }, { label: 'Đã trả', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'ROI', right: true }, { label: 'Booking', right: true }, { label: 'Thao tác', right: true }]}>
+            <Table paginate unit="chiến dịch" pageParam="cpage" head={[{ label: 'Chiến dịch' }, { label: 'Thời gian' }, { label: 'Trạng thái' }, { label: 'Ngân sách' }, { label: 'Chi phí ghi nhận', right: true }, { label: 'Đã trả', right: true }, { label: 'GMV (nhập)', right: true }, { label: 'ROI', right: true }, { label: 'Booking', right: true }, { label: 'Thao tác', right: true }]}>
               {rows.map((c) => (
                 <tr key={c.id} className={selected?.id === c.id ? 'bg-brand-50/50' : ''}>
-                  <Td><button className="text-left font-medium text-brand-700 hover:underline" onClick={() => setSelected(c.id)} aria-label={`Chọn chiến dịch ${c.code}`}>{c.code}</button><div className="max-w-[16rem] truncate text-xs text-ink-500">{c.name}</div></Td>
+                  <Td><Copyable value={c.code} label="mã chiến dịch"><button className="text-left font-medium text-brand-700 hover:underline" onClick={() => setSelected(c.id)} aria-label={`Chọn chiến dịch ${c.code}`}>{c.code}</button></Copyable><div className="max-w-[16rem] truncate text-xs text-ink-500">{c.name}</div></Td>
                   <Td>{fmtDate(c.start_date)} – {fmtDate(c.end_date)}</Td>
                   <Td><StatusTag kind="campaign" value={c.status} /></Td>
                   <Td>
@@ -118,9 +119,11 @@ export default function Campaigns() {
                   <Td right>
                     {canWrite && (
                       <div className="flex flex-wrap justify-end gap-1">
-                        {CAMPAIGN_NEXT[c.status].map((to) => <Button key={to} size="sm" variant={to === 'closed' ? 'secondary' : 'primary'} onClick={() => { changeStatus.reset(); setStatusTarget({ c, to }) }}>{to === 'active' ? 'Kích hoạt' : 'Đóng'}</Button>)}
-                        {c.status !== 'closed' && <Button size="sm" variant="ghost" aria-label={`Sửa chiến dịch ${c.code}`} onClick={() => setForm({ c })}><Pencil className="h-3.5 w-3.5" /></Button>}
-                        {c.status === 'draft' && c.bookings_count + c.cancelled_bookings === 0 && <Button size="sm" variant="ghost" aria-label={`Xóa chiến dịch ${c.code}`} onClick={() => { remove.reset(); setDelTarget(c) }}><Trash2 className="h-3.5 w-3.5 text-rose-600" /></Button>}
+                          {CAMPAIGN_NEXT[c.status].map((to) => <Button key={to} size="sm" variant="secondary" onClick={() => { changeStatus.reset(); setStatusTarget({ c, to }) }}>{to === 'active' ? 'Kích hoạt' : 'Đóng'}</Button>)}
+                          <ActionMenu label={`Thao tác khác với chiến dịch ${c.code}`} actions={[
+                            c.status !== 'closed' && { label: 'Sửa chiến dịch', icon: Pencil, onSelect: () => setForm({ c }) },
+                            c.status === 'draft' && c.bookings_count + c.cancelled_bookings === 0 && { label: 'Xóa chiến dịch', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setDelTarget(c) } },
+                          ]} />
                       </div>
                     )}
                   </Td>

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Notice, Table, Td } from './ui'
+import { Badge, Notice, Table, Td, Copyable } from './ui'
 import { useAuth } from '../context/AuthContext'
 import { get } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
@@ -70,7 +70,7 @@ export function CaseTable({ rows, onOpen, empty, selection }: {
       {rows.map((c) => (
         <tr key={c.id} className="align-top hover:bg-ink-50">
           {selection && <Td><input type="checkbox" aria-label={`Chọn ${c.number}`} checked={selection.picked.has(c.id)} onChange={() => selection.toggle(c)} /></Td>}
-          <Td><button type="button" className="whitespace-nowrap font-medium text-brand-700 hover:underline" onClick={() => onOpen(c.id)}>{c.number}</button><div className="text-xs text-ink-500">{c.external_id}</div></Td>
+          <Td><Copyable value={c.number} label="mã hồ sơ"><button type="button" className="whitespace-nowrap font-medium text-brand-700 hover:underline" onClick={() => onOpen(c.id)}>{c.number}</button></Copyable><div className="text-xs text-ink-500">{c.external_id}</div></Td>
           <Td><div className="num break-all">{c.tracking_codes.join(', ') || '—'}</div><div className="text-xs text-ink-500">{c.order_number}</div></Td>
           <Td>{channelLabel(c.order_channel)}<div className="text-xs text-ink-500">{c.shop}</div></Td>
           <Td>{c.carrier || '—'}</Td>

@@ -1,16 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Link } from 'react-router-dom'
 import { PAY_KIND_LABEL, fmtRoi, monthLabel, type BudgetReport } from '../../components/marketing-model'
 import { BudgetBar, StatusTag } from '../../components/marketing-ui'
 import { ExportReportButton, EMPTY_FILTERS, KocSummaryTable, ReportCharts, ReportFilterBar, ReportKpis, ReportWarnings, useSampleReport, type ReportFilters } from '../../components/marketing-report'
-import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, Copyable } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
 import { MUTED, SERIES } from '../../lib/chart'
+import { useKept } from '../../lib/kept'
 
 /** Optional extra: planned campaign budgets against recorded cost and cash paid, for the period of the top bar. */
 export function CampaignBudgetSection() {
@@ -31,7 +32,7 @@ export function CampaignBudgetSection() {
       {d && (
         <div className="space-y-5">
           {d.warnings.map((w) => <Notice key={w} tone="danger">{w}</Notice>)}
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Stat label="Chi phí Marketing đã chi (trong kỳ)" value={fmtVnd(d.marketing_cost.total)} sub={`${d.marketing_cost.payments} khoản đã trả, đã trừ hoàn lại`} />
             <Stat label="Ngân sách chiến dịch đang mở" value={fmtVnd(budgetTotal)} />
             <Stat label="Chi phí ghi nhận của chiến dịch đang mở" value={fmtVnd(committedTotal)} tone={budgetTotal > 0 && committedTotal > budgetTotal ? 'bad' : undefined} sub={budgetTotal ? `${fmtNum(budgetTotal - committedTotal)} ₫ còn lại` : undefined} />
@@ -50,7 +51,7 @@ export function CampaignBudgetSection() {
               <Table head={[{ label: 'Chiến dịch' }, { label: 'Thời gian' }, { label: 'Ngân sách', right: true }, { label: 'Chi phí ghi nhận', right: true }, { label: 'Đã trả', right: true }, { label: 'Còn lại (theo ghi nhận)', right: true }, { label: 'Mức dùng' }, { label: 'GMV video (nhập)', right: true }, { label: 'ROI', right: true }, { label: 'Trong đó: đơn mẫu', right: true }]}>
                 {camps.map((c) => (
                   <tr key={c.id}>
-                    <Td><div className="font-medium">{c.code}</div><div className="flex items-center gap-1 text-xs text-ink-500"><StatusTag kind="campaign" value={c.status} />{c.over_budget && <Badge tone="red">Vượt</Badge>}</div></Td>
+                    <Td><div className="font-medium"><Copyable value={c.code} label="mã chiến dịch">{c.code}</Copyable></div><div className="flex items-center gap-1 text-xs text-ink-500"><StatusTag kind="campaign" value={c.status} />{c.over_budget && <Badge tone="red">Vượt</Badge>}</div></Td>
                     <Td>{fmtDate(c.start_date)} – {fmtDate(c.end_date)}</Td>
                     <Td right>{c.has_budget ? fmtNum(c.budget) : 'Chưa đặt'}</Td><Td right>{fmtNum(c.committed)}</Td><Td right>{fmtNum(c.spent)}</Td>
                     <Td right className={c.remaining != null && c.remaining < 0 ? 'text-rose-600' : ''}>{c.remaining == null ? '—' : fmtNum(c.remaining)}</Td>
@@ -96,15 +97,15 @@ export function CampaignBudgetSection() {
 }
 
 export default function Budget() {
-  const [tab, setTab] = useState<'cost' | 'campaign'>('cost')
-  const [filters, setFilters] = useState<ReportFilters>(EMPTY_FILTERS)
+  const [tab, setTab] = useKept<'cost' | 'campaign'>('Budget.tab', 'cost')
+  const [filters, setFilters] = useKept<ReportFilters>('Budget.filters', EMPTY_FILTERS)
   const report = useSampleReport(filters)
   const d = report.data
   return (
     <>
       <PageHeader title="Ngân sách & chi phí" subtitle="Chi phí ghi nhận: hàng mẫu, vận chuyển, đóng gói, booking fee và phí Agency. Số đã trả hiển thị bên cạnh."
         actions={tab === 'cost' ? <ExportReportButton kind="budget" filters={filters} label="Xuất báo cáo Excel (4 sheet)" /> : undefined} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label="Chế độ xem">
           <Button size="sm" role="tab" aria-selected={tab === 'cost'} variant={tab === 'cost' ? 'primary' : 'secondary'} onClick={() => setTab('cost')}>Chi phí ghi nhận</Button>
           <Button size="sm" role="tab" aria-selected={tab === 'campaign'} variant={tab === 'campaign' ? 'primary' : 'secondary'} onClick={() => setTab('campaign')}>Ngân sách chiến dịch (tùy chọn)</Button>

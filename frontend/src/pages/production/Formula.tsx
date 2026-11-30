@@ -24,13 +24,13 @@ function Editor({ table }: { table: ForecastTable }) {
   const can = useCapabilities()
   const refresh = useRefresh()
   const [p, setP] = useState<Policy>(table.policy)
-  const save = useMutation({ mutationFn: () => api<Policy>('PUT', '/production/policy', { body: p }), onSuccess: refresh })
+  const save = useMutation({ meta: { success: 'Đã lưu công thức gối hàng.' }, mutationFn: () => api<Policy>('PUT', '/production/policy', { body: p }), onSuccess: refresh })
   const editable = can('plan')
   const fields: [('target_days' | 'lead_days' | 'safe_days' | 'moq' | 'round_to'), string, number, number][] = [
     ['target_days', 'Ngày tồn mục tiêu', 1, 45], ['lead_days', 'Ngày chờ xưởng (lead time)', 0, 30], ['safe_days', 'Ngày tồn an toàn', 0, 20], ['moq', 'MOQ (số tối thiểu mỗi lần đặt)', 1, 100000], ['round_to', 'Bội số lô', 1, 1000]]
   const five = table.five_day
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <Card title={`Công thức · bản ${table.policy.version || 'mặc định'}`}>
         <div className="space-y-1 text-sm">
           <p><b>SL cần = max(0, nhịp bán × ngày phủ − tồn khả dụng − hàng chờ hợp lệ)</b></p>
@@ -41,7 +41,7 @@ function Editor({ table }: { table: ForecastTable }) {
       </Card>
       <Card title="Tham số">
         <fieldset disabled={!editable} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-3">{fields.map(([k, label, min, max]) => <Field key={k} label={`${label} (${min}–${max})`}><input type="number" min={min} max={max} value={p[k]} onChange={(e) => setP({ ...p, [k]: Number(e.target.value) })} /></Field>)}
+          <div className="grid gap-4 sm:grid-cols-3">{fields.map(([k, label, min, max]) => <Field key={k} label={`${label} (${min}–${max})`}><input type="number" min={min} max={max} value={p[k]} onChange={(e) => setP({ ...p, [k]: Number(e.target.value) })} /></Field>)}
             <Field label="Nhịp bán"><select value={p.window_days} onChange={(e) => setP({ ...p, window_days: Number(e.target.value) })}><option value={2}>2 ngày đủ gần nhất (mặc định)</option><option value={5}>5 ngày đủ dữ liệu</option></select></Field>
           </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={p.include_lead} onChange={(e) => setP({ ...p, include_lead: e.target.checked })} />Cộng lead time vào ngày phủ</label>

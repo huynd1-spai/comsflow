@@ -8,11 +8,13 @@ import {
 } from '../../components/orders-model'
 import { OrderStatusBadge } from '../../components/orders-parts'
 import { SalesOrderForm, useWarehouses } from '../../components/orders-sales-form'
-import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td, ActionMenu, CopyButton } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { usePeriod } from '../../context/PeriodContext'
 import { ApiError, del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { Flash } from '../../components/marketing-ui'
+import { useListState } from '../../lib/listState'
 
 type FormTarget = { order: SalesOrder | null } | null
 type Flash = { tone: 'success' | 'warning'; text: string }
@@ -56,10 +58,12 @@ export default function SalesOrders() {
   const { workspace } = useAuth()
   const qc = useQueryClient()
   const canWrite = !!workspace?.can.orders_write
-  const [type, setType] = useState<SalesType>('wholesale')
-  const [status, setStatus] = useState<'' | SalesStatus>('')
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
+  const [kept, keep] = useListState({ type: 'wholesale', status: '', q: '' })
+  const type = kept.type as SalesType
+  const status = kept.status as '' | SalesStatus
+  const q = kept.q
+  const setStatus = (v: '' | SalesStatus) => keep({ status: v })
+  const [search, setSearch] = useState(q)
   const [form, setForm] = useState<FormTarget>(null)
   const [statusTarget, setStatusTarget] = useState<{ order: SalesOrder; to: SalesStatus } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<SalesOrder | null>(null)
@@ -67,7 +71,7 @@ export default function SalesOrders() {
   const [flash, setFlash] = useState<Flash[]>([])
 
   useEffect(() => {
-    const t = window.setTimeout(() => setQ(search.trim()), 300)
+    const t = window.setTimeout(() => { if (search.trim() !== q) keep({ q: search.trim() }) }, 300)
     return () => window.clearTimeout(t)
   }, [search])
 
@@ -111,7 +115,7 @@ export default function SalesOrders() {
   const tabBtn = (id: SalesType, label: string) => (
     <button
       role="tab" aria-selected={type === id} id={`tab-${id}`} aria-controls="panel-sales"
-      onClick={() => { setType(id); setStatus(''); setSearch(''); setQ('') }}
+      onClick={() => { setSearch(''); keep({ type: id, status: '', q: '' }) }}
       className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium ${type === id ? 'border-brand-500 text-brand-700' : 'border-transparent text-ink-500 hover:text-ink-800'}`}
     >{label}</button>
   )
@@ -131,10 +135,10 @@ export default function SalesOrders() {
         actions={canWrite ? <Button onClick={() => setForm({ order: null })}><Plus className="h-4 w-4" />{internal ? 'Tạo đơn nội bộ' : 'Tạo đơn sỉ'}</Button> : undefined}
       />
 
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Notice tone="warning">Đơn sỉ và đơn nội bộ chưa được tính vào P&amp;L Tài chính trong phiên bản này.</Notice>
         {!canWrite && <Notice tone="info">Bạn chỉ có quyền xem: không tạo, sửa hay đổi trạng thái đơn được.</Notice>}
-        {flash.map((f, i) => <Notice key={i} tone={f.tone}>{f.text}</Notice>)}
+        <Flash items={flash} />
 
         <Card padded={false}>
           <div role="tablist" aria-label="Loại đơn" className="flex overflow-x-auto border-b border-ink-100 px-2">
@@ -170,7 +174,7 @@ export default function SalesOrders() {
               </Empty>
             )}
             {rows.length > 0 && (
-              <Table head={heads}>
+              <Table paginate unit="đơn" head={heads}>
                 {rows.map((o) => {
                   const a = o.amounts
                   const dim = o.status === 'cancelled' || o.status === 'draft' ? 'text-ink-500' : ''
@@ -178,7 +182,7 @@ export default function SalesOrders() {
                   const nexts = SALES_TRANSITIONS[o.status]
                   return (
                     <tr key={o.id}>
-                      <Td className="whitespace-nowrap font-medium">{o.number}</Td>
+                      <Td className="whitespace-nowrap"><span className="inline-flex items-center gap-1"><button type="button" className="font-semibold text-brand-700 hover:underline" aria-label={`Xem đơn ${o.number}`} onClick={() => setViewing(o)}>{o.number}</button><CopyButton value={o.number} label="số đơn" /></span></Td>
                       <Td className="whitespace-nowrap">{fmtDate(o.date)}</Td>
                       <Td>
                         <div>{who || '—'}</div>
@@ -190,23 +194,12 @@ export default function SalesOrders() {
                       <Td right className={`whitespace-nowrap ${dim}`}>{a.missing_cost ? <Badge tone="amber">Thiếu giá vốn</Badge> : fmtNum(a.cogs)}</Td>
                       <Td><OrderStatusBadge status={o.status} /></Td>
                       <Td right>
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" aria-label={`Xem đơn ${o.number}`} onClick={() => setViewing(o)}><Eye className="h-4 w-4" /><span className="hidden xl:inline">Xem</span></Button>
-                          {canWrite && SALES_EDITABLE.includes(o.status) && (
-                            <Button size="sm" variant="ghost" aria-label={`Sửa đơn ${o.number}`} onClick={() => setForm({ order: o })}><Pencil className="h-4 w-4" /><span className="hidden xl:inline">Sửa</span></Button>
-                          )}
-                          {canWrite && nexts.map((t) => {
-                            const { label, icon: Icon } = ACTION_META[t]
-                            return (
-                              <Button key={t} size="sm" variant="ghost" aria-label={`${label} đơn ${o.number}`} onClick={() => { changeStatus.reset(); setStatusTarget({ order: o, to: t }) }}>
-                                <Icon className={`h-4 w-4 ${t === 'cancelled' ? 'text-rose-600' : ''}`} /><span className="hidden xl:inline">{label}</span>
-                              </Button>
-                            )
-                          })}
-                          {canWrite && o.status === 'draft' && (
-                            <Button size="sm" variant="ghost" aria-label={`Xóa đơn nháp ${o.number}`} onClick={() => { remove.reset(); setDeleteTarget(o) }}><Trash2 className="h-4 w-4 text-rose-600" /><span className="hidden xl:inline">Xóa</span></Button>
-                          )}
-                        </div>
+                        <ActionMenu label={`Thao tác với đơn ${o.number}`} actions={[
+                          { label: 'Xem chi tiết', icon: Eye, onSelect: () => setViewing(o) },
+                          canWrite && SALES_EDITABLE.includes(o.status) && { label: 'Sửa đơn', icon: Pencil, onSelect: () => setForm({ order: o }) },
+                          ...(canWrite ? nexts.map((t) => ({ label: ACTION_META[t].label, icon: ACTION_META[t].icon, danger: t === 'cancelled', onSelect: () => { changeStatus.reset(); setStatusTarget({ order: o, to: t }) } })) : []),
+                          canWrite && o.status === 'draft' && { label: 'Xóa đơn nháp', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setDeleteTarget(o) } },
+                        ]} />
                       </Td>
                     </tr>
                   )

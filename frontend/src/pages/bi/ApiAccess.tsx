@@ -31,11 +31,11 @@ export default function BiApiAccess() {
   const [copied, setCopied] = useState(false)
   const [revoking, setRevoking] = useState<ApiKeyRow | null>(null)
 
-  const create = useMutation({
+  const create = useMutation({ meta: { success: 'Đã tạo khóa API.' },
     mutationFn: () => post<Created>('/bi/api-keys', { name, scopes, expires_in_days: expiry ? Number(expiry) : null }),
     onSuccess: (r) => { setCreated(r); setCreating(false); setName(''); setCopied(false); void qc.invalidateQueries({ queryKey: ['bi', 'api-keys'] }) },
   })
-  const revoke = useMutation({ mutationFn: (id: string) => del(`/bi/api-keys/${id}`), onSuccess: () => { setRevoking(null); void qc.invalidateQueries({ queryKey: ['bi', 'api-keys'] }) } })
+  const revoke = useMutation({ meta: { success: 'Đã thu hồi khóa API.' }, mutationFn: (id: string) => del(`/bi/api-keys/${id}`), onSuccess: () => { setRevoking(null); void qc.invalidateQueries({ queryKey: ['bi', 'api-keys'] }) } })
   const base = `${window.location.origin}/api/bi/public/v1`
   const secret = created?.secret ?? 'cfk_xxxxxxxx_<secret>'
   const curl = `curl -H "X-API-Key: ${secret}" \\\n  "${base}/orders/summary?date_from=2026-11-01&date_to=2026-11-30"`
@@ -43,7 +43,7 @@ export default function BiApiAccess() {
   return (
     <>
       <PageHeader title="API / tích hợp" subtitle="API chỉ đọc cho công cụ BI hoặc hệ thống khác, xác thực bằng khóa API." actions={admin ? <Button onClick={() => { setCreating(true); create.reset() }}><Plus className="h-4 w-4" />Tạo khóa API</Button> : undefined} />
-      <div className="space-y-5">
+      <div className="space-y-6">
         <Notice tone="info">API chỉ <strong>đọc</strong>, không thay đổi dữ liệu và không gọi ra bên ngoài (không webhook). Mỗi khóa gắn với một workspace, chỉ thấy dữ liệu workspace đó và chỉ dùng được các phạm vi (scope) được cấp. Khóa dừng hoạt động khi bị thu hồi, hết hạn hoặc khi người tạo không còn là Owner/Admin.</Notice>
 
         {created && (
@@ -62,7 +62,7 @@ export default function BiApiAccess() {
         {admin ? (
           <Card title="Khóa API của workspace" padded={false}>
             {q.isLoading ? <div className="p-4"><Spinner /></div> : (q.data?.keys.length ?? 0) === 0 ? <div className="p-4"><Empty>Chưa có khóa API nào.</Empty></div> : (
-              <Table head={[{ label: 'Tên' }, { label: 'Khóa' }, { label: 'Phạm vi' }, { label: 'Trạng thái' }, { label: 'Lần dùng cuối' }, { label: 'Hết hạn' }, { label: '' }]}>
+              <Table paginate unit="khóa" pageParam="p65" head={[{ label: 'Tên' }, { label: 'Khóa' }, { label: 'Phạm vi' }, { label: 'Trạng thái' }, { label: 'Lần dùng cuối' }, { label: 'Hết hạn' }, { label: '' }]}>
                 {q.data!.keys.map((k) => (
                   <tr key={k.id}>
                     <Td><div className="font-medium">{k.name}</div><div className="text-xs text-ink-500">{k.created_by_name} · {fmtDateTime(k.created_at)}</div></Td>

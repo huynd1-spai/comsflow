@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, del, get, post } from '../lib/api'
 import { fmtNum } from '../lib/format'
-import { Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, Copyable, useConfirm } from './ui'
 import { HandoverStatusBadge, MutationError, OrderCell, ReadOnlyNotice, useWmsAccess } from './wms-ui'
 import { fmtDateTime, lsGet, type Handover, type HandoverScanResponse } from './wms-model'
 import { playSound } from './wms-scanner'
@@ -15,6 +15,7 @@ const SCAN_TONE = {
 const SCAN_TITLE = { ok: 'ĐÃ THÊM VÀO PHIẾU', duplicate: 'ĐÃ CÓ TRONG PHIẾU', rejected: 'KHÔNG THÊM ĐƯỢC', not_found: 'KHÔNG TÌM THẤY' } as const
 
 export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
+  const [ask, askDialog] = useConfirm()
   const qc = useQueryClient()
   const { canManage: canWrite } = useWmsAccess()
   const detail = useQuery({ queryKey: ['wms', 'handover', id], queryFn: () => get<Handover>(`/wms/handovers/${id}`) })
@@ -62,12 +63,12 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
   }
 
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms'] }) }
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã gỡ kiện khỏi phiếu bàn giao.' },
     mutationFn: (sid: string) => del(`/wms/handovers/${id}/shipments/${sid}`),
     onSuccess: refresh,
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
   })
-  const cancel = useMutation({
+  const cancel = useMutation({ meta: { success: 'Đã hủy phiếu bàn giao.' },
     mutationFn: () => post(`/wms/handovers/${id}/cancel`, { version: h!.version, reason }),
     onSuccess: () => { setCancelling(false); setReason(''); refresh() },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
@@ -146,12 +147,12 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
                     {ships.map((s, i) => (
                       <tr key={s.id}>
                         <Td right>{i + 1}</Td>
-                        <Td className="font-mono"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(s.tracking_code)}`}>{s.tracking_code}</Link></Td>
+                        <Td className="font-mono"><Copyable value={s.tracking_code} label="mã vận đơn"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(s.tracking_code)}`}>{s.tracking_code}</Link></Copyable></Td>
                         <Td><OrderCell s={s} /></Td>
                         <Td>{s.carrier_name || '—'}</Td>
                         <Td className="num whitespace-nowrap">{fmtDateTime(s.scanned_at)}</Td>
                         <Td>{s.scanned_by_name || '—'}</Td>
-                        <Td>{open && canWrite && <button className="rounded p-1 text-rose-600 hover:bg-rose-50" aria-label={`Gỡ ${s.tracking_code} khỏi phiếu`} onClick={() => remove.mutate(s.id)}><Trash2 className="h-4 w-4" /></button>}</Td>
+                        <Td>{open && canWrite && <button className="rounded p-1 text-rose-600 hover:bg-rose-50" aria-label={`Gỡ ${s.tracking_code} khỏi phiếu`} onClick={() => ask({ title: 'Gỡ kiện khỏi phiếu?', confirmLabel: 'Gỡ kiện', variant: 'danger', body: <>Vận đơn <b>{s.tracking_code}</b> sẽ ra khỏi phiếu bàn giao này. Lượt quét vẫn được giữ.</>, onConfirm: () => remove.mutate(s.id) })}><Trash2 className="h-4 w-4" /></button>}</Td>
                       </tr>
                     ))}
                   </Table>
@@ -175,6 +176,7 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
           </Modal>
         </>
       )}
+      {askDialog}
     </div>
   )
 }

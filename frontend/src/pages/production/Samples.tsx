@@ -1,35 +1,38 @@
 // "01 Quản lý sản xuất mẫu": the list is the way into each technical file.
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { SampleDetailModal } from '../../components/production-sample-detail'
 import { useAuthImage } from '../../components/production-parts'
 import { useCapabilities, useRefresh } from '../../components/production-quality-parts'
 import { SAMPLE_STATUSES, SAMPLE_TONE, type SampleDetail, type SampleList, type SampleListItem } from '../../components/production-quality-model'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, CopyButton, Pagination } from '../../components/ui'
 import { get, post } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
+import { useKept } from '../../lib/kept'
+import { usePageSize } from '../../lib/prefs'
 
 export default function ProductionSamples() {
   const can = useCapabilities()
   const [params, setParams] = useSearchParams()
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('')
-  const [owner, setOwner] = useState('')
-  const [page, setPage] = useState(1)
+  const [search, setSearch] = useKept('search', '')
+  const [status, setStatus] = useKept('status', '')
+  const [owner, setOwner] = useKept('owner', '')
+  const [page, setPage] = useKept('page', 1)
   const [adding, setAdding] = useState(false)
+  const [pageSize, setPageSize] = usePageSize()
   const openId = params.get('sample')
   const setOpen = (id: string | null) => setParams(id ? { sample: id } : {}, { replace: true })
-  const q = useQuery({ queryKey: ['production', 'samples', search, status, owner, page], queryFn: () => get<SampleList>('/production/samples', { q: search, status, owner, page, page_size: 20 }), placeholderData: keepPreviousData })
+  const q = useQuery({ queryKey: ['production', 'samples', search, status, owner, page, pageSize], queryFn: () => get<SampleList>('/production/samples', { q: search, status, owner, page, page_size: pageSize }), placeholderData: keepPreviousData })
   const d = q.data
-  const pages = d ? Math.max(1, Math.ceil(d.total / d.page_size)) : 1
+  useEffect(() => { if (d && page > 1 && !d.items.length) setPage(1) }, [d, page, setPage])
 
   return (
     <>
       <PageHeader title="Hồ sơ sản xuất mẫu" subtitle="Thông số, ảnh chuẩn, vòng nghiệm thu và phiên bản chốt dùng làm chuẩn QC."
         actions={can('sample_edit') ? <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" />Mẫu mới</Button> : undefined} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {d && (
           <div className="flex flex-wrap gap-2" aria-label="Số mẫu theo trạng thái">
             {SAMPLE_STATUSES.map((s) => <button type="button" key={s} aria-pressed={status === s} onClick={() => { setStatus(status === s ? '' : s); setPage(1) }}
@@ -49,10 +52,7 @@ export default function ProductionSamples() {
                 {d.items.map((s) => <Row key={s.id} s={s} onOpen={() => setOpen(s.id)} />)}
               </Table>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-4 py-3 text-sm">
-              <span>{d.total} mẫu · trang {d.page}/{pages}</span>
-              <span className="flex gap-2"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Trang trước</Button><Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Trang sau</Button></span>
-            </div>
+            {d.total > 0 && <Pagination page={d.page} pageSize={pageSize} total={d.total} unit="mẫu" busy={q.isFetching} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1) }} />}
           </Card>
         )}
         <Notice tone="info">Chỉ phiên bản đã chốt mới dùng làm chuẩn. Sửa sau khi chốt sẽ tạo phiên bản mới; lệnh cũ vẫn theo phiên bản đã gắn.</Notice>
@@ -68,7 +68,7 @@ function Row({ s, onOpen }: { s: SampleListItem; onOpen: () => void }) {
   return (
     <tr>
       <Td>{src ? <img src={src} alt={s.name} className="h-10 w-10 rounded-lg object-cover" /> : <span className="block h-10 w-10 rounded-lg bg-ink-50" aria-label="Chưa có ảnh" />}</Td>
-      <Td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={onOpen}>{s.code}</button> <span className="text-xs">/ {s.product_code || s.temp_code || 'chưa có mã'}</span><div className="min-w-40 text-xs text-ink-500">{s.name}{s.season && ` · ${s.season}`}</div></Td>
+      <Td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={onOpen}>{s.code}</button><CopyButton value={s.code} label="mã mẫu" /> <span className="text-xs">/ {s.product_code || s.temp_code || 'chưa có mã'}</span><div className="min-w-40 text-xs text-ink-500">{s.name}{s.season && ` · ${s.season}`}</div></Td>
       <Td>{s.working_seq ? `v${s.working_seq} nháp` : s.effective_seq ? `v${s.effective_seq}` : '—'}</Td>
       <Td><Badge tone={SAMPLE_TONE[s.status]}>{s.status}</Badge><div className="text-[11px] text-ink-500">{s.status_age_days} ngày ở trạng thái này</div></Td>
       <Td>{s.effective_seq ? <b>v{s.effective_seq} đã chốt</b> : <span className="text-ink-500">Chưa có</span>}</Td>
@@ -91,7 +91,7 @@ function NewSampleModal({ onClose, onSaved }: { onClose: () => void; onSaved: (s
   return (
     <Modal open title="Mẫu mới (ý tưởng)" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button disabled={!f.name.trim()} loading={save.isPending} onClick={() => save.mutate()}>Lưu ý tưởng</Button></>}>
       <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           {text('name', 'Tên mẫu (bắt buộc)')}{text('temp_code', 'Mã tạm')}{text('product_code', 'Mã sản phẩm', 'Có thể bổ sung sau; bắt buộc khi chốt.')}{text('category', 'Nhóm hàng')}
           <Field label="Loại hàng"><select value={f.goods_type} onChange={(e) => setF({ ...f, goods_type: e.target.value })}><option value="">Chưa chọn</option><option>In</option><option>Trơn</option></select></Field>
           {text('season', 'Mùa / bộ sưu tập')}{text('workshop', 'Xưởng làm mẫu')}{text('owner_name', 'Người phụ trách', 'Để trống: là bạn.')}

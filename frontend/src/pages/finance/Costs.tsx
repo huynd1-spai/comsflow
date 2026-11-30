@@ -1,19 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td, toastResult, ActionMenu } from '../../components/ui'
 import { StructureEditor } from '../../components/costs-structure-editor'
 import { SAMPLE_MIU25, SAMPLE_MIU68, type StructureDto, type StructureRow, type UnitCostRow } from '../../components/costs-model'
 import { del, get, put } from '../../lib/api'
 import { fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 type Tab = 'unit' | 'structure'
 interface EditorTarget { parent_code: string; name: string; structure: StructureDto | null; locked: boolean }
 
 export default function CostsPage() {
   const qc = useQueryClient()
-  const [tab, setTab] = useState<Tab>('unit')
-  const [flash, setFlash] = useState('')
+  const [tab, setTab] = useKept<Tab>('CostsPage.tab', 'unit')
+  const setFlash = toastResult
 
   // Cost changes affect every P&L view, but never rewrite the price stored inside saved retail orders (AC-10).
   const refresh = () => { for (const k of ['costs', 'overview', 'pnl', 'alerts', 'tiktok', 'shopee', 'reports']) void qc.invalidateQueries({ queryKey: [k] }) }
@@ -26,7 +27,6 @@ export default function CostsPage() {
   return (
     <>
       <PageHeader title="Giá vốn & SKU" subtitle="Giá vốn theo mã sản phẩm. Sửa bảng giá chỉ ảnh hưởng dữ liệu tính mới, đơn bán lẻ đã lưu giữ nguyên giá cũ." />
-      {flash && <div className="mb-4"><Notice tone="success">{flash}</Notice></div>}
       <Card padded={false}>
         <div role="tablist" aria-label="Loại bảng giá vốn" className="flex overflow-x-auto border-b border-ink-100 px-2">
           {tabBtn('unit', 'Giá đơn')}{tabBtn('structure', 'Cấu trúc theo phân loại')}
@@ -50,7 +50,7 @@ function UnitCosts({ onChanged }: { onChanged: (msg: string) => void }) {
   const [note, setNote] = useState('')
 
   const open = (row: UnitCostRow, isNew: boolean) => { setEdit({ row, isNew }); setKey(row.key); setCost(row.cost ? String(row.cost) : ''); setNote(row.note); save.reset() }
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu giá vốn.' },
     mutationFn: () => put<UnitCostRow>('/costs/unit', { key: key.trim(), cost: Number(cost || 0), note: note.trim() }),
     onSuccess: (r) => { setEdit(null); onChanged(`Đã lưu giá vốn ${r.key}: ${fmtNum(r.cost)} ₫ / áo.`) },
   })
@@ -60,7 +60,7 @@ function UnitCosts({ onChanged }: { onChanged: (msg: string) => void }) {
   })
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-2xl text-sm text-ink-700">
           Bảng giá phẳng: <strong>giá vốn của MỘT áo</strong> theo mã sản phẩm (VD MIU88). Khi tên phân loại có "Combo 2 áo" hoặc "2 Áo", hệ thống tự nhân với số áo đọc được. Mã nào có <em>cấu trúc theo phân loại</em> thì cấu trúc được ưu tiên hơn giá đơn.
@@ -71,15 +71,15 @@ function UnitCosts({ onChanged }: { onChanged: (msg: string) => void }) {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {q.data && q.data.length === 0 && <Empty>Chưa có giá đơn nào. Bấm "Thêm giá" để nhập giá vốn một áo cho từng mã.</Empty>}
       {q.data && q.data.length > 0 && (
-        <Table head={[{ label: 'Mã / khóa' }, { label: 'Giá vốn một áo (₫)', right: true }, { label: 'Ghi chú' }, { label: 'Thao tác', right: true }]}>
+        <Table paginate unit="mã" head={[{ label: 'Mã / khóa' }, { label: 'Giá vốn một áo (₫)', right: true }, { label: 'Ghi chú' }, { label: 'Thao tác', right: true }]}>
           {q.data.map((r) => (
             <tr key={r.key}>
               <Td className="font-medium">{r.key}</Td><Td right>{fmtNum(r.cost)}</Td><Td className="text-ink-500">{r.note || '—'}</Td>
               <Td right>
-                <div className="flex justify-end gap-1">
-                  <Button size="sm" variant="ghost" aria-label={`Sửa giá ${r.key}`} onClick={() => open(r, false)}><Pencil className="h-4 w-4" /></Button>
-                  <Button size="sm" variant="ghost" aria-label={`Xóa giá ${r.key}`} onClick={() => { remove.reset(); setConfirmDel(r) }}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
-                </div>
+                <ActionMenu label={`Thao tác với giá ${r.key}`} actions={[
+                  { label: 'Sửa giá', icon: Pencil, onSelect: () => open(r, false) },
+                  { label: 'Xóa giá', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setConfirmDel(r) } },
+                ]} />
               </Td>
             </tr>
           ))}
@@ -143,7 +143,7 @@ function Structures({ onChanged }: { onChanged: (msg: string) => void }) {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {q.data && rows.length === 0 && <Empty>Chưa có cấu trúc nào. Hãy bấm "Tạo mẫu MIU25" hoặc "Thêm cấu trúc".</Empty>}
       {rows.length > 0 && (
-        <Table head={[{ label: 'Mã cha' }, { label: 'Tên' }, { label: 'Phân loại' }, { label: 'Chính sách tên cũ' }, { label: 'Thao tác', right: true }]}>
+        <Table paginate unit="mã cha" pageParam="spage" head={[{ label: 'Mã cha' }, { label: 'Tên' }, { label: 'Phân loại' }, { label: 'Chính sách tên cũ' }, { label: 'Thao tác', right: true }]}>
           {rows.map((r) => (
             <tr key={r.parent_code}>
               <Td className="font-medium">{r.parent_code}</Td>
@@ -151,10 +151,10 @@ function Structures({ onChanged }: { onChanged: (msg: string) => void }) {
               <Td><div className="flex flex-wrap gap-1">{r.structure.variants.map((v) => <Badge key={v.key} tone={v.quantity_mode === 'sku-shirts' ? 'blue' : 'gray'}>{v.key}</Badge>)}</div></Td>
               <Td>{r.structure.legacy_policy?.enabled ? <Badge tone="green">{fmtNum(r.structure.legacy_policy.price_per_shirt ?? 0)} ₫ / áo</Badge> : <span className="text-ink-500">Tắt</span>}</Td>
               <Td right>
-                <div className="flex justify-end gap-1">
-                  <Button size="sm" variant="ghost" aria-label={`Sửa cấu trúc ${r.parent_code}`} onClick={() => setEditor({ parent_code: r.parent_code, name: r.name, structure: r.structure, locked: true })}><Pencil className="h-4 w-4" /><span className="hidden sm:inline">Sửa</span></Button>
-                  <Button size="sm" variant="ghost" aria-label={`Xóa cấu trúc ${r.parent_code}`} onClick={() => { remove.reset(); setConfirmDel(r) }}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
-                </div>
+                <ActionMenu label={`Thao tác với cấu trúc ${r.parent_code}`} actions={[
+                  { label: 'Sửa cấu trúc', icon: Pencil, onSelect: () => setEditor({ parent_code: r.parent_code, name: r.name, structure: r.structure, locked: true }) },
+                  { label: 'Xóa cấu trúc', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setConfirmDel(r) } },
+                ]} />
               </Td>
             </tr>
           ))}

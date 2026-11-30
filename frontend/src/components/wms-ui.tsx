@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, ShieldAlert, Trash2, X } from 'lucide-react'
+import { Ban, ShieldAlert, Trash2 } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, del, get, post, put } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
-import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner } from './ui'
+import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Drawer, CopyButton } from './ui'
 import {
   CHANNEL_LABEL, HANDOVER_NAME, ORDER_CHANNELS, RESULT_NAME, SOURCE_NAME, STATE_NAME, STATE_TONE, fmtDateTime, orderLabel, resultTone,
   type Carrier, type HandoverStatus, type ScanResult, type Shipment, type ShipmentDetail, type ShipmentState, type Warehouse,
@@ -103,7 +103,7 @@ export function ShipmentFormModal({ open, onClose, initialOrder = '', onSaved }:
   const [channel, setChannel] = useState('')
   const [warehouseId, setWarehouseId] = useState('')
   const [note, setNote] = useState('')
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã thêm vận đơn.' },
     mutationFn: () => post<Shipment>('/wms/shipments', {
       tracking_code: code, carrier_id: carrierId || null, order_ref: order, order_channel: order ? channel : '',
       warehouse_id: warehouseId ? Number(warehouseId) : null, note,
@@ -160,19 +160,19 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
   const [adjusting, setAdjusting] = useState(false)
 
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms'] }) }
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu vận đơn.' },
     mutationFn: (e: NonNullable<typeof edit>) => put<Shipment>(`/wms/shipments/${id}`, {
       version: s!.version, note: e.note, carrier_id: e.carrierId || null, order_ref: e.order, order_number: e.order, order_channel: e.order ? e.channel : '',
     }),
     onSuccess: () => { setEdit(null); refresh() },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
   })
-  const cancel = useMutation({
+  const cancel = useMutation({ meta: { success: 'Đã hủy vận đơn.' },
     mutationFn: () => post(`/wms/shipments/${id}/cancel`, { version: s!.version, reason }),
     onSuccess: () => { setConfirm(null); setReason(''); refresh() },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
   })
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã xóa vận đơn.' },
     mutationFn: () => del(`/wms/shipments/${id}`),
     onSuccess: () => { setConfirm(null); refresh(); onClose() },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
@@ -187,15 +187,8 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
   )
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-ink-900/30" role="dialog" aria-modal="true" aria-label="Chi tiết vận đơn" onClick={onClose}>
-      <aside className="h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-start justify-between gap-2">
-          <div>
-            <div className="text-xs uppercase tracking-wide text-ink-500">Vận đơn</div>
-            <h2 className="break-all text-lg font-bold">{s?.tracking_code ?? '…'}</h2>
-          </div>
-          <button className="rounded p-1 text-ink-500 hover:bg-ink-100" onClick={onClose} aria-label="Đóng"><X className="h-4 w-4" /></button>
-        </div>
+    <Drawer open title={s ? `Vận đơn ${s.tracking_code}` : 'Chi tiết vận đơn'} subtitle={s ? <span className="inline-flex items-center gap-1">Mã vận đơn {s.tracking_code}<CopyButton value={s.tracking_code} label="mã vận đơn" /></span> : undefined}
+      onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
         {detail.isLoading && <Spinner />}
         <ErrorBox error={detail.error} onRetry={() => detail.refetch()} />
         {s && (
@@ -293,8 +286,7 @@ export function ShipmentDrawer({ id, onClose }: { id: string; onClose: () => voi
             <MutationError error={remove.error} />
           </div>
         </Modal>
-      </aside>
-    </div>
+    </Drawer>
   )
 }
 
@@ -305,7 +297,7 @@ function AdjustDialog({ s, onClose, onDone }: { s: Shipment; onClose: () => void
   ]
   const [target, setTarget] = useState(s.hold || s.status === 'cancelled' ? targets[0].id : 'blocked')
   const [reason, setReason] = useState('')
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu điều chỉnh vận đơn.' },
     mutationFn: () => post(`/wms/shipments/${s.id}/adjust`, { version: s.version, target, reason }),
     onSuccess: onDone,
   })

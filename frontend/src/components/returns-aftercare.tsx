@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, get, post, put } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, Copyable } from './ui'
 import { DispositionPanel } from './returns-inspect'
 import { EvidenceList } from './returns-evidence'
 import { InspectionBadge, StateBadge, useReturnCarriers, useReturnMembers, useReturnWarehouses, useReturnsAccess, useReturnsConfig } from './returns-parts'
@@ -97,8 +97,8 @@ function Parcels({ c, canManage, onSaved, onConflict }: PartProps) {
         {c.parcels.length === 0 ? <Empty>Hồ sơ chưa có mã vận đơn.</Empty> : (
           <Table head={[{ label: 'Mã vận đơn' }, { label: 'Hãng' }, { label: 'Hãng trong file' }, { label: 'Nhận tại kho' }, { label: '' }]}>
             {c.parcels.map((p) => (
-              <tr key={p.id} className={p.active ? '' : 'text-ink-300 line-through'}>
-                <Td className="font-mono">{p.tracking_code}</Td>
+              <tr key={p.id} className={p.active ? '' : 'text-ink-500 line-through'}>
+                <Td className="font-mono"><Copyable value={p.tracking_code} label="mã vận đơn">{p.tracking_code}</Copyable></Td>
                 <Td>{p.carrier_name || '—'}{p.carrier_conflict && <span className="ml-1"><Badge tone="amber">Mâu thuẫn</Badge></span>}</Td>
                 <Td>{p.source_carrier || '—'}</Td>
                 <Td>{p.received_at ? `${fmtDateTime(p.received_at)} · ${p.received_by_name}` : 'Chưa nhận'}</Td>
@@ -148,7 +148,7 @@ function Lines({ c, canManage, onSaved, onConflict }: PartProps) {
         {c.items.length === 0 ? <Empty>Chưa có dòng hàng.</Empty> : (
           <Table head={[{ label: 'Mã' }, { label: 'Tên / phân loại' }, { label: 'Cần nhận', right: true }, { label: 'Thực nhận', right: true }, { label: 'Đơn giá', right: true }]}>
             {c.items.map((i) => (
-              <tr key={i.id} className={i.active ? '' : 'text-ink-300 line-through'}>
+              <tr key={i.id} className={i.active ? '' : 'text-ink-500 line-through'}>
                 <Td className="font-medium">{i.product_code}</Td>
                 <Td>{[i.name !== i.product_code ? i.name : '', i.variation, i.color, i.size].filter(Boolean).join(' · ') || '—'}</Td>
                 <Td right>{fmtNum(i.qty_expected)}</Td>

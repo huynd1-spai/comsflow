@@ -24,7 +24,7 @@ export default function Shopee() {
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {r && ql && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {adsNotSubtracted && (
             <Notice tone="danger">
               <b>ADS chưa được trừ vào lợi nhuận.</b>{' '}
@@ -90,7 +90,7 @@ export default function Shopee() {
             <Empty>Chưa có đơn Shopee trong kỳ này. <Link to="/finance/imports" className="font-medium text-brand-600 underline">Nhập file Order.all</Link>.</Empty>
           ) : (
             <>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Stat label="GMV" value={fmtVnd(r.total.gmv)} sub={`${fmtNum(r.total.orders)} đơn`} />
                 <Stat label="Phí sàn" value={fmtVnd(r.total.fees)} sub={r.total.gmv ? `${fmtPct(r.total.fees / r.total.gmv)} GMV` : undefined} />
                 <Stat label="Hoàn dự phòng" value={fmtVnd(r.total.returnReserve)} />
@@ -102,7 +102,7 @@ export default function Shopee() {
               </div>
 
               <Card title="P&L theo ngày" padded={false}>
-                <Table head={[{ label: 'Ngày' }, { label: 'Đơn', right: true }, { label: 'GMV', right: true }, { label: 'Phí sàn', right: true }, { label: 'Hoàn dự phòng', right: true }, { label: 'Agency', right: true }, { label: 'Giá vốn', right: true }, { label: 'ADS', right: true }, { label: 'Lợi nhuận', right: true }]}>
+                <Table paginate unit="ngày" pageParam="p105" head={[{ label: 'Ngày' }, { label: 'Đơn', right: true }, { label: 'GMV', right: true }, { label: 'Phí sàn', right: true }, { label: 'Hoàn dự phòng', right: true }, { label: 'Agency', right: true }, { label: 'Giá vốn', right: true }, { label: 'ADS', right: true }, { label: 'Lợi nhuận', right: true }]}>
                   {r.daily.map((d) => (
                     <tr key={d.date}>
                       <Td className="whitespace-nowrap">{fmtDate(d.date)}</Td><Td right>{fmtNum(d.orders)}</Td><Td right>{fmtNum(d.gmv)}</Td><Td right>{fmtNum(d.fees)}</Td><Td right>{fmtNum(d.returnReserve)}</Td>
@@ -118,7 +118,7 @@ export default function Shopee() {
 
               <Card title="Theo mã sản phẩm" padded={false}>
                 {r.codes.length === 0 ? <div className="p-4"><Empty>Chưa có mã sản phẩm.</Empty></div> : (
-                  <Table head={[{ label: 'Mã' }, { label: 'Đơn', right: true }, { label: 'GMV', right: true }, { label: 'Phí sàn', right: true }, { label: 'Agency', right: true }, { label: 'Giá vốn', right: true }, { label: 'ADS', right: true }, { label: 'Lợi nhuận', right: true }, { label: 'Biên LN', right: true }]}>
+                  <Table paginate unit="mã" pageParam="p121" head={[{ label: 'Mã' }, { label: 'Đơn', right: true }, { label: 'GMV', right: true }, { label: 'Phí sàn', right: true }, { label: 'Agency', right: true }, { label: 'Giá vốn', right: true }, { label: 'ADS', right: true }, { label: 'Lợi nhuận', right: true }, { label: 'Biên LN', right: true }]}>
                     {r.codes.map((c) => (
                       <tr key={c.code}>
                         <Td className="font-medium">{c.code === 'UNKNOWN' ? 'Chưa nhận diện' : c.code === 'MIXED' ? 'Nhiều mã trong đơn' : c.code}</Td>

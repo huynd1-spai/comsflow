@@ -71,7 +71,7 @@ function DueBoard({ from, to }: { from: string; to: string }) {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
             <Stat label="Vận đơn cần xuất" value={fmtNum(d.totals.eligible)} sub={`${fmtNum(d.totals.exceptions)} ngoại lệ không tính`} />
             <Stat label="Đã tít thành công" value={fmtNum(d.totals.scanned)} sub={`Tiến độ quét: ${rate(d.totals.scan_rate)}`} tone="good" />
             <Stat label="Chưa tít" value={fmtNum(d.totals.unscanned)} tone={d.totals.unscanned ? 'bad' : 'neutral'} />
@@ -131,9 +131,9 @@ function ReportsPage() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       <DueBoard from={from} to={to} />
       {d && (
-        <div className="space-y-4">
+        <div className="space-y-6">
           <h2 className="pt-2 text-base font-semibold">Lượt quét trong kỳ</h2>
-          <section aria-label="Chỉ số chính" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section aria-label="Chỉ số chính" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Vận đơn đã quét" value={fmtNum(d.totals.accepted)} sub={`${fmtNum(d.totals.total)} lượt quét (gồm trùng, từ chối)`} tone="good" />
             <Stat label="Tỷ lệ quét trùng" value={fmtPct(d.totals.duplicate_rate)} sub={`${fmtNum(d.totals.duplicate)} lượt trùng`} tone={d.totals.duplicate_rate > 0.05 ? 'bad' : 'neutral'} />
             <Stat label="Tỷ lệ chưa gắn đơn" value={fmtPct(d.totals.unmatched_rate)} sub={`${fmtNum(d.totals.unlinked_parcels)} / ${fmtNum(d.totals.scanned_parcels)} vận đơn đã quét`} tone={d.totals.unmatched_rate > 0.1 ? 'bad' : 'neutral'} />

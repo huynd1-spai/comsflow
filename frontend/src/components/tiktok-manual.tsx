@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2, Power } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, ActionMenu } from './ui'
 import { del, get, put } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import type { ManualDay } from './tiktok-types'
@@ -53,15 +53,15 @@ export default function ManualDaysSection({ missing }: { missing: string[] }) {
   const existing = form ? days.find((d) => d.date === form.date) : undefined
   const refresh = () => { for (const k of ['tiktok', 'overview', 'imports', 'alerts']) void qc.invalidateQueries({ queryKey: [k] }) }
 
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu số liệu nhập tay.' },
     mutationFn: (v: { f: Form; version?: number }) => put<ManualDay>('/pnl/manual-days', payload(v.f, v.version)),
     onSuccess: () => { setForm(null); refresh() },
   })
-  const toggle = useMutation({
+  const toggle = useMutation({ meta: { success: 'Đã cập nhật ngày nhập tay.' },
     mutationFn: (d: ManualDay) => put<ManualDay>('/pnl/manual-days', { ...d, enabled: !d.enabled }),
     onSuccess: refresh,
   })
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã xóa số liệu nhập tay của ngày.' },
     mutationFn: (d: ManualDay) => del(`/pnl/manual-days/${d.date}`),
     onSuccess: () => { setDelDay(null); refresh() },
   })
@@ -104,9 +104,11 @@ export default function ManualDaysSection({ missing }: { missing: string[] }) {
                       <Td right>{fmtNum(d.gmv)}</Td><Td right>{fmtNum(d.settle)}</Td><Td right>{fmtNum(d.cogs)}</Td><Td right>{fmtNum(d.ads)}</Td>
                       <Td className="max-w-[14rem] break-words">{d.source_note}</Td>
                       <Td className="whitespace-nowrap">
-                        <Button size="sm" variant="ghost" onClick={() => open(fromDay(d))} aria-label={`Sửa ngày ${fmtDate(d.date)}`}><Pencil className="h-4 w-4" /></Button>
-                        <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.date === d.date} onClick={() => toggle.mutate(d)}>{d.enabled ? 'Tắt' : 'Bật'}</Button>
-                        <Button size="sm" variant="ghost" onClick={() => { setDelDay(d); remove.reset() }} aria-label={`Xóa ngày ${fmtDate(d.date)}`}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
+                        <ActionMenu label={`Thao tác với ngày ${fmtDate(d.date)}`} actions={[
+                          { label: 'Sửa', icon: Pencil, onSelect: () => open(fromDay(d)) },
+                          { label: d.enabled ? 'Tắt, không tính vào P&L' : 'Bật, tính vào P&L', icon: Power, disabled: toggle.isPending, onSelect: () => toggle.mutate(d) },
+                          { label: 'Xóa số liệu', icon: Trash2, danger: true, onSelect: () => { setDelDay(d); remove.reset() } },
+                        ]} />
                       </Td>
                     </tr>
                   ))}

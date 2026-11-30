@@ -7,7 +7,7 @@ import { get, post, upload } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
 import { batchLabel, downloadFile, type Batch } from './marketing-ref-model'
 import { ConfirmModal, Flash, ReadOnlyNote, useFlash, useInvalidateMk, useMkWrite } from './marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, Spinner, Stat, Table, Td } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, Spinner, Stat, Table, Td, ActionMenu } from './ui'
 
 interface Preview {
   filename: string; sheet: string; header_row: number; headers: string[]; mapping: Record<string, number>; columns: { key: string; label: string; required: boolean }[]; description_rows: number
@@ -75,7 +75,7 @@ export function AffiliateImport() {
 
       {canWrite && (
         <Card title="Nhập báo cáo Creator List">
-          <ol className="mb-4 flex flex-wrap gap-2 text-xs" aria-label="Các bước">{STEPS.map((s, i) => <li key={s} aria-current={step === i + 1 ? 'step' : undefined} className={`rounded-full px-3 py-1 ${step === i + 1 ? 'bg-brand-500 font-semibold text-white' : step > i + 1 ? 'bg-brand-100 text-brand-700' : 'bg-ink-100 text-ink-500'}`}>{i + 1}. {s}</li>)}</ol>
+          <ol className="mb-4 flex flex-wrap gap-2 text-xs" aria-label="Các bước">{STEPS.map((s, i) => <li key={s} aria-current={step === i + 1 ? 'step' : undefined} className={`rounded-full px-3 py-1 ${step === i + 1 ? 'bg-brand-600 font-semibold text-white' : step > i + 1 ? 'bg-brand-100 text-brand-700' : 'bg-ink-100 text-ink-700'}`}>{i + 1}. {s}</li>)}</ol>
           {step === 1 && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="File .xlsx / .csv (tối đa 40 MiB)"><input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" onChange={(e) => pickFile(e.target.files?.[0] ?? null)} /></Field>
@@ -135,14 +135,14 @@ export function AffiliateImport() {
         {batches.isLoading && <Spinner />}
         <div className="px-4"><ErrorBox error={batches.error ?? exportError} /></div>
         {batches.data?.length === 0 ? <div className="p-4"><Empty>Chưa nhập báo cáo nào.</Empty></div> : (
-          <Table head={[{ label: 'File' }, { label: 'Gian hàng' }, { label: 'Kỳ' }, { label: 'Creator', right: true }, { label: 'GMV', right: true }, { label: 'Đơn', right: true }, { label: 'Trạng thái' }, { label: 'Nhập lúc' }, { label: 'Thao tác', right: true }]}>
+          <Table paginate unit="file" pageParam="p138" head={[{ label: 'File' }, { label: 'Gian hàng' }, { label: 'Kỳ' }, { label: 'Creator', right: true }, { label: 'GMV', right: true }, { label: 'Đơn', right: true }, { label: 'Trạng thái' }, { label: 'Nhập lúc' }, { label: 'Thao tác', right: true }]}>
             {(batches.data ?? []).map((b) => (
               <tr key={b.id}><Td>{b.filename}</Td><Td>{b.shop_name}</Td><Td>{fmtDate(b.start_date)} – {fmtDate(b.end_date)}</Td><Td right>{fmtNum(b.row_count)}</Td><Td right>{fmtNum(b.gmv)}</Td><Td right>{fmtNum(b.orders)}</Td>
                 <Td><Badge tone={BATCH_STATUS[b.status][1]}>{BATCH_STATUS[b.status][0]}</Badge></Td><Td>{fmtDate(b.completed_at)}</Td>
-                <Td right><span className="inline-flex gap-1">
-                  {b.status === 'active' && <Button size="sm" variant="ghost" aria-label={`Xuất ${b.filename}`} onClick={() => { setExportError(null); downloadFile(`/marketing/affiliate/batches/${b.id}/export`, {}, 'gmv-affiliate.xlsx').catch(setExportError) }}><Download className="h-3.5 w-3.5" /></Button>}
-                  {canWrite && b.status !== 'rolled_back' && <Button size="sm" variant="ghost" onClick={() => { undo.reset(); setRollback(b) }}><RotateCcw className="h-3.5 w-3.5" />Hoàn tác</Button>}
-                </span></Td></tr>
+                <Td right><ActionMenu label={`Thao tác với file ${b.filename}`} actions={[
+                  b.status === 'active' && { label: 'Xuất Excel', icon: Download, onSelect: () => { setExportError(null); downloadFile(`/marketing/affiliate/batches/${b.id}/export`, {}, 'gmv-affiliate.xlsx').catch(setExportError) } },
+                  canWrite && b.status !== 'rolled_back' && { label: 'Hoàn tác lần nhập', icon: RotateCcw, danger: true, onSelect: () => { undo.reset(); setRollback(b) } },
+                ]} /></Td></tr>
             ))}
           </Table>
         )}

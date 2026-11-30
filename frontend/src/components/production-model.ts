@@ -1,3 +1,4 @@
+import { fmtStamp } from '../lib/format'
 // Production module: API payload types, labels and small helpers.
 // Shapes mirror backend/app/services/production*.py and backend/app/routers/production*.py.
 
@@ -135,11 +136,7 @@ export const REASON_LABEL: Record<string, string> = {
 
 export const fmtDec = (v: number | null | undefined, digits = 1): string =>
   v == null || Number.isNaN(v) ? '—' : String(Number(v.toFixed(digits))).replace('.', ',')
-export const fmtDateTime = (iso: string | null | undefined): string => {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
-}
+export const fmtDateTime = fmtStamp
 /** Same accent-insensitive search the server uses. */
 export const searchable = (v: string): string => v.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim()
 export const matches = (text: string, query: string): boolean => {

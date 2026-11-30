@@ -5,6 +5,7 @@ import { GOODS_TYPES, matches, type Profile } from '../../components/production-
 import { ProductThumb, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner } from '../../components/ui'
 import { get, post, upload } from '../../lib/api'
+import { useKept } from '../../lib/kept'
 
 interface Target { code: string; color: string; version: number; goods: string | null; hasImage: boolean }
 
@@ -27,22 +28,22 @@ async function shrink(file: File): Promise<File> {
 export default function ProductionProducts() {
   const qc = useQueryClient()
   const perms = usePermissions()
-  const [search, setSearch] = useState('')
-  const [only, setOnly] = useState('')
+  const [search, setSearch] = useKept('ProductionProducts.search', '')
+  const [only, setOnly] = useKept('ProductionProducts.only', '')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [target, setTarget] = useState<Target | null>(null)
   const [append, setAppend] = useState<{ code: string; color: string; sizes: string[] } | null>(null)
   const q = useQuery({ queryKey: ['production', 'profiles'], queryFn: () => get<Profile[]>('/production/profiles') })
   const rows = (q.data ?? []).filter((p) => (!search || matches(`${p.product_code} ${p.name} ${p.colors.map((c) => c.color).join(' ')}`, search)) &&
     (!only || (only === 'none' ? !p.goods_type : only === 'noimage' ? !p.image_url : only === 'nocolor' ? p.colors.some((c) => !c.image_url) : p.goods_type === only)))
-  const addSizes = useMutation({
+  const addSizes = useMutation({ meta: { success: 'Đã thêm size vào danh mục.' },
     mutationFn: (a: { code: string; color: string; sizes: string[] }) => post<{ created: number }>('/production/catalogue', { mode: 'append', product_code: a.code, colors: [a.color], sizes: a.sizes }),
     onSuccess: () => { setAppend(null); void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
   return (
     <>
       <PageHeader title="SKU & ảnh" subtitle="Ảnh nhận diện và loại hàng (In / Trơn). Thêm mã mới ở trang Dự kiến sản xuất." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
         <Card>
           <div className="flex flex-wrap items-end gap-3">
@@ -53,7 +54,7 @@ export default function ProductionProducts() {
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.isLoading && <Spinner />}
         {q.data && rows.length === 0 && <Empty>Chưa có mã sản phẩm phù hợp.</Empty>}
-        <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid gap-4 lg:grid-cols-2">
           {rows.map((p) => (
             <Card key={p.product_code}>
               <div className="flex items-start gap-3">
@@ -92,7 +93,7 @@ function PhotoModal({ target, onClose }: { target: Target; onClose: () => void }
   const [goods, setGoods] = useState(target.goods ?? '')
   const [file, setFile] = useState<File | null>(null)
   const [remove, setRemove] = useState(false)
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu hồ sơ sản phẩm.' },
     mutationFn: async () => {
       const form = new FormData()
       form.append('product_code', target.code)

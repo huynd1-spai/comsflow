@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Download, FileUp, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Stat, Table, Td, toastResult, Copyable } from '../../components/ui'
 import { MutationError, OfficeOnly, ReadOnlyNotice, WarehouseSelect, useCarriers, useWmsAccess } from '../../components/wms-ui'
 import { OrdersFileImport, PdfSourceImport } from '../../components/wms-sources'
 import {
@@ -22,7 +22,7 @@ export default function WmsDataTasks() {
       <PageHeader title="Nhập dữ liệu / tác vụ dữ liệu" subtitle="Nhập đơn cần xuất (tem PDF, file đơn hàng đầy đủ hoặc danh sách rút gọn), cấu hình tiền tố mã, dọn dữ liệu an toàn và xuất file." />
       <OfficeOnly>
         {!canManage && <div className="mb-4"><ReadOnlyNotice /></div>}
-        <div className="space-y-4">
+        <div className="space-y-6">
           {canManage && <PdfSourceImport />}
           {canManage && <OrdersFileImport />}
           {canManage && <ImportWizard />}
@@ -64,7 +64,7 @@ function ImportWizard() {
     <Card title="Nhập danh sách vận đơn rút gọn (4 cột)" actions={<Button size="sm" variant="secondary" onClick={() => downloadText('mau-nhap-van-don.csv', IMPORT_TEMPLATE_CSV)}><Download className="h-4 w-4" />Tải file mẫu</Button>}>
       <ol className="mb-4 flex flex-wrap gap-3 text-sm" aria-label="Các bước">
         {['Chọn file', 'Xem trước', 'Hoàn tất'].map((t, i) => (
-          <li key={t} aria-current={step === i + 1 ? 'step' : undefined} className={`rounded-full px-3 py-1 ${step === i + 1 ? 'bg-brand-500 font-medium text-white' : 'bg-ink-100 text-ink-700'}`}>{i + 1}. {t}</li>
+          <li key={t} aria-current={step === i + 1 ? 'step' : undefined} className={`rounded-full px-3 py-1 ${step === i + 1 ? 'bg-brand-600 font-medium text-white' : 'bg-ink-100 text-ink-700'}`}>{i + 1}. {t}</li>
         ))}
       </ol>
       <div className="space-y-4">
@@ -85,7 +85,7 @@ function ImportWizard() {
 
         {preview && (
           <div className="space-y-3">
-            <section aria-label="Kết quả xem trước" className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <section aria-label="Kết quả xem trước" className="grid grid-cols-2 gap-4 lg:grid-cols-5">
               <Stat label="Tổng số dòng" value={fmtNum(preview.total_rows)} />
               <Stat label="Sẽ tạo mới" value={fmtNum(preview.created)} tone="good" />
               <Stat label="Sẽ cập nhật" value={fmtNum(preview.updated)} />
@@ -138,7 +138,7 @@ function PrefixConfig({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient()
   const carriers = useCarriers()
   const [draft, setDraft] = useState<Record<string, string>>({})
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu tiền tố đơn vị vận chuyển.' },
     mutationFn: ({ id, text }: { id: string; text: string }) => put(`/wms/carriers/${id}/prefixes`, { tracking_prefixes: text.split(/[,;\s]+/).filter(Boolean) }),
     onSuccess: (_r, v) => { setDraft((d) => { const n = { ...d }; delete n[v.id]; return n }); void qc.invalidateQueries({ queryKey: ['wms', 'carriers'] }) },
   })
@@ -176,7 +176,7 @@ function StaleTask({ canManage }: { canManage: boolean }) {
   const [days, setDays] = useState(30)
   const [pv, setPv] = useState<StalePreview | null>(null)
   const [confirm, setConfirm] = useState(false)
-  const [result, setResult] = useState('')
+  const setResult = toastResult
   const preview = useMutation({ mutationFn: () => post<StalePreview>('/wms/tasks/cancel-stale-imports', { days, dry_run: true }), onSuccess: (r) => { setPv(r); setResult('') } })
   const run = useMutation({
     mutationFn: () => post<{ cancelled: number }>('/wms/tasks/cancel-stale-imports', { days: pv!.days, dry_run: false, expected_count: pv!.count }),
@@ -194,13 +194,12 @@ function StaleTask({ canManage }: { canManage: boolean }) {
           </div>
         )}
         <MutationError error={preview.error} />
-        {result && <Notice tone="success">{result}</Notice>}
         {pv && (
           <div className="space-y-2">
             <Notice tone={pv.count ? 'warning' : 'info'}>{pv.count ? <>Có <b>{fmtNum(pv.count)}</b> vận đơn sẽ bị hủy (cũ hơn {pv.days} ngày).</> : `Không có vận đơn nào cũ hơn ${pv.days} ngày.`}</Notice>
             {pv.sample.length > 0 && (
               <Table head={[{ label: 'Mã vận đơn' }, { label: 'Mã đơn' }, { label: 'ĐVVC' }, { label: 'Ngày' }]}>
-                {pv.sample.map((s) => <tr key={s.id}><Td className="font-mono">{s.tracking_code}</Td><Td>{s.order_number || '—'}</Td><Td>{s.carrier_name || '—'}</Td><Td>{s.ship_date ?? '—'}</Td></tr>)}
+                {pv.sample.map((s) => <tr key={s.id}><Td className="font-mono"><Copyable value={s.tracking_code} label="mã vận đơn">{s.tracking_code}</Copyable></Td><Td>{s.order_number || '—'}</Td><Td>{s.carrier_name || '—'}</Td><Td>{s.ship_date ?? '—'}</Td></tr>)}
               </Table>
             )}
             {pv.count > 20 && <p className="text-xs text-ink-500">Hiển thị 20 vận đơn đầu tiên.</p>}
@@ -223,7 +222,7 @@ function StaleTask({ canManage }: { canManage: boolean }) {
 
 function ExportCard() {
   const [status, setStatus] = useState<'' | ShipmentStatus>('')
-  const [msg, setMsg] = useState('')
+  const setMsg = toastResult
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   async function run() {
@@ -245,7 +244,7 @@ function ExportCard() {
         </Field>
         <Button variant="secondary" loading={busy} onClick={run}><Download className="h-4 w-4" />Xuất CSV</Button>
       </div>
-      <div className="mt-3 space-y-2">{msg && <Notice tone="success">{msg}</Notice>}<ErrorBox error={err} /></div>
+      <div className="mt-3 space-y-2"><ErrorBox error={err} /></div>
     </Card>
   )
 }

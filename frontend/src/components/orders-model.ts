@@ -45,6 +45,7 @@ export interface OrdersSummary {
   from: string
   to: string
   channels: OrdersChannelSummary[]
+  daily: { date: string; channel: OrderChannel; done: number; pending: number; closed: number; revenue: number }[]
   total_orders: number
   total_revenue: number
   unmapped_codes: UnmappedCode[]

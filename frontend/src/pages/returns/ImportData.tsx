@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileUp, Plus, Trash2, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, Copyable } from '../../components/ui'
 import { OfficeOnly, ReadOnlyNotice, useReturnWarehouses, useReturnsAccess, useReturnsConfig } from '../../components/returns-parts'
 import { channelLabel, errText, fmtDateTime, labelOf, type ReturnCase } from '../../components/returns-model'
 import { usePeriod } from '../../context/PeriodContext'
@@ -105,7 +105,7 @@ function SourceFile() {
   const s = preview?.summary
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <Card>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Loại file *"><select value={kind} onChange={(e) => { setKind(e.target.value); setMapping({}); stale() }}>{(cfg.data?.kinds ?? []).map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></Field>
@@ -137,7 +137,7 @@ function SourceFile() {
               ))}
             </div>
           </Card>
-          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Dòng hợp lệ" value={`${fmtNum(s.valid)} / ${fmtNum(s.rows)}`} sub={`${fmtNum(s.duplicates)} dòng trùng hệt được bỏ qua`} />
             <Stat label={kind === 'warehouse_receipt' ? 'Bản ghi nhận' : 'Yêu cầu hoàn'} value={fmtNum(s.requests)} sub={`${fmtNum(s.orders)} đơn · ${fmtNum(s.tracking)} mã vận đơn`} />
             <Stat label="Mới / đã có" value={`${fmtNum(s.new_requests)} / ${fmtNum(s.existing_requests)}`} sub={`${fmtNum(s.unchanged)} không đổi · ${fmtNum(s.status_changes)} đổi trạng thái · ${fmtNum(s.financial_changes)} đổi tiền`} />
@@ -226,7 +226,7 @@ function FromOrders() {
                 <tr key={g.key} className={g.outcome === 'exists' ? 'text-ink-500' : ''}>
                   <Td><input type="checkbox" aria-label={`Chọn ${g.order_number}`} disabled={g.outcome === 'exists'} checked={g.outcome === 'new' && !skip.has(g.key)}
                     onChange={() => setSkip((cur) => { const n = new Set(cur); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n })} /></Td>
-                  <Td><div className="font-mono">{g.order_number}</div><div className="text-xs text-ink-500">{g.tracking_code}</div></Td>
+                  <Td><div className="font-mono"><Copyable value={g.order_number} label="mã đơn">{g.order_number}</Copyable></div><div className="text-xs text-ink-500">{g.tracking_code}</div></Td>
                   <Td>{channelLabel(g.order_channel)}</Td>
                   <Td>{fmtDate(g.return_date)}</Td>
                   <Td>{g.reason_text || '—'}</Td>
@@ -311,7 +311,7 @@ function History() {
         {list.error && <Notice tone="danger">{errText(list.error)}</Notice>}
         {list.data && list.data.length === 0 && <Empty>Chưa nhập file nào.</Empty>}
         {list.data && list.data.length > 0 && (
-          <Table head={[{ label: 'Lúc' }, { label: 'File' }, { label: 'Loại' }, { label: 'Sàn / shop' }, { label: 'Dòng', right: true }, { label: 'Mới', right: true }, { label: 'Cập nhật', right: true }, { label: 'Sổ nhận', right: true }, { label: 'Người nhập' }, { label: '' }]}>
+          <Table paginate unit="lần nhập" pageParam="p314" head={[{ label: 'Lúc' }, { label: 'File' }, { label: 'Loại' }, { label: 'Sàn / shop' }, { label: 'Dòng', right: true }, { label: 'Mới', right: true }, { label: 'Cập nhật', right: true }, { label: 'Sổ nhận', right: true }, { label: 'Người nhập' }, { label: '' }]}>
             {list.data.map((r) => (
               <tr key={r.id}>
                 <Td className="num whitespace-nowrap">{fmtDateTime(r.at)}</Td><Td className="break-all">{r.filename}</Td>

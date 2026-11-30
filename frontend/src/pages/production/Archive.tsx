@@ -3,15 +3,16 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CATEGORIES, ImageViewer, type Archive, type ArchiveImage } from '../../components/production-images'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td, Pagination } from '../../components/ui'
 import { get, put } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 const SOURCE = { manual: 'Phiếu nhập tay', json: 'Phiếu JSON', direct: 'Biên nhận trực tiếp' }
 
 export default function ProductionArchive() {
-  const [f, setF] = useState({ q: '', category: '', source: '', date_from: '', date_to: '' })
-  const [page, setPage] = useState(1)
+  const [f, setF] = useKept('f', { q: '', category: '', source: '', date_from: '', date_to: '' })
+  const [page, setPage] = useKept('page', 1)
   const [view, setView] = useState<ArchiveImage | null>(null)
   const [classify, setClassify] = useState<ArchiveImage | null>(null)
   const q = useQuery({ queryKey: ['production', 'images', 'archive', f, page], queryFn: () => get<Archive>('/production/images', { ...f, page }), placeholderData: keepPreviousData })
@@ -21,7 +22,7 @@ export default function ProductionArchive() {
   return (
     <>
       <PageHeader title="Chứng từ & ảnh hàng về" subtitle="Ảnh phiếu kiểm, phiếu giao, lưu trong cơ sở dữ liệu ERP. Ảnh gốc không sửa, không xóa; chỉ phân loại lại được. Tài liệu mẫu, QC và hàng lỗi xem ngay trong hồ sơ tương ứng." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Card>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Tìm tên ảnh, phiếu, lệnh, mã, màu, xưởng"><input type="search" value={f.q} onChange={(e) => change({ q: e.target.value })} /></Field>
@@ -49,7 +50,7 @@ export default function ProductionArchive() {
                 </tr>)}
               </Table>
             )}
-            {d.total > d.page_size && <div className="flex items-center justify-between gap-2 px-4 py-2 text-sm"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Trang trước</Button><span>Trang {page} / {Math.ceil(d.total / d.page_size)}</span><Button size="sm" variant="secondary" disabled={page * d.page_size >= d.total} onClick={() => setPage(page + 1)}>Trang sau</Button></div>}
+            {d.total > d.page_size && <Pagination page={page} pageSize={d.page_size} total={d.total} unit="ảnh" busy={q.isFetching} onPage={setPage} />}
           </Card>
         )}
       </div>
@@ -62,7 +63,7 @@ export default function ProductionArchive() {
 function ClassifyModal({ image, onClose }: { image: ArchiveImage; onClose: () => void }) {
   const qc = useQueryClient()
   const [f, setF] = useState({ inspection_date: image.inspection_date, category: image.category, note: image.note })
-  const save = useMutation({ mutationFn: () => put(`/production/images/${image.id}`, { version: image.version, ...f }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['production'] }); onClose() } })
+  const save = useMutation({ meta: { success: 'Đã lưu thông tin ảnh.' }, mutationFn: () => put(`/production/images/${image.id}`, { version: image.version, ...f }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['production'] }); onClose() } })
   return (
     <Modal open title={`Phân loại ${image.name}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Lưu phân loại</Button></>}>
       <div className="space-y-3">

@@ -6,6 +6,7 @@ import { GMV_MODES, batchLabel, downloadFile, numOr, ratioX, vndOr, type Compare
 import { Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { get } from '../../lib/api'
 import { fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 const METRICS: [string, (g: CompareGroup) => string][] = [
   ['KOC có dữ liệu', (g) => numOr(g.creators_with_data, '—')], ['KOC có GMV', (g) => numOr(g.creators_with_gmv, '—')], ['GMV Affiliate', (g) => vndOr(g.gmv)], ['GMV LIVE', (g) => vndOr(g.live_gmv)],
@@ -16,8 +17,8 @@ const METRICS: [string, (g: CompareGroup) => string][] = [
 ]
 
 export default function Comparison() {
-  const [batch, setBatch] = useState('')
-  const [mode, setMode] = useState('historical')
+  const [batch, setBatch] = useKept('Comparison.batch', '')
+  const [mode, setMode] = useKept('Comparison.mode', 'historical')
   const [error, setError] = useState<unknown>(null)
   const q = useQuery({ queryKey: ['marketing', 'comparison', batch, mode], queryFn: () => get<Data>('/marketing/affiliate/comparison', { batch_id: batch, mode }) })
   const d = q.data
@@ -25,7 +26,7 @@ export default function Comparison() {
     <>
       <PageHeader title="Shop và Agency" subtitle="So hai nguồn booking trên cùng một kỳ báo cáo; chi phí ghi nhận của cùng kỳ."
         actions={<Button variant="secondary" onClick={() => { setError(null); downloadFile('/marketing/affiliate/comparison/export', { batch_id: batch, mode }, 'shop-vs-agency.xlsx').catch(setError) }}><Download className="h-4 w-4" />Xuất Excel</Button>} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field block"><span>Báo cáo</span><select value={batch} onChange={(e) => setBatch(e.target.value)}><option value="">Kỳ mới nhất</option>{(d?.batches ?? []).map((b) => <option key={b.id} value={b.id}>{batchLabel(b)}</option>)}</select></label>
           <label className="field block"><span>Cơ sở phân loại</span><select value={mode} onChange={(e) => setMode(e.target.value)}>{GMV_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>

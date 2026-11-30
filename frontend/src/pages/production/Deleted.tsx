@@ -13,7 +13,7 @@ export default function ProductionDeleted() {
   return (
     <>
       <PageHeader title="Lệnh đã xóa" subtitle="Dữ liệu, biên nhận và nhật ký được giữ nguyên; có thể khôi phục. Mã lệnh đã dùng không được cấp lại." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice need="archive" />
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.isLoading && <Spinner />}

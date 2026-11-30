@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { post, put } from '../lib/api'
-import { Button, ErrorBox, Field, Modal } from './ui'
+import { Button, ErrorBox, Field, Modal, problemOf } from './ui'
 import { CODE_HINT, CODE_RE, PARTNER_TYPES, normCode, type MasterStatus, type PartnerDto, type PartnerType } from './master-model'
 import { StatusSelect } from './master-ui'
 
@@ -81,7 +81,7 @@ export function PartnerFormModal({ partner, defaultType, onClose, onSaved }:
       open wide title={partner ? `Sửa đối tác: ${partner.code}` : `Thêm đối tác (${typeLabel})`} onClose={onClose}
       footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button type="submit" form={formId} loading={save.isPending}>{partner ? 'Lưu thay đổi' : 'Tạo đối tác'}</Button></>)}
     >
-      <form id={formId} onSubmit={submit} className="space-y-4" noValidate>
+      <form id={formId} onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Loại đối tác" hint={partner ? 'Không đổi loại khi sửa; hãy tạo đối tác mới nếu cần.' : undefined}>
             <select value={f.type} disabled={!!partner} onChange={(e) => setF((s) => ({ ...s, type: e.target.value as PartnerType, extra: {} }))}>
@@ -89,10 +89,10 @@ export function PartnerFormModal({ partner, defaultType, onClose, onSaved }:
             </select>
           </Field>
           <StatusSelect value={f.status} onChange={(v) => set('status', v)} />
-          <Field label="Mã đối tác *" hint={CODE_HINT}><input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" /></Field>
-          <Field label="Tên đối tác *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required /></Field>
+          <Field error={problemOf(problems, 'Mã đối tác không hợp lệ')} label="Mã đối tác *" hint={CODE_HINT}><input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" /></Field>
+          <Field error={problemOf(problems, 'Tên đối tác')} label="Tên đối tác *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required /></Field>
           <Field label="Số điện thoại" hint="Giữ nguyên số 0 đầu."><input type="tel" inputMode="tel" value={f.phone} onChange={(e) => set('phone', e.target.value)} maxLength={40} autoComplete="off" /></Field>
-          <Field label="Email"><input type="email" value={f.email} onChange={(e) => set('email', e.target.value)} maxLength={255} autoComplete="off" /></Field>
+          <Field error={problemOf(problems, 'Email không hợp lệ')} label="Email"><input type="email" value={f.email} onChange={(e) => set('email', e.target.value)} maxLength={255} autoComplete="off" /></Field>
           <Field label="Mã số thuế"><input value={f.tax_code} onChange={(e) => set('tax_code', e.target.value)} maxLength={40} /></Field>
           <Field label="Địa chỉ"><input value={f.address} onChange={(e) => set('address', e.target.value)} maxLength={400} /></Field>
         </div>
@@ -102,7 +102,7 @@ export function PartnerFormModal({ partner, defaultType, onClose, onSaved }:
             <legend className="px-1 text-xs font-medium text-ink-500">Thông tin riêng cho {typeLabel}</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               {EXTRA_FIELDS[f.type].map((d) => (
-                <Field key={d.key} label={d.label} hint={d.hint}>
+                <Field error={problemOf(problems, `${d.label} phải`)} key={d.key} label={d.label} hint={d.hint}>
                   <input
                     inputMode={d.kind === 'percent' ? 'decimal' : undefined}
                     value={f.extra[d.key] ?? ''}

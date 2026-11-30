@@ -124,7 +124,7 @@ export function VideoImport() {
 
         <Card title="Lịch sử nhập file" padded={false}>
           {history.isLoading ? <Spinner /> : (history.data ?? []).length === 0 ? <div className="p-4"><Empty>Chưa nhập file nào.</Empty></div> : (
-            <Table head={[{ label: 'Thời gian' }, { label: 'File' }, { label: 'Dòng', right: true }, { label: 'Tạo mới', right: true }, { label: 'Cập nhật', right: true }, { label: 'Bỏ qua', right: true }, { label: 'KOC mới' }]}>
+            <Table paginate unit="lần nhập" pageParam="p127" head={[{ label: 'Thời gian' }, { label: 'File' }, { label: 'Dòng', right: true }, { label: 'Tạo mới', right: true }, { label: 'Cập nhật', right: true }, { label: 'Bỏ qua', right: true }, { label: 'KOC mới' }]}>
               {(history.data ?? []).map((h) => <tr key={h.id}><Td>{fmtDate(h.created_at)}</Td><Td>{h.filename}</Td><Td right>{fmtNum(h.rows_total)}</Td><Td right>{fmtNum(h.created)}</Td><Td right>{fmtNum(h.updated)}</Td><Td right>{fmtNum(h.skipped)}</Td><Td>{h.accounts_created.map((x) => `@${x}`).join(', ') || '—'}</Td></tr>)}
             </Table>
           )}

@@ -19,12 +19,12 @@ export function ScheduleGrid({ staff, shifts, canManage }: { staff: Staff[]; shi
   const today = localToday()
   const sched = useQuery({ queryKey: ['wms', 'schedule', monday], queryFn: () => get<Assignment[]>('/wms/schedule', { date_from: days[0], date_to: days[6] }) })
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms', 'schedule'] }) }
-  const assign = useMutation({
+  const assign = useMutation({ meta: { success: 'Đã phân ca.' },
     mutationFn: (b: { date: string; staff_id: string; shift_id: string }) => post('/wms/schedule', { ...b, warehouse_id: warehouse ? Number(warehouse) : null }),
     onSuccess: refresh,
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
   })
-  const unassign = useMutation({ mutationFn: (id: string) => del(`/wms/schedule/${id}`), onSuccess: refresh })
+  const unassign = useMutation({ meta: { success: 'Đã bỏ phân ca.' }, mutationFn: (id: string) => del(`/wms/schedule/${id}`), onSuccess: refresh })
 
   const activeStaff = staff.filter((s) => s.status === 'active')
   const activeShifts = shifts.filter((s) => s.status === 'active')
@@ -79,13 +79,13 @@ export function ScheduleGrid({ staff, shifts, canManage }: { staff: Staff[]; shi
                               </span>
                             ))}
                             {canManage && free.length > 0 && (
-                              <select aria-label={`Thêm ca cho ${s.name} ngày ${fmtDate(d)}`} className="!px-1 !py-0.5 !text-xs" value=""
+                              <select aria-label={`Thêm ca cho ${s.name} ngày ${fmtDate(d)}`} className="!pl-2 !py-0.5 !text-xs" value=""
                                 onChange={(e) => e.target.value && assign.mutate({ date: d, staff_id: s.id, shift_id: e.target.value })}>
                                 <option value="">+ ca</option>
                                 {free.map((sh) => <option key={sh.id} value={sh.id}>{sh.name}</option>)}
                               </select>
                             )}
-                            {!canManage && cell.length === 0 && <span className="text-ink-300">—</span>}
+                            {!canManage && cell.length === 0 && <span className="text-ink-500">—</span>}
                           </div>
                         </td>
                       )

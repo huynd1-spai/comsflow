@@ -29,7 +29,7 @@ export default function BiDashboard() {
         title="Dashboard tổng quan"
         subtitle={`Kỳ ${fmtDate(from)} – ${fmtDate(to)}${d?.previous ? `, so sánh với ${fmtDate(d.previous.from)} – ${fmtDate(d.previous.to)}` : ''}. Đổi kỳ ở thanh trên cùng.`}
       />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {q.isLoading && <Spinner label="Đang tổng hợp số liệu từ các phân hệ…" />}
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
 
@@ -45,7 +45,7 @@ export default function BiDashboard() {
               {d.modules.some((m) => m.status === 'missing') && <p className="mt-3 text-xs text-ink-500">Phân hệ “Chưa có dữ liệu KPI” sẽ tự xuất hiện ở đây khi được kích hoạt; dashboard không báo 0 thay cho số liệu chưa có.</p>}
             </Card>
 
-            <section aria-label="Tóm tắt cảnh báo" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <section aria-label="Tóm tắt cảnh báo" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <Stat label="Cảnh báo nghiêm trọng" value={fmtNum(d.alerts.danger)} tone={d.alerts.danger ? 'bad' : 'good'} sub="Chưa được xác nhận" />
               <Stat label="Cảnh báo" value={fmtNum(d.alerts.warning)} sub="Cần theo dõi" />
               <Stat label="Lưu ý" value={fmtNum(d.alerts.info)} sub="Thông tin thêm" />

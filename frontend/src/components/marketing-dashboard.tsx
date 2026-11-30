@@ -1,16 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { get } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
 import { GMV_MODES, SOURCE_LABEL, batchLabel, sampleTone, shortVnd, type HubOverview } from './marketing-ref-model'
-import { Badge, Card, Empty, ErrorBox, Notice, Spinner, Stat, Table, Td } from './ui'
+import { Badge, Card, Empty, ErrorBox, Notice, Spinner, Stat, Table, Td, Copyable } from './ui'
 import { SERIES } from '../lib/chart'
+import { useKept } from '../lib/kept'
 
 export function MarketingDashboard() {
-  const [batch, setBatch] = useState('')
-  const [mode, setMode] = useState('historical')
+  const [batch, setBatch] = useKept('MarketingDashboard.batch', '')
+  const [mode, setMode] = useKept('MarketingDashboard.mode', 'historical')
   const q = useQuery({ queryKey: ['marketing', 'hub-overview', batch, mode], queryFn: () => get<HubOverview>('/marketing/affiliate/overview', { batch_id: batch, mode }) })
   const d = q.data
   const a = d?.affiliate
@@ -51,7 +52,7 @@ export function MarketingDashboard() {
             <Card title="Đơn mẫu mới nhất" padded={false} actions={<Link to="/marketing/samples" className="text-sm text-brand-700 underline">Tất cả đơn</Link>}>
               {d.recent_samples.length === 0 ? <div className="p-4"><Empty>Chưa có đơn mẫu.</Empty></div> : (
                 <Table head={[{ label: 'Mã đơn' }, { label: 'KOC' }, { label: 'Vận đơn' }, { label: 'Trạng thái' }]}>
-                  {d.recent_samples.map((s) => <tr key={s.id}><Td>{s.code}</Td><Td>{s.koc_name}</Td><Td>{s.tracking || '—'}</Td><Td><Badge tone={sampleTone(s.status)}>{s.status}</Badge></Td></tr>)}
+                  {d.recent_samples.map((s) => <tr key={s.id}><Td><Copyable value={s.code} label="mã đơn mẫu">{s.code}</Copyable></Td><Td>{s.koc_name}</Td><Td>{s.tracking || '—'}</Td><Td><Badge tone={sampleTone(s.status)}>{s.status}</Badge></Td></tr>)}
                 </Table>
               )}
             </Card>

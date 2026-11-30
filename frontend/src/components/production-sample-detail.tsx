@@ -7,7 +7,7 @@ import { api, get, post, put } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import { Files, History, PickFiles, Tabs, filesForm, sendForm, useCapabilities, useKeyedPost, useRefresh } from './production-quality-parts'
 import { SAMPLE_FILE_KINDS, SAMPLE_STATUSES, SAMPLE_TONE, SPEC_FIELDS, type CheckItem, type Gap, type Measurement, type SampleContent, type SampleDetail, type SampleVersion } from './production-quality-model'
-import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, useConfirm } from './ui'
 
 const SIZES = ['S', 'M', 'L', 'XL']
 type Tab = 'spec' | 'files' | 'review' | 'market' | 'history'
@@ -52,11 +52,11 @@ function Steps({ sample }: { sample: SampleDetail }) {
   const can = useCapabilities()
   const refresh = useRefresh()
   const [reason, setReason] = useState('')
-  const move = useMutation({
+  const move = useMutation({ meta: { success: 'Đã chuyển trạng thái hồ sơ mẫu.' },
     mutationFn: (status: string) => post(`/production/samples/${sample.id}/status`, { version: sample.version, status, reason }),
     onSuccess: () => { setReason(''); refresh() },
   })
-  const newVersion = useMutation({
+  const newVersion = useMutation({ meta: { success: 'Đã tạo phiên bản mẫu mới.' },
     mutationFn: () => post(`/production/samples/${sample.id}/versions`, { version: sample.version, reason }),
     onSuccess: () => { setReason(''); refresh() },
   })
@@ -88,7 +88,7 @@ function Header({ sample }: { sample: SampleDetail }) {
   const [editing, setEditing] = useState(false)
   const [f, setF] = useState({ name: sample.name, temp_code: sample.temp_code, product_code: sample.product_code, category: sample.category, goods_type: sample.goods_type ?? '', season: sample.season, owner_name: sample.owner_name, workshop: sample.workshop, due_date: sample.due_date ?? '' })
   const locked = !!sample.effective_version_id
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu thông tin hồ sơ mẫu.' },
     mutationFn: () => {
       const body: Record<string, unknown> = { version: sample.version, ...f, goods_type: f.goods_type || null, due_date: f.due_date || null }
       if (locked || sample.status === 'Nghiệm thu mẫu') for (const k of ['name', 'product_code', 'goods_type']) delete body[k]
@@ -129,7 +129,7 @@ function SpecEditor({ sample, version }: { sample: SampleDetail; version: Sample
   const [c, setC] = useState<SampleContent>(version.content)
   const [color, setColor] = useState('')
   const guides = version.files.filter((f) => f.kind === 'measure_guide' || f.kind === 'reference')
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu phiên bản mẫu.' },
     mutationFn: () => {
       const { file_ids: _ignored, ...content } = c as SampleContent & { file_ids?: string[] }
       return put(`/production/sample-versions/${version.id}`, { version: version.version, content })
@@ -211,11 +211,11 @@ function VersionFiles({ sample, version }: { sample: SampleDetail; version: Samp
   const refresh = useRefresh()
   const editable = version.state === 'draft' && sample.status !== 'Nghiệm thu mẫu' && can('sample_edit')
   const [color, setColor] = useState('')
-  const upload = useMutation({
+  const upload = useMutation({ meta: { success: 'Đã tải tệp lên phiên bản mẫu.' },
     mutationFn: ({ files, kind }: { files: File[]; kind: string }) => sendForm(`/production/sample-versions/${version.id}/files`, filesForm(files, { version: version.version, kind, color: kind === 'reference' || kind === 'actual' ? color : '' })),
     onSuccess: refresh,
   })
-  const remove = useMutation({ mutationFn: (fileId: string) => api('DELETE', `/production/sample-versions/${version.id}/files/${fileId}`, { query: { version: version.version } }), onSuccess: refresh })
+  const remove = useMutation({ meta: { success: 'Đã gỡ tệp khỏi bản nháp.' }, mutationFn: (fileId: string) => api('DELETE', `/production/sample-versions/${version.id}/files/${fileId}`, { query: { version: version.version } }), onSuccess: refresh })
   return (
     <div className="space-y-3">
       {editable && <Field label="Màu của ảnh chuẩn / ảnh thực tế sắp tải (để trống: dùng chung)"><select value={color} onChange={(e) => setColor(e.target.value)}><option value="">Dùng chung mọi màu</option>{version.content.colors.map((x) => <option key={x}>{x}</option>)}</select></Field>}
@@ -233,6 +233,7 @@ function VersionFiles({ sample, version }: { sample: SampleDetail; version: Samp
 }
 
 function Review({ sample, version }: { sample: SampleDetail; version: SampleVersion }) {
+  const [ask, askDialog] = useConfirm()
   const can = useCapabilities()
   const refresh = useRefresh()
   const keyed = useKeyedPost()
@@ -241,12 +242,12 @@ function Review({ sample, version }: { sample: SampleDetail; version: SampleVers
   const [points, setPoints] = useState('')
   const [requestedBy, setRequestedBy] = useState('')
   const [evidence, setEvidence] = useState<string[]>([])
-  const photo = useMutation({
+  const photo = useMutation({ meta: { success: 'Đã tải ảnh lên.' },
     mutationFn: (files: File[]) => sendForm(`/production/sample-versions/${version.id}/files`, filesForm(files, { version: version.version, kind: 'reject_evidence' })),
     onSuccess: refresh,
   })
-  const approve = useMutation({ mutationFn: () => keyed(`/production/sample-versions/${version.id}/approve`, { version: version.version, note }), onSuccess: refresh })
-  const reject = useMutation({
+  const approve = useMutation({ meta: { success: 'Đã duyệt và chốt phiên bản mẫu.' }, mutationFn: () => keyed(`/production/sample-versions/${version.id}/approve`, { version: version.version, note }), onSuccess: refresh })
+  const reject = useMutation({ meta: { success: 'Đã từ chối phiên bản mẫu.' },
     mutationFn: () => post(`/production/sample-versions/${version.id}/reject`, { version: version.version, failed_points: points.split('\n').filter((x) => x.trim()), note, requested_by: requestedBy, evidence_ids: evidence }),
     onSuccess: () => { setNote(''); setPoints(''); setEvidence([]); refresh() },
   })
@@ -259,7 +260,7 @@ function Review({ sample, version }: { sample: SampleDetail; version: SampleVers
       {reviewing && can('sample_approve') && (
         <div className="space-y-3 rounded-lg border border-brand-200 bg-brand-50 p-3">
           <Field label="Nhận xét / lý do"><input value={note} maxLength={450} onChange={(e) => setNote(e.target.value)} /></Field>
-          <Button type="button" disabled={version.approval_gaps.length > 0} loading={approve.isPending} onClick={() => approve.mutate()}><Lock className="h-4 w-4" />Duyệt và chốt sản xuất v{version.seq}</Button>
+          <Button type="button" disabled={version.approval_gaps.length > 0} loading={approve.isPending} onClick={() => ask({ title: `Chốt phiên bản v${version.seq}?`, confirmLabel: 'Duyệt và chốt', body: <>Thông số, ảnh chuẩn và phạm vi SKU của phiên bản v{version.seq} sẽ bị <b>khóa vĩnh viễn</b>. Muốn sửa phải tạo phiên bản mới.</>, onConfirm: () => approve.mutate() })}><Lock className="h-4 w-4" />Duyệt và chốt sản xuất v{version.seq}</Button>
           <p className="text-xs text-ink-500">Chốt sẽ khóa vĩnh viễn thông số, ảnh chuẩn và phạm vi SKU của phiên bản này.</p>
           <hr className="border-ink-100" />
           <b>Hoặc trả lại chỉnh sửa</b>
@@ -279,6 +280,7 @@ function Review({ sample, version }: { sample: SampleDetail; version: SampleVers
           <ol className="space-y-1">{mine.map((r) => <li key={r.id} className="rounded-lg border border-ink-100 px-3 py-2"><b>Vòng {r.round}: {r.decision === 'submitted' ? 'Gửi nghiệm thu' : r.decision === 'rejected' ? 'Không đạt' : 'Đã chốt'}</b> <span className="text-ink-500">· {r.actor} · {fmtDate(r.at.slice(0, 10))}{r.note && ` · ${r.note}`}{r.requested_by && ` · yêu cầu bởi ${r.requested_by}`}</span>{r.failed_points.length > 0 && <ul className="list-disc pl-5">{r.failed_points.map((p) => <li key={p}>{p}</li>)}</ul>}</li>)}</ol>
         )}
       </section>
+      {askDialog}
     </div>
   )
 }
@@ -288,7 +290,7 @@ function Market({ sample }: { sample: SampleDetail }) {
   const refresh = useRefresh()
   const blank = { source: '', observed_on: '', confidence: 'thấp', competitor: '', channel: '', link: '', price: '', observed_sold: '', audience: '', comment: '' }
   const [f, setF] = useState(blank)
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu ghi chú thị trường.' },
     mutationFn: () => post(`/production/samples/${sample.id}/market-notes`, { ...f, price: f.price ? Number(f.price) : null, observed_sold: f.observed_sold ? Number(f.observed_sold) : null }),
     onSuccess: () => { setF(blank); refresh() },
   })

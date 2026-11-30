@@ -20,6 +20,9 @@ from . import finance
 CHANNELS = ("tiktok", "shopee", "retail", "wholesale", "internal")
 STATUS_LABEL = {"draft": "Nháp", "confirmed": "Đã xác nhận", "processing": "Đang xử lý", "completed": "Hoàn thành",
                 "cancelled": "Đã hủy", "returned": "Hoàn/trả"}
+# Work states used by the overview dashboard. Every status belongs to exactly one.
+STATUS_GROUP = {"completed": "done", "draft": "pending", "confirmed": "pending", "processing": "pending",
+                "cancelled": "closed", "returned": "closed"}
 _RETURN_NO = re.compile(r"KHONG|NONE|CHUA|NO RETURN")
 
 
@@ -159,12 +162,17 @@ def summary(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
     chans: dict[str, dict[str, Any]] = {c: {"channel": c, "orders": 0, "qty": 0, "revenue": 0.0, "by_status": defaultdict(int),
                                            "first_date": None, "last_date": None} for c in CHANNELS}
     unmapped: dict[str, dict] = {}
+    daily: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
+        day = daily.setdefault((r["date"], r["channel"]), {"date": r["date"], "channel": r["channel"], "done": 0, "pending": 0,
+                                                          "closed": 0, "revenue": 0.0})
+        day[STATUS_GROUP.get(r["status"], "pending")] += 1
         c = chans[r["channel"]]
         c["orders"] += 1
         c["qty"] += r["qty"]
         if r["status"] not in ("cancelled", "draft", "returned"):
             c["revenue"] += r["revenue"]
+            day["revenue"] += r["revenue"]
         c["by_status"][r["status"]] += 1
         c["first_date"] = min(filter(None, [c["first_date"], r["date"]]))
         c["last_date"] = max(filter(None, [c["last_date"], r["date"]]))
@@ -181,7 +189,7 @@ def summary(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
         c["synced_by"] = "import" if c["channel"] in ("tiktok", "shopee") else "native"
         c["last_import_at"] = last_import.get(c["channel"]).isoformat() if last_import.get(c["channel"]) else None
         out.append(c)
-    return {"from": d_from, "to": d_to, "channels": out, "total_orders": sum(c["orders"] for c in out),
+    return {"from": d_from, "to": d_to, "channels": out, "daily": [daily[k] for k in sorted(daily)], "total_orders": sum(c["orders"] for c in out),
             "total_revenue": sum(c["revenue"] for c in out),
             "unmapped_codes": sorted(({**u, "channels": sorted(u["channels"])} for u in unmapped.values()), key=lambda u: -u["orders"])[:50],
             "notes": ["Doanh thu không gồm đơn Nháp, Đã hủy, Hoàn/trả.",

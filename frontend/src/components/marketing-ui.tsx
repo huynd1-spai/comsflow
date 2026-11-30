@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { get } from '../lib/api'
 import { fmtNum } from '../lib/format'
@@ -9,7 +9,7 @@ import {
   type Booking, type Campaign, type Tone,
 } from './marketing-model'
 import type { PartnerDto } from './master-model'
-import { Badge, Button, ErrorBox, Modal, Notice } from './ui'
+import { Badge, ConfirmDialog, Notice, toast } from './ui'
 
 export const useMkWrite = (): boolean => !!useAuth().workspace?.can.modules.marketing.write
 
@@ -49,17 +49,15 @@ export function BudgetBar({ used, over }: { used: number | null; over: boolean }
   )
 }
 
-export function ConfirmModal({ title, children, confirmLabel, variant = 'primary', loading, error, onConfirm, onClose }:
+export function ConfirmModal({ variant = 'primary', ...props }:
   { title: string; children: ReactNode; confirmLabel: string; variant?: 'primary' | 'danger'; loading?: boolean; error?: unknown; onConfirm: () => void; onClose: () => void }) {
-  return (
-    <Modal open title={title} onClose={onClose} footer={(<><Button variant="ghost" onClick={onClose}>Đóng</Button><Button variant={variant} loading={loading} onClick={onConfirm}>{confirmLabel}</Button></>)}>
-      <div className="space-y-3 text-sm"><div>{children}</div><ErrorBox error={error} /></div>
-    </Modal>
-  )
+  return <ConfirmDialog {...props} variant={variant} cancelLabel="Đóng" />
 }
 
+/** Success shows as a toast; warnings stay on the page until the next action. */
 export function Flash({ items }: { items: { tone: 'success' | 'warning'; text: string }[] }) {
-  return <>{items.map((f, i) => <Notice key={i} tone={f.tone}>{f.text}</Notice>)}</>
+  useEffect(() => { items.filter((f) => f.tone === 'success').forEach((f) => toast.success(f.text)) }, [items])
+  return <>{items.filter((f) => f.tone !== 'success').map((f, i) => <Notice key={i} tone={f.tone}>{f.text}</Notice>)}</>
 }
 
 export function useFlash() {

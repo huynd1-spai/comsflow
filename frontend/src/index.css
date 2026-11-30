@@ -2,53 +2,101 @@
 @import "tailwindcss";
 
 /*
- * COMS-FLOW UI 2.0 — "Light SaaS dashboard with orange accents".
- * Light grey canvas, white panels, hairline borders, small radii, orange only for actions and the current place.
- * Brand orange stays #eb690b; neutrals are cool greys so data and the accent stand out.
+ * Design tokens: Modern SaaS / Clean Admin dashboard, light theme with orange accents.
+ * #F97316 (brand-500) is for the logo, icons, charts and markers. Anything with white text, and orange text,
+ * uses the darker #C2410C (brand-600/700) so it passes WCAG AA; hover is #9A3412 (brand-800).
+ * ink-300 is for icons only, never for text.
  */
 @theme {
-  --color-brand-50: #fff5ed;
-  --color-brand-100: #ffe8d5;
-  --color-brand-200: #fdd0ab;
-  --color-brand-500: #eb690b;
-  --color-brand-600: #cf5a05;
-  --color-brand-700: #ad4a04;
-  --color-ink-900: #111827;
+  --color-brand-50: #fff3e8;
+  --color-brand-100: #ffedd5;
+  --color-brand-200: #fed7aa;
+  --color-brand-500: #f97316;
+  --color-brand-600: #c2410c;
+  --color-brand-700: #c2410c;
+  --color-brand-800: #9a3412;
+
+  --color-ink-900: #1f2937;
   --color-ink-800: #1f2937;
   --color-ink-700: #374151;
-  --color-ink-500: #667085;
-  --color-ink-300: #98a2b3;
-  --color-ink-200: #d5d9e0;
-  --color-ink-100: #e7e9ee;
-  --color-ink-50: #f5f6f8;
-  --font-sans: "Inter Variable", "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08);
-  --shadow-xl: 0 20px 40px rgba(16, 24, 40, 0.18);
+  --color-ink-500: #6b7280;
+  --color-ink-300: #9ca3af;
+  --color-ink-200: #d1d5db;
+  --color-ink-100: #e5e7eb;
+  --color-ink-50: #f6f7fb;
+  --color-subtle: #f9fafb;
+  --color-muted: #f3f4f6;
+
+  /* Status: success / needs attention / failed / information */
+  --color-success: #15803d;
+  --color-success-bg: #dcfce7;
+  --color-warning: #9a3412;
+  --color-warning-bg: #ffedd5;
+  --color-danger: #b91c1c;
+  --color-danger-bg: #fee2e2;
+  --color-info: #1d4ed8;
+  --color-info-bg: #dbeafe;
+  /* Existing utility classes follow the same status tokens. */
+  --color-emerald-600: #15803d;
+  --color-emerald-700: #15803d;
+  --color-emerald-100: #dcfce7;
+  --color-rose-600: #b91c1c;
+  --color-rose-700: #991b1b;
+  --color-rose-100: #fee2e2;
+  --color-sky-700: #1d4ed8;
+  --color-sky-100: #dbeafe;
+
+  --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.08);
+  --shadow-xl: 0 20px 40px rgba(15, 23, 42, 0.18);
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
 }
 
 html, body, #root { height: 100%; }
 body { @apply bg-ink-50 text-ink-800 antialiased; font-family: var(--font-sans); font-size: 14px; line-height: 1.5; }
-*:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
-.num { font-variant-numeric: tabular-nums; }
+*:focus-visible { outline: 2px solid var(--color-brand-600); outline-offset: 2px; }
+.num, td { font-variant-numeric: tabular-nums; }
 
-/* In the base layer so that utilities on a single control (!w-auto, h-8, pl-10…) can still override these. */
+/* In the base layer so that utilities on a single control (!w-auto, !h-8, pl-10…) can still override these. */
 @layer base {
-  input, select, textarea { @apply w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-800 outline-none transition placeholder:text-ink-300 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-ink-50 disabled:text-ink-500; }
-  input[type="checkbox"], input[type="radio"] { @apply w-auto; accent-color: var(--color-brand-500); }
+  input, select, textarea { @apply w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-800 outline-none transition placeholder:text-ink-500/80 focus:border-brand-600 focus:ring-3 focus:ring-brand-500/20 disabled:cursor-not-allowed disabled:bg-muted disabled:text-ink-500; }
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select { min-height: 2.5rem; }
+  input[type="checkbox"], input[type="radio"] { @apply w-auto; accent-color: var(--color-brand-600); }
+  [aria-invalid="true"] { border-color: var(--color-danger) !important; }
+  /* Phones: bigger touch targets, and 16px text so iOS does not zoom into a focused field. */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select { min-height: 2.75rem; }
+    input, select, textarea { font-size: 16px; }
+    input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; }
+  }
 }
-label.field > span { @apply mb-1.5 block text-xs font-medium text-ink-700; }
-.scroll-thin { scrollbar-width: thin; scrollbar-color: #d5d9e0 transparent; }
+/* One dropdown arrow for every select: 16px, 12px in from the right edge, centred, with room kept for it so long
+   values end in "…" before reaching it. Outside the layers on purpose, so padding utilities cannot crowd it. */
+select:not([multiple], [size]) {
+  appearance: none;
+  padding-right: 2.5rem;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem 1rem;
+}
+label.field > span { @apply mb-1.5 block text-[13px] font-medium text-ink-700; }
+.scroll-thin { scrollbar-width: thin; scrollbar-color: #d1d5db transparent; }
+
+.skeleton { border-radius: 6px; background: linear-gradient(90deg, #eef0f4 25%, #f8f9fb 50%, #eef0f4 75%); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
 
 /* One quiet look for every chart: faint grid, grey axis text, white tooltip card. Series colours live in lib/chart.ts. */
 .recharts-cartesian-grid line { stroke: #eceef2; stroke-dasharray: none; }
-.recharts-cartesian-axis-line, .recharts-cartesian-axis-tick-line { stroke: #d5d9e0; }
-.recharts-cartesian-axis-tick-value { fill: #667085; font-size: 11px; }
+.recharts-cartesian-axis-line, .recharts-cartesian-axis-tick-line { stroke: #d1d5db; }
+.recharts-cartesian-axis-tick-value { fill: #6b7280; font-size: 12px; }
 .recharts-legend-item-text { color: #374151 !important; font-size: 12px; }
-.recharts-default-tooltip { border: 1px solid #e7e9ee !important; border-radius: 8px; box-shadow: var(--shadow-md); font-size: 12px; padding: 8px 12px !important; }
-.recharts-tooltip-label { color: #111827; font-weight: 600; }
-.recharts-tooltip-cursor { fill: #f5f6f8; }
+.recharts-default-tooltip { border: 1px solid #e5e7eb !important; border-radius: 8px; box-shadow: var(--shadow-md); font-size: 12px; padding: 8px 12px !important; }
+.recharts-tooltip-label { color: #1f2937; font-weight: 600; }
+.recharts-tooltip-cursor { fill: #f6f7fb; }

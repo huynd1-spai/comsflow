@@ -7,6 +7,7 @@ import { DIRECTION_LABEL, currentMonth, fmtKpi, type DeptScore, type Scorecard }
 import { TargetsEditor, ThresholdsModal } from '../../components/bi-targets'
 import { useAuth } from '../../context/AuthContext'
 import { get } from '../../lib/api'
+import { useKept } from '../../lib/kept'
 
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${v.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`)
 
@@ -57,7 +58,7 @@ function Department({ dep }: { dep: DeptScore }) {
 export default function BiKpi() {
   const { workspace } = useAuth()
   const canWrite = !!workspace?.can.modules.bi.write
-  const [month, setMonth] = useState(currentMonth())
+  const [month, setMonth] = useKept('BiKpi.month', currentMonth())
   const [editing, setEditing] = useState(false)
   const [settings, setSettings] = useState(false)
   const q = useQuery({ queryKey: ['bi', 'scorecard', month], queryFn: () => get<Scorecard>('/bi/kpi', { month }) })
@@ -78,7 +79,7 @@ export default function BiKpi() {
           </>
         }
       />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!canWrite && <Notice tone="info">Bạn chỉ có quyền xem. Owner/Admin mới được đặt mục tiêu và đổi ngưỡng màu.</Notice>}
         {q.isLoading && <Spinner label="Đang tính điểm KPI…" />}
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />

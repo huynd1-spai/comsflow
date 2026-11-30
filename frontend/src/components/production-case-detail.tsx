@@ -39,11 +39,11 @@ export function CaseDetailModal({ id, onClose }: { id: string; onClose: () => vo
   const [refusal, setRefusal] = useState<unknown>(null) // survives the form remounting when the case version changes
   const q = useQuery({ queryKey: ['production', 'case', id], queryFn: () => get<CaseDetail>(`/production/defect-cases/${id}`) })
   const c = q.data
-  const reinspect = useMutation({
+  const reinspect = useMutation({ meta: { success: 'Đã tạo lô QC kiểm lại.' },
     mutationFn: () => post<BatchDetail>('/production/qc-batches', { source_ids: [c!.source.id], round: 're_qc', case_id: c!.id }),
     onSuccess: (b) => { refresh(); setLot(b.id) },
   })
-  const attach = useMutation({ mutationFn: ({ files, kind }: { files: File[]; kind: string }) => sendForm(`/production/defect-cases/${id}/files`, filesForm(files, { kind })), onSuccess: refresh })
+  const attach = useMutation({ meta: { success: 'Đã tải tệp lên hồ sơ hàng lỗi.' }, mutationFn: ({ files, kind }: { files: File[]; kind: string }) => sendForm(`/production/defect-cases/${id}/files`, filesForm(files, { kind })), onSuccess: refresh })
   if (lot) return <QcBatchModal id={lot} onClose={() => setLot(null)} />
   const openLot = c?.reinspections.find((x) => x.state !== 'approved')
   return (
@@ -98,7 +98,7 @@ function ActionForm({ data, onRefusal }: { data: CaseDetail; onRefusal: (e: unkn
   const [action, setAction] = useState('')
   const [f, setF] = useState({ qty: '', plan: data.plan || 'REPAIR', location: data.location, due_date: data.due_date ?? '', document_ref: '', reason: '', assignee: data.assignee, bucket: data.held ? 'held' : 'rejected_pending', file_ids: [] as string[] })
   const spec = SPECS[action]
-  const run = useMutation({
+  const run = useMutation({ meta: { success: 'Đã ghi nhận bước xử lý hàng lỗi.' },
     mutationFn: () => {
       const has = (n: Need) => spec.fields.includes(n)
       return keyed(`/production/defect-cases/${data.id}/actions`, {

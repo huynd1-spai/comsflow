@@ -6,9 +6,10 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { QcBatchModal } from '../../components/production-qc-batch'
 import { PickFiles, Tabs, sendForm, useCapabilities, useRefresh } from '../../components/production-quality-parts'
 import { BATCH_STATE, SOURCE_STATE, type BatchDetail, type BatchSummary, type Source, type SourceList } from '../../components/production-quality-model'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Copyable } from '../../components/ui'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 type Tab = 'pending' | 'blocked' | 'legacy' | 'done' | 'lots'
 const sourceKey = (s: Source) => s.id ?? (s.receipt_line_id !== null ? `line-${s.receipt_line_id}` : `unmatched-${s.unmatched_id}`)
@@ -20,14 +21,14 @@ export default function ProductionQc() {
   const tab = (params.get('tab') as Tab) || 'pending'
   const lotId = params.get('lot')
   const go = (patch: Record<string, string>) => setParams({ tab, ...patch }, { replace: true })
-  const [supplier, setSupplier] = useState('')
+  const [supplier, setSupplier] = useKept('ProductionQc.supplier', '')
   const [picked, setPicked] = useState<string[]>([])
   const [baseline, setBaseline] = useState(false)
   const all = useQuery({ queryKey: ['production', 'sources', supplier], queryFn: () => get<SourceList>('/production/sources', { state: 'all', supplier }) })
   const lots = useQuery({ queryKey: ['production', 'qc-batches', supplier], queryFn: () => get<BatchSummary[]>('/production/qc-batches', { supplier }), enabled: tab === 'lots' })
   const rows = (all.data?.items ?? []).filter((s) => s.state === tab)
   const chosen = rows.filter((s) => picked.includes(sourceKey(s)))
-  const create = useMutation({
+  const create = useMutation({ meta: { success: 'Đã tạo lô QC.' },
     mutationFn: () => post<BatchDetail>('/production/qc-batches', { source_ids: chosen.map((s) => s.id) }),
     onSuccess: (b) => { setPicked([]); refresh(); setParams({ tab: 'lots', lot: b.id }, { replace: true }) },
   })
@@ -37,7 +38,7 @@ export default function ProductionQc() {
   return (
     <>
       <PageHeader title="QC hàng về" subtitle="Kiểm theo đúng phiên bản mẫu chốt của từng nguồn hàng. Chỉ lượng đạt đã duyệt mới tính là đạt." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Tabs value={tab} onChange={(t) => { setPicked([]); setParams({ tab: t }, { replace: true }) }}
           tabs={[['pending', `Chờ QC (${fmtNum(units.pending ?? 0)})`], ['blocked', `Treo, chưa có chuẩn (${fmtNum(units.blocked ?? 0)})`], ['legacy', `Hàng cũ chưa đánh giá (${fmtNum(units.legacy ?? 0)})`], ['done', 'Nguồn đã kiểm'], ['lots', 'Lô QC']]} />
         <div className="flex flex-wrap items-end gap-3">
@@ -69,8 +70,8 @@ export default function ProductionQc() {
         {tab === 'lots' && lots.data && (
           <Card padded={false}>
             {!lots.data.length ? <div className="p-4"><Empty>Chưa có lô QC.</Empty></div> : (
-              <Table head={[{ label: 'Lô' }, { label: 'SKU' }, { label: 'Xưởng' }, { label: 'Trạng thái' }, { label: 'Thực kiểm', right: true }, { label: 'Đạt', right: true }, { label: 'Sửa', right: true }, { label: 'Loại', right: true }, { label: 'Người ghi / duyệt' }]}>
-                {lots.data.map((b) => <tr key={b.id}><Td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={() => go({ lot: b.id })}>{b.code}</button>{b.round === 're_qc' && <div><Badge tone="blue">Tái QC</Badge></div>}</Td><Td className="min-w-32">{b.sku} · {b.color} · {b.size}</Td><Td>{b.supplier}</Td><Td><Badge tone={BATCH_STATE[b.state].tone}>{BATCH_STATE[b.state].label}</Badge></Td><Td right>{fmtNum(b.checked)}</Td><Td right>{b.accept === null ? '—' : fmtNum(b.accept)}</Td><Td right>{b.rework === null ? '—' : fmtNum(b.rework)}</Td><Td right>{b.reject === null ? '—' : fmtNum(b.reject)}</Td><Td className="text-xs">{b.created_by}{b.approved_by && ` / ${b.approved_by}`}</Td></tr>)}
+              <Table paginate unit="lô QC" head={[{ label: 'Lô' }, { label: 'SKU' }, { label: 'Xưởng' }, { label: 'Trạng thái' }, { label: 'Thực kiểm', right: true }, { label: 'Đạt', right: true }, { label: 'Sửa', right: true }, { label: 'Loại', right: true }, { label: 'Người ghi / duyệt' }]}>
+                {lots.data.map((b) => <tr key={b.id}><Td><Copyable value={b.code} label="mã lô"><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={() => go({ lot: b.id })}>{b.code}</button></Copyable>{b.round === 're_qc' && <div><Badge tone="blue">Tái QC</Badge></div>}</Td><Td className="min-w-32">{b.sku} · {b.color} · {b.size}</Td><Td>{b.supplier}</Td><Td><Badge tone={BATCH_STATE[b.state].tone}>{BATCH_STATE[b.state].label}</Badge></Td><Td right>{fmtNum(b.checked)}</Td><Td right>{b.accept === null ? '—' : fmtNum(b.accept)}</Td><Td right>{b.rework === null ? '—' : fmtNum(b.rework)}</Td><Td right>{b.reject === null ? '—' : fmtNum(b.reject)}</Td><Td className="text-xs">{b.created_by}{b.approved_by && ` / ${b.approved_by}`}</Td></tr>)}
               </Table>
             )}
           </Card>
@@ -92,7 +93,7 @@ function BaselineModal({ sources, onClose, onDone }: { sources: Source[]; onClos
   const [map, setMap] = useState({ sku: '', color: '' })
   const target = { sku: map.sku || first.sku, color: map.color || first.color, size: first.size }
   const versions = useQuery({ queryKey: ['production', 'standards', target.sku, target.color, target.size], queryFn: () => get<{ version_id: string; label: string; effective: boolean }[]>('/production/standards', target) })
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu lô QC.' },
     mutationFn: () => {
       const form = new FormData()
       form.append('data', JSON.stringify({

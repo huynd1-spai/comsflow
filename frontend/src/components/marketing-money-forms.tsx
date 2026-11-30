@@ -21,7 +21,7 @@ export function ContentFormModal({ item, bookings, defaultBookingId, onClose, on
     comments: strNum(item?.comments), shares: strNum(item?.shares), orders: strNum(item?.orders), gmv: strNum(item?.gmv), note: item?.note ?? '',
   })
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu nội dung.' },
     mutationFn: () => {
       const body = {
         booking_id: f.booking, type: f.type, external_id: f.external_id.trim() || null, url: f.url.trim(), title: f.title.trim(), post_date: f.post_date || null,
@@ -83,7 +83,7 @@ export function PaymentFormModal({ payment, bookings, defaultBookingId, defaultK
   })
   const set = (k: keyof typeof f, v: string | boolean) => setF((s) => ({ ...s, [k]: v }))
   const bk = bookings.find((b) => b.id === f.booking)
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu khoản thanh toán.' },
     mutationFn: () => {
       const body = {
         booking_id: f.booking, amount: toInt(f.amount), kind: f.kind, due_date: f.due_date || null, paid_date: !payment && f.paidNow ? f.paid_date : null,
@@ -134,7 +134,7 @@ export function PayModal({ payment, onClose, onSaved }: { payment: Payment; onCl
   const [paid, setPaid] = useState(isoToday())
   const [method, setMethod] = useState(payment.method)
   const [ref, setRef] = useState(payment.reference)
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã ghi nhận thanh toán.' },
     mutationFn: () => post<Payment>(`/marketing/payments/${payment.id}/pay`, { paid_date: paid, method: method.trim(), reference: ref.trim(), version: payment.version }),
     onSuccess: onSaved,
   })

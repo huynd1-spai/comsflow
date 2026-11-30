@@ -8,9 +8,10 @@ import { fmtDate, fmtNum } from '../lib/format'
 import type { Order } from './production-model'
 import { useCapabilities, useRefresh } from './production-quality-parts'
 import type { ClosingCheck, OrderStandards } from './production-quality-model'
-import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, useConfirm } from './ui'
 
 export function StandardsSection({ order }: { order: Order }) {
+  const [ask, askDialog] = useConfirm()
   const can = useCapabilities()
   const refresh = useRefresh()
   const confirmed = !!order.confirmation
@@ -21,11 +22,11 @@ export function StandardsSection({ order }: { order: Order }) {
   const needInfo = !order.closure && !order.deleted_at && !order.cancelled && (!confirmed || changing)
   const q = useQuery({ queryKey: ['production', 'order-standards', order.id, order.version], queryFn: () => get<OrderStandards>(`/production/orders/${order.id}/standards`), enabled: needInfo })
   const bindings = () => Object.entries(picked).map(([line, v]) => ({ line_id: Number(line), sample_version_id: v || null }))
-  const bind = useMutation({
+  const bind = useMutation({ meta: { success: 'Đã lưu chuẩn mẫu của lệnh.' },
     mutationFn: () => put(`/production/orders/${order.id}/bindings`, { version: order.version, reason, bindings: bindings() }),
     onSuccess: () => { setPicked({}); setChanging(false); setReason(''); refresh() },
   })
-  const confirm = useMutation({ mutationFn: () => post(`/production/orders/${order.id}/confirm`, { version: order.version, reason, status }), onSuccess: refresh })
+  const confirm = useMutation({ meta: { success: 'Đã xác nhận lệnh sản xuất.' }, mutationFn: () => post(`/production/orders/${order.id}/confirm`, { version: order.version, reason, status }), onSuccess: refresh })
   const canPick = confirmed ? can('order_approve') : can('order_edit') || can('order_approve')
   const missing = order.lines.filter((l) => !l.standard).length
   return (
@@ -64,13 +65,14 @@ export function StandardsSection({ order }: { order: Order }) {
           {Object.keys(picked).length > 0 && <Button type="button" size="sm" variant="secondary" disabled={confirmed && (reason.trim().length < 3 || bindings().some((b) => !b.sample_version_id))} loading={bind.isPending} onClick={() => bind.mutate()}>Lưu chuẩn đã chọn</Button>}
           {!confirmed && can('order_approve') && <>
             <Field label="Trạng thái sau duyệt"><select value={status} onChange={(e) => setStatus(e.target.value)}><option>Đã xác nhận</option><option>Đã gửi xưởng</option><option>Đang sản xuất</option></select></Field>
-            <Button type="button" disabled={!q.data?.ready || Object.keys(picked).length > 0} loading={confirm.isPending} onClick={() => confirm.mutate()}><ShieldCheck className="h-4 w-4" />Xác nhận sản xuất</Button>
+            <Button type="button" disabled={!q.data?.ready || Object.keys(picked).length > 0} loading={confirm.isPending} onClick={() => ask({ title: 'Xác nhận sản xuất?', confirmLabel: 'Xác nhận sản xuất', body: <>Các dòng của lệnh sẽ gắn với phiên bản mẫu chốt đang chọn và lệnh chuyển sang <b>{status}</b>. Đổi chuẩn sau đó cần lý do và quyền duyệt.</>, onConfirm: () => confirm.mutate() })}><ShieldCheck className="h-4 w-4" />Xác nhận sản xuất</Button>
           </>}
         </div>
       )}
       {!confirmed && q.data && !q.data.ready && <p className="text-xs text-amber-800">{missing} dòng chưa đủ điều kiện: lệnh vẫn lưu nháp được, nhưng chưa xác nhận được cho tới khi có mẫu chốt phù hợp.</p>}
       {changing && <p className="text-xs text-ink-500">Chuẩn mới chỉ áp cho lần nhận sau. Hàng đã nhận và kết quả QC đã duyệt giữ nguyên chuẩn cũ.</p>}
       <ErrorBox error={bind.error ?? confirm.error} />
+      {askDialog}
     </section>
   )
 }
@@ -92,7 +94,7 @@ export function ScheduleSection({ order }: { order: Order }) {
     })))
     setEditing(true)
   }
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu lịch giao.' },
     mutationFn: () => put(`/production/orders/${order.id}/schedule`, {
       version: order.version, reason,
       lines: Object.entries(plan).map(([line, list]) => ({ line_id: Number(line), batches: list.filter((b) => b.due && Number(b.qty) > 0).map((b) => ({ qty: Number(b.qty), due: b.due })) })).filter((x) => x.batches.length),
@@ -144,7 +146,7 @@ export function ClosingSection({ order }: { order: Order }) {
   const refresh = useRefresh()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
-  const reopen = useMutation({ mutationFn: () => post(`/production/orders/${order.id}/reopen-closure`, { version: order.version, reason }), onSuccess: () => { setReason(''); refresh() } })
+  const reopen = useMutation({ meta: { success: 'Đã mở lại lệnh.' }, mutationFn: () => post(`/production/orders/${order.id}/reopen-closure`, { version: order.version, reason }), onSuccess: () => { setReason(''); refresh() } })
   if (order.deleted_at || (!order.confirmation && order.status === 'Nháp')) return null
   if (order.closure) return (
     <section className="space-y-2">
@@ -167,7 +169,7 @@ function CloseModal({ order, onClose }: { order: Order; onClose: () => void }) {
   const [reason, setReason] = useState('')
   const [accept, setAccept] = useState({ accept_shortage: false, accept_excess: false, accept_unassessed: false })
   const q = useQuery({ queryKey: ['production', 'closing', order.id, order.version], queryFn: () => get<ClosingCheck>(`/production/orders/${order.id}/closing-check`) })
-  const close = useMutation({ mutationFn: () => post(`/production/orders/${order.id}/close`, { version: order.version, reason, ...accept }), onSuccess: () => { refresh(); onClose() } })
+  const close = useMutation({ meta: { success: 'Đã chốt hoàn tất lệnh.' }, mutationFn: () => post(`/production/orders/${order.id}/close`, { version: order.version, reason, ...accept }), onSuccess: () => { refresh(); onClose() } })
   const d = q.data
   const labels: Record<keyof typeof accept, string> = {
     accept_shortage: `Duyệt chốt thiếu: chưa giao ${fmtNum(d?.totals.shortage_physical)}, thiếu đạt QC ${fmtNum(d?.totals.shortage_quality)}`,

@@ -188,3 +188,31 @@ def test_admin_cannot_grant_or_change_owner(client, auth):
     owner_email = "owner@example.com"
     assert client.post(f"/api/auth/workspaces/{ws}/members", headers=admin, json={"email": owner_email, "role": "viewer"}).status_code == 403
     assert client.post(f"/api/auth/workspaces/{ws}/members", headers=auth, json={"email": owner_email, "role": "viewer"}).status_code == 409  # last owner
+
+
+def test_dashboard_counts_match_the_filtered_list(client, auth):
+    """Every number on the overview dashboard must equal the list it opens."""
+    def sales(day, *moves):
+        o = client.post("/api/orders/sales", headers=auth, json={
+            "order_type": "wholesale", "date": day, "customer_name": "Đại lý A",
+            "lines": [{"product_code": "MIU25", "quantity": 1, "unit_price": 100000}]}).json()
+        for status in moves:
+            o = client.post(f"/api/orders/sales/{o['id']}/status", headers=auth, json={"status": status, "version": o["version"]}).json()
+        return o
+
+    sales("2026-11-03")                              # draft  -> pending
+    sales("2026-11-03", "confirmed")                 # confirmed -> pending
+    sales("2026-11-04", "cancelled")                 # closed
+    rng = {"date_from": "2026-11-01", "date_to": "2026-11-30"}
+    s = client.get("/api/orders/summary", params=rng, headers=auth).json()
+    groups = {"done": "completed", "pending": "draft,confirmed,processing", "closed": "cancelled,returned"}
+    for group, statuses in groups.items():
+        listed = client.get("/api/orders", params={**rng, "status": statuses}, headers=auth).json()["total"]
+        assert sum(d[group] for d in s["daily"]) == listed, group
+    assert sum(d["pending"] for d in s["daily"]) == 2 and sum(d["closed"] for d in s["daily"]) == 1
+    assert sum(d["done"] + d["pending"] + d["closed"] for d in s["daily"]) == s["total_orders"]
+    assert sum(d["revenue"] for d in s["daily"]) == s["total_revenue"]
+    counted = client.get("/api/orders", params={**rng, "status": "completed,confirmed,processing"}, headers=auth).json()
+    assert counted["total_revenue"] == s["total_revenue"]
+    day = client.get("/api/orders", params={"date_from": "2026-11-03", "date_to": "2026-11-03"}, headers=auth).json()
+    assert day["total"] == sum(d["done"] + d["pending"] + d["closed"] for d in s["daily"] if d["date"] == "2026-11-03")

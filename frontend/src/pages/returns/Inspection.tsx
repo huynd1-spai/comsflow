@@ -54,7 +54,7 @@ export default function ReturnsInspection() {
         {detail.isLoading && <Spinner />}
         <ErrorBox error={detail.error} onRetry={reload} />
         {c && (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <Card title={<span>{c.number} <StateBadge c={c} /> <InspectionBadge c={c} /></span>}
               actions={<Link className="text-sm font-medium text-brand-700 hover:underline" to={`/returns/aftercare?case=${c.id}`}>Xem toàn bộ hồ sơ →</Link>}>
               <p className="text-sm">{channelLabel(c.order_channel)} {c.shop} · đơn <b>{c.order_number || '—'}</b> · yêu cầu {c.external_id} · lý do: {c.reason_label || '—'}</p>
@@ -75,7 +75,7 @@ export default function ReturnsInspection() {
   return (
     <>
       <PageHeader title="Trạm kiểm đếm" subtitle={isOffice ? 'Quét hoặc tìm kiện đã nhận để kiểm.' : 'Bạn thấy hồ sơ được phân công cho bạn hoặc kiện do bạn nhận.'} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Card>
           <div className="space-y-3">
             <MethodSwitch value={method} onChange={(v) => { setMethod(v); barcode.reset(); setCode('') }} />

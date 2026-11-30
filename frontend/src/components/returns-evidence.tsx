@@ -12,7 +12,7 @@ export function EvidenceList({ media, owner, canUpload, onUploaded }: {
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<unknown>(null)
-  const send = useMutation({
+  const send = useMutation({ meta: { success: 'Đã tải bằng chứng lên.' },
     mutationFn: async (files: File[]) => {
       for (const file of files) {
         const fd = new FormData()

@@ -1,12 +1,13 @@
 // Shared pieces of the sample / QC / defect screens: capabilities, documents, retry-safe writes.
 import { useQueryClient } from '@tanstack/react-query'
 import { FileText, Upload } from 'lucide-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, useState } from 'react'
 import { ApiError, session } from '../lib/api'
 import { newId } from './production-model'
 import { saveFile, useAuthImage, useLookups } from './production-parts'
 import type { FileInfo } from './production-quality-model'
 import { Button, Modal, Spinner } from './ui'
+import { fmtStamp } from '../lib/format'
 
 /** What the signed-in person may do. The server re-checks every write. */
 export function useCapabilities(): (capability: string) => boolean {
@@ -95,16 +96,11 @@ export const filesForm = (files: File[], fields: Record<string, string | number>
   return form
 }
 
-export function Tabs<K extends string>({ value, onChange, tabs }: { value: K; onChange: (k: K) => void; tabs: [K, ReactNode][] }) {
-  return (
-    <div role="tablist" className="flex flex-wrap gap-1">
-      {tabs.map(([k, label]) => <Button key={k} type="button" role="tab" aria-selected={value === k} size="sm" variant={value === k ? 'primary' : 'secondary'} onClick={() => onChange(k)}>{label}</Button>)}
-    </div>
-  )
-}
+
+export { Tabs } from './ui'
 
 export const History = ({ rows }: { rows: { id: number; action: string; actor: string; reason: string; at: string }[] }) => (
   <ol className="space-y-1 text-xs">
-    {rows.map((r) => <li key={r.id} className="rounded-lg border border-ink-100 px-3 py-1.5"><b>{r.action}</b> <span className="text-ink-500">· {new Date(r.at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · {r.actor}{r.reason && ` · ${r.reason}`}</span></li>)}
+    {rows.map((r) => <li key={r.id} className="rounded-lg border border-ink-100 px-3 py-1.5"><b>{r.action}</b> <span className="text-ink-500">· {fmtStamp(r.at)} · {r.actor}{r.reason && ` · ${r.reason}`}</span></li>)}
   </ol>
 )

@@ -32,7 +32,7 @@ export function KocProfileModal({ koc, onClose, onSaved }: { koc: KocProfile | n
   })
   const [channel, setChannel] = useState<Record<ChannelKey, string>>(() => Object.fromEntries(CHANNEL_FIELDS.map(([k]) => [k, str(koc?.[k])])) as Record<ChannelKey, string>)
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu hồ sơ KOC.' },
     mutationFn: () => {
       const body = {
         name: f.name, username: f.username, source_type: f.source_type, agency_partner_id: f.source_type === 'AGENCY' ? f.agency || null : null, owner_name: f.owner_name,
