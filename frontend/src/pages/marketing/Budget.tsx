@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { MUTED, SERIES } from '../../lib/chart'
 
 /** Optional extra: planned campaign budgets against recorded cost and cash paid, for the period of the top bar. */
 export function CampaignBudgetSection() {
@@ -67,7 +68,7 @@ export function CampaignBudgetSection() {
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chart}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="name" /><YAxis tickFormatter={(v: number) => (v >= 1e6 ? `${Math.round(v / 1e6)}tr` : String(v))} width={48} />
                     <Tooltip formatter={(v) => fmtVnd(Number(v))} /><Legend />
-                    <Bar dataKey="Ngân sách" fill="#aab4c5" /><Bar dataKey="Cam kết" fill="#eb690b" /><Bar dataKey="Đã chi" fill="#545454" /></BarChart>
+                    <Bar dataKey="Ngân sách" fill={MUTED} /><Bar dataKey="Cam kết" fill={SERIES[0]} /><Bar dataKey="Đã chi" fill={SERIES[1]} /></BarChart>
                 </ResponsiveContainer>
               </div>
             )}

@@ -9,6 +9,7 @@ import { ADS_SOURCE_LABEL, type TiktokReport, type TiktokTotal } from '../../com
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct, fmtVnd, profitClass } from '../../lib/format'
+import { MUTED, SERIES, STATUS } from '../../lib/chart'
 
 type NumKey = Exclude<keyof TiktokTotal, never>
 const METRICS: { key: NumKey; dayKey?: string; label: string; strong?: boolean; profit?: boolean; hint?: string }[] = [
@@ -98,8 +99,8 @@ export default function Tiktok() {
                       <XAxis dataKey="date" fontSize={11} interval="preserveStartEnd" />
                       <YAxis fontSize={11} width={48} tickFormatter={(v) => `${Math.round(Number(v) / 1_000_000)}tr`} />
                       <Tooltip formatter={(v) => fmtVnd(Number(v))} />
-                      <ReferenceLine y={0} stroke="#aab4c5" />
-                      <Bar dataKey="Lợi nhuận">{chart?.map((c, i) => <Cell key={i} fill={c['Lợi nhuận'] >= 0 ? '#eb690b' : '#e11d48'} fillOpacity={c.manual ? 0.55 : 1} />)}</Bar>
+                      <ReferenceLine y={0} stroke={MUTED} />
+                      <Bar dataKey="Lợi nhuận">{chart?.map((c, i) => <Cell key={i} fill={c['Lợi nhuận'] >= 0 ? SERIES[0] : STATUS.bad} fillOpacity={c.manual ? 0.55 : 1} />)}</Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

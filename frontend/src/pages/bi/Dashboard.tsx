@@ -7,9 +7,10 @@ import { fmtDateTime, type Dashboard } from '../../components/bi-model'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { MUTED, SERIES } from '../../lib/chart'
 
 const CHANNELS: [string, string, string][] = [
-  ['tiktok', 'TikTok', '#0ea5e9'], ['shopee', 'Shopee', '#eb690b'], ['retail', 'Bán lẻ', '#10b981'], ['wholesale', 'Đơn sỉ', '#6366f1'], ['internal', 'Nội bộ', '#94a3b8'],
+  ['tiktok', 'TikTok', SERIES[1]], ['shopee', 'Shopee', SERIES[0]], ['retail', 'Bán lẻ', SERIES[2]], ['wholesale', 'Đơn sỉ', SERIES[3]], ['internal', 'Nội bộ', MUTED],
 ]
 const DEPT_HINT: Record<string, string> = { 'Vận hành chung': 'Chất lượng dữ liệu gốc và vận hành chung' }
 

@@ -27,12 +27,12 @@ export function TrendChip({ kpi }: { kpi: Kpi }) {
 
 export function KpiCard({ kpi }: { kpi: Kpi }) {
   return (
-    <div className="rounded-xl border border-ink-100 bg-white p-3.5 shadow-sm" title={kpi.hint}>
+    <div className="rounded-xl border border-ink-100 bg-white p-4 shadow-sm" title={kpi.hint}>
       <div className="flex items-start justify-between gap-2">
-        <div className="text-xs font-medium text-ink-500">{kpi.label}</div>
+        <div className="text-[13px] font-medium text-ink-500">{kpi.label}</div>
         <span className="shrink-0 rounded bg-ink-50 px-1.5 py-0.5 text-[10px] text-ink-500">{moduleName(kpi.module)}</span>
       </div>
-      <div className={clsx('num mt-1 text-xl font-bold', kpi.value == null && 'text-base font-medium text-ink-300')}>{fmtKpi(kpi.value, kpi.unit)}</div>
+      <div className={clsx('num mt-2 text-xl font-semibold tracking-tight', kpi.value == null ? 'text-base font-medium text-ink-300' : 'text-ink-900')}>{fmtKpi(kpi.value, kpi.unit)}</div>
       <div className="mt-1"><TrendChip kpi={kpi} /></div>
     </div>
   )

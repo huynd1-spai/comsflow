@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext'
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { SERIES } from '../../lib/chart'
 
 const fmtDateTime = (iso: string | null): string => {
   if (!iso) return '—'
@@ -82,7 +83,7 @@ export default function OrdersOverview() {
                       <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                       <YAxis width={48} tickFormatter={(v) => `${Math.round(Number(v) / 1_000_000)}tr`} />
                       <Tooltip formatter={(v) => fmtVnd(Number(v))} />
-                      <Bar dataKey="revenue" name="Doanh thu" fill="#eb690b" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="revenue" name="Doanh thu" fill={SERIES[0]} radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

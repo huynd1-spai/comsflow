@@ -28,11 +28,11 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-gradient-to-br from-[#fff6ee] via-ink-50 to-white p-4">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-3xl border border-ink-100 bg-white p-7 shadow-md">
+    <div className="flex min-h-full items-center justify-center bg-ink-50 p-4">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-2xl border border-ink-100 bg-white p-7 shadow-md">
         <div>
           <img src={wordmark} alt="COMS-FLOW" className="h-auto w-[200px] object-contain" />
-          <div className="mt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#99908c]">ERP · Hợp nhất dữ liệu – vận hành – tài chính</div>
+          <div className="mt-2 text-[13px] text-ink-500">ERP · Hợp nhất dữ liệu, vận hành và tài chính</div>
         </div>
         {mode === 'register' && <Field label="Họ tên"><input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></Field>}
         <Field label="Email"><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></Field>

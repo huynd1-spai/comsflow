@@ -8,8 +8,9 @@ import { CHANNEL_LABEL, downloadText, fmtAge, fmtDateTime, toCsv, type Bucket, t
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
+import { SERIES, STATUS } from '../../lib/chart'
 
-const C = { accepted: '#059669', duplicate: '#f59e0b', pending: '#0284c7', rejected: '#e11d48', handed: '#059669', backlog: '#f59e0b', brand: '#eb690b' }
+const C = { accepted: STATUS.good, duplicate: STATUS.warning, pending: STATUS.info, rejected: STATUS.bad, handed: STATUS.good, backlog: STATUS.warning, brand: SERIES[0] }
 const shortDay = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
 function Chart({ title, children, empty }: { title: string; children: ReactNode; empty?: boolean }) {

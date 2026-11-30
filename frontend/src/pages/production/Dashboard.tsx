@@ -103,10 +103,10 @@ export default function ProductionDashboard() {
 function MetricCard({ m, onOpen }: { m: Metric; onOpen: () => void }) {
   return (
     <button type="button" onClick={onOpen} title={m.basis} aria-label={`${m.label}: ${metricValue(m)}. Xem dữ liệu nguồn`}
-      className="min-w-0 rounded-xl border border-ink-100 bg-white p-3 text-left shadow-sm transition hover:border-brand-200 hover:bg-brand-50">
-      <div className="text-xs font-semibold text-ink-500">{m.label}</div>
-      <div className={`num mt-1 text-2xl font-bold ${BAD.includes(m.key) && m.value ? 'text-rose-600' : ''}`}>{metricValue(m)}</div>
-      <div className="mt-1 break-words text-[11px] text-ink-500">
+      className="min-w-0 rounded-xl border border-ink-100 bg-white p-4 text-left shadow-sm transition hover:border-brand-200 hover:shadow-md">
+      <div className="text-[13px] font-medium text-ink-500">{m.label}</div>
+      <div className={`num mt-2 text-2xl font-semibold leading-tight tracking-tight ${BAD.includes(m.key) && m.value ? 'text-rose-600' : 'text-ink-900'}`}>{metricValue(m)}</div>
+      <div className="mt-1.5 break-words text-xs text-ink-500">
         {m.value === null ? m.note || 'Chưa đủ dữ liệu.' : m.denominator !== null ? `${fmtNum(m.numerator)} / ${fmtNum(m.denominator)}` : m.unit}
         {m.excluded.count > 0 && ` · loại trừ ${fmtNum(m.excluded.count)}`}
       </div>

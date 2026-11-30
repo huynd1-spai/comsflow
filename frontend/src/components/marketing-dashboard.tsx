@@ -6,6 +6,7 @@ import { get } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
 import { GMV_MODES, SOURCE_LABEL, batchLabel, sampleTone, shortVnd, type HubOverview } from './marketing-ref-model'
 import { Badge, Card, Empty, ErrorBox, Notice, Spinner, Stat, Table, Td } from './ui'
+import { SERIES } from '../lib/chart'
 
 export function MarketingDashboard() {
   const [batch, setBatch] = useState('')
@@ -37,7 +38,7 @@ export function MarketingDashboard() {
           <div className="grid gap-4 xl:grid-cols-2">
             <Card title="GMV Affiliate theo nguồn booking" actions={<Link to="/marketing/comparison" className="text-sm text-brand-700 underline">So sánh chi tiết</Link>}>
               {d.groups.length === 0 ? <Empty>Chưa có báo cáo GMV.</Empty> : (
-                <div className="h-60" role="img" aria-label="Biểu đồ GMV theo bốn nhóm"><ResponsiveContainer width="100%" height="100%"><BarChart data={d.groups.map((g) => ({ name: g.label, GMV: g.gmv }))} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tickFormatter={(v) => shortVnd(Number(v))} /><YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11 }} /><Tooltip formatter={(v) => fmtVnd(Number(v))} /><Bar dataKey="GMV" fill="#eb690b" /></BarChart></ResponsiveContainer></div>
+                <div className="h-60" role="img" aria-label="Biểu đồ GMV theo bốn nhóm"><ResponsiveContainer width="100%" height="100%"><BarChart data={d.groups.map((g) => ({ name: g.label, GMV: g.gmv }))} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tickFormatter={(v) => shortVnd(Number(v))} /><YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11 }} /><Tooltip formatter={(v) => fmtVnd(Number(v))} /><Bar dataKey="GMV" fill={SERIES[0]} /></BarChart></ResponsiveContainer></div>
               )}
             </Card>
             <Card title="Top KOC theo GMV Affiliate" padded={false} actions={<Link to="/marketing/matching" className="text-sm text-brand-700 underline">Đối soát</Link>}>

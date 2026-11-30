@@ -6,6 +6,7 @@ import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtNum, fmtPct, fmtVnd, profitClass } from '../../lib/format'
 import type { Overview } from '../../lib/types'
+import { SERIES } from '../../lib/chart'
 
 export default function OverviewPage() {
   const { from, to } = usePeriod()
@@ -60,17 +61,17 @@ export default function OverviewPage() {
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chart}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="name" /><YAxis tickFormatter={(v) => `${Math.round(v / 1_000_000)}tr`} /><Tooltip formatter={(v) => fmtVnd(Number(v))} /><Legend />
-                    <Bar dataKey="Giá vốn" fill="#aab4c5" /><Bar dataKey="ADS" fill="#777777" /><Bar dataKey="Chi phí bổ sung" fill="#f6a56b" /><Bar dataKey="Lợi nhuận" fill="#eb690b" /></BarChart>
+                    <Bar dataKey="Lợi nhuận" fill={SERIES[0]} radius={[4, 4, 0, 0]} /><Bar dataKey="Giá vốn" fill={SERIES[1]} radius={[4, 4, 0, 0]} /><Bar dataKey="ADS" fill={SERIES[2]} radius={[4, 4, 0, 0]} /><Bar dataKey="Chi phí bổ sung" fill={SERIES[3]} radius={[4, 4, 0, 0]} /></BarChart>
                 </ResponsiveContainer>
               </div>
             </Card>
             <Card title="Cảnh báo theo kênh">
               <ul className="space-y-2 text-sm">
                 {ov.channels.flatMap((c) => c.warnings.map((w) => ({ c: c.channel, w }))).slice(0, 8).map((x, i) => (
-                  <li key={i} className="flex gap-2"><ChannelBadge channel={x.c} /><span className="text-ink-700">{x.w}</span></li>
+                  <li key={i} className="flex items-start gap-2"><ChannelBadge channel={x.c} /><span className="text-ink-700">{x.w}</span></li>
                 ))}
                 {ov.expense_allocation.unmatched.slice(0, 4).map((u, i) => (
-                  <li key={`u${i}`} className="flex gap-2"><Badge tone="amber">Chi phí</Badge><span className="text-ink-700">{u.name}: {u.reason ?? 'thiếu căn cứ phân bổ'}</span></li>
+                  <li key={`u${i}`} className="flex items-start gap-2"><Badge tone="amber">Chi phí</Badge><span className="text-ink-700">{u.name}: {u.reason ?? 'thiếu căn cứ phân bổ'}</span></li>
                 ))}
                 {ov.channels.every((c) => c.warnings.length === 0) && ov.expense_allocation.unmatched.length === 0 && <li className="text-ink-500">Không có cảnh báo trong kỳ.</li>}
               </ul>

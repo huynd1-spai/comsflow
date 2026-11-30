@@ -7,6 +7,7 @@ import { channelLabel, SIDE_NAME } from '../../components/returns-model'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct, fmtVnd } from '../../lib/format'
+import { SERIES } from '../../lib/chart'
 
 interface Rate { name: string; returned_units: number; units_sold: number | null; return_rate: number | null; cases?: number; lines?: number; lost_units?: number; restocked_units?: number }
 interface Operations {
@@ -113,7 +114,7 @@ function OverviewBody() {
             <Card title="Tỷ lệ hoàn theo tuần (%)">
               {!weekly.length ? <div className="p-4 text-sm text-ink-500">Chưa có dữ liệu trong kỳ.</div> : (
                 <div className="h-64"><ResponsiveContainer><LineChart data={weekly}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="label" fontSize={11} /><YAxis fontSize={11} unit="%" />
-                  <Tooltip formatter={(v) => (v == null ? '—' : `${v}%`)} labelFormatter={(l) => `Tuần từ ${l}`} /><Line type="monotone" dataKey="pct" name="Tỷ lệ hoàn" stroke="#eb690b" strokeWidth={2} dot connectNulls /></LineChart></ResponsiveContainer></div>
+                  <Tooltip formatter={(v) => (v == null ? '—' : `${v}%`)} labelFormatter={(l) => `Tuần từ ${l}`} /><Line type="monotone" dataKey="pct" name="Tỷ lệ hoàn" stroke={SERIES[0]} strokeWidth={2} dot connectNulls /></LineChart></ResponsiveContainer></div>
               )}
               <Table className="mt-3" head={[{ label: 'Tuần từ' }, { label: 'Hoàn', right: true }, { label: 'Bán', right: true }, { label: 'Tỷ lệ', right: true }]}>
                 {d.by_week.map((w) => <tr key={w.week}><Td>{fmtDate(w.week)}</Td><Td right>{fmtNum(w.returned_units)}</Td><Td right>{fmtNum(w.units_sold)}</Td><Td right>{w.return_rate == null ? '—' : fmtPct(w.return_rate)}</Td></tr>)}
@@ -122,7 +123,7 @@ function OverviewBody() {
             <Card title="Hoàn theo lý do (số lượng)">
               {!reasons.length ? <div className="p-4 text-sm text-ink-500">Chưa có dữ liệu trong kỳ.</div> : (
                 <div className="h-64"><ResponsiveContainer><BarChart data={reasons} layout="vertical" margin={{ left: 30 }}><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" fontSize={11} allowDecimals={false} /><YAxis type="category" dataKey="name" width={140} fontSize={11} />
-                  <Tooltip /><Bar dataKey="units" name="Số lượng" fill="#eb690b" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div>
+                  <Tooltip /><Bar dataKey="units" name="Số lượng" fill={SERIES[0]} radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div>
               )}
               <Table className="mt-3" head={[{ label: 'Lý do' }, { label: 'Bên' }, { label: 'SL', right: true }, { label: 'Tỷ trọng', right: true }]}>
                 {d.by_reason.map((r) => <tr key={r.name}><Td>{r.name}</Td><Td>{r.side ? SIDE_NAME[r.side] : '—'}</Td><Td right>{fmtNum(r.returned_units)}</Td><Td right>{fmtPct(r.share)}</Td></tr>)}

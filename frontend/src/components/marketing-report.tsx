@@ -8,11 +8,12 @@ import { get } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
 import { SOURCE_LABEL, downloadFile, shortVnd, type ReportKoc, type SampleReport } from './marketing-ref-model'
 import { Button, Card, Empty, ErrorBox, Notice, Stat, Table, Td } from './ui'
+import { MUTED, SERIES } from '../lib/chart'
 
 export const EMPTY_FILTERS = { preset: 'ALL', date_field: 'created_date', date_from: '', date_to: '', source: '', agency: '', owner: '', status: '', carrier: '', sku: '', q: '', grouping: 'auto' }
 export type ReportFilters = typeof EMPTY_FILTERS
 const PRESETS: [string, string][] = [['ALL', 'Tất cả'], ['TODAY', 'Hôm nay'], ['7D', '7 ngày'], ['30D', '30 ngày'], ['MONTH', 'Tháng này'], ['PREV_MONTH', 'Tháng trước'], ['QUARTER', 'Quý này'], ['CUSTOM', 'Tùy chỉnh']]
-const COLORS = ['#eb690b', '#545454', '#0284c7', '#059669', '#d97706', '#7c3aed', '#e11d48', '#94a3b8']
+const COLORS = [...SERIES, MUTED]
 
 export const useSampleReport = (f: ReportFilters) => useQuery({ queryKey: ['marketing', 'sample-report', f], queryFn: () => get<SampleReport>('/marketing/sample-report', f), placeholderData: (prev) => prev })
 
@@ -84,7 +85,7 @@ export function ReportCharts({ d, f, onChange, budget }: { d: SampleReport; f: R
   const [skuMetric, setSkuMetric] = useState<'qty' | 'cost' | 'orders'>('qty')
   const [top, setTop] = useState<'total' | 'units' | 'orders'>('total')
   const sorted = [...d.skus].filter((s) => s[skuMetric] > 0).sort((a, b) => b[skuMetric] - a[skuMetric])
-  const pie = [...sorted.slice(0, 7).map((s) => ({ name: s.sku, value: s[skuMetric] })), ...(sorted.length > 7 ? [{ name: 'Khác', value: sorted.slice(7).reduce((a, s) => a + s[skuMetric], 0) }] : [])]
+  const pie = [...sorted.slice(0, 6).map((s) => ({ name: s.sku, value: s[skuMetric] })), ...(sorted.length > 6 ? [{ name: 'Khác', value: sorted.slice(6).reduce((a, s) => a + s[skuMetric], 0) }] : [])]
   const pieTotal = pie.reduce((a, s) => a + s.value, 0)
   const topKocs = [...d.kocs].sort((a, b) => b[top] - a[top]).slice(0, 10)
   const toggle = <T extends string>(value: T, set: (v: T) => void, options: [T, string][]) => <span className="flex flex-wrap gap-1">{options.map(([k, l]) => <Button key={k} size="sm" variant={value === k ? 'primary' : 'ghost'} aria-pressed={value === k} onClick={() => set(k)}>{l}</Button>)}</span>
@@ -94,7 +95,7 @@ export function ReportCharts({ d, f, onChange, budget }: { d: SampleReport; f: R
       <Card className="xl:col-span-2" title={budget ? 'Chi phí đơn mẫu và hàng gửi theo thời gian' : 'Mẫu gửi KOC theo thời gian'}
         actions={<>{toggle(metric, setMetric, [['units', 'Số sản phẩm'], ['orders', 'Số đơn'], ['total', 'Chi phí đơn mẫu']])}<select className="!w-auto" aria-label="Gộp theo" value={f.grouping} onChange={(e) => onChange({ ...f, grouping: e.target.value })}><option value="auto">Tự động</option><option value="day">Ngày</option><option value="week">Tuần</option><option value="month">Tháng</option></select></>}>
         {d.timeline.length === 0 ? <Empty>Chưa có dữ liệu theo thời gian.</Empty> : (
-          <div className="h-64" role="img" aria-label="Biểu đồ theo thời gian"><ResponsiveContainer width="100%" height="100%"><LineChart data={d.timeline}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="key" tick={{ fontSize: 11 }} /><YAxis width={56} tickFormatter={(v) => shortVnd(Number(v))} /><Tooltip formatter={(v) => fmtNum(Number(v))} /><Line type="monotone" dataKey={metric} name={metric === 'units' ? 'Sản phẩm' : metric === 'orders' ? 'Đơn' : 'Chi phí'} stroke="#eb690b" strokeWidth={2} dot={d.timeline.length < 30} /></LineChart></ResponsiveContainer></div>
+          <div className="h-64" role="img" aria-label="Biểu đồ theo thời gian"><ResponsiveContainer width="100%" height="100%"><LineChart data={d.timeline}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="key" tick={{ fontSize: 11 }} /><YAxis width={56} tickFormatter={(v) => shortVnd(Number(v))} /><Tooltip formatter={(v) => fmtNum(Number(v))} /><Line type="monotone" dataKey={metric} name={metric === 'units' ? 'Sản phẩm' : metric === 'orders' ? 'Đơn' : 'Chi phí'} stroke={SERIES[0]} strokeWidth={2} dot={d.timeline.length < 30} /></LineChart></ResponsiveContainer></div>
         )}
         <p className="mt-1 text-xs text-ink-500">Gộp theo {d.grouping === 'month' ? 'tháng' : d.grouping === 'week' ? 'tuần' : 'ngày'}. Phí booking không được gán theo ngày.</p>
       </Card>
@@ -112,7 +113,7 @@ export function ReportCharts({ d, f, onChange, budget }: { d: SampleReport; f: R
       </Card>
       {budget ? (
         <Card title="Cơ cấu chi phí">
-          <div className="h-56" role="img" aria-label="Biểu đồ cơ cấu chi phí"><ResponsiveContainer width="100%" height="100%"><BarChart data={cost.map(([name, value]) => ({ name, value }))} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tickFormatter={(v) => shortVnd(Number(v))} /><YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} /><Tooltip formatter={(v) => fmtVnd(Number(v))} /><Bar dataKey="value" name="Chi phí" fill="#eb690b" /></BarChart></ResponsiveContainer></div>
+          <div className="h-56" role="img" aria-label="Biểu đồ cơ cấu chi phí"><ResponsiveContainer width="100%" height="100%"><BarChart data={cost.map(([name, value]) => ({ name, value }))} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tickFormatter={(v) => shortVnd(Number(v))} /><YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} /><Tooltip formatter={(v) => fmtVnd(Number(v))} /><Bar dataKey="value" name="Chi phí" fill={SERIES[0]} /></BarChart></ResponsiveContainer></div>
         </Card>
       ) : (
         <Card title="Số đơn mẫu theo tỉnh / thành">

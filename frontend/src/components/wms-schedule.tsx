@@ -57,7 +57,7 @@ export function ScheduleGrid({ staff, shifts, canManage }: { staff: Staff[]; shi
           <div className="overflow-x-auto">
             <table className="w-full min-w-[44rem] text-sm">
               <thead>
-                <tr className="border-b border-ink-100 text-xs uppercase tracking-wide text-ink-500">
+                <tr className="border-b border-ink-100 bg-ink-50 text-xs text-ink-500">
                   <th className="px-2 py-2 text-left font-medium">Nhân viên</th>
                   {days.map((d, i) => <th key={d} className={`px-2 py-2 text-left font-medium ${d === today ? 'text-brand-700' : ''}`}>{DOW[i]} {d.slice(8, 10)}/{d.slice(5, 7)}</th>)}
                 </tr>

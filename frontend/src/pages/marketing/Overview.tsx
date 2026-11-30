@@ -9,6 +9,7 @@ import { Button, Card, Empty, ErrorBox, Notice, PageHeader, PeriodPicker, Spinne
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtNum, fmtPct, fmtVnd } from '../../lib/format'
+import { SERIES } from '../../lib/chart'
 
 const short = (v: number) => (Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}tỷ` : Math.abs(v) >= 1e6 ? `${Math.round(v / 1e6)}tr` : String(v))
 
@@ -60,7 +61,7 @@ function VideoPerformance() {
             {trend.length === 0 ? <Empty>Chưa có dữ liệu trong kỳ. Nhập nội dung hoặc file ở TikTok Data Center, và ghi nhận thanh toán.</Empty> : (
               <div className="h-72" role="img" aria-label="Biểu đồ GMV và chi phí theo thời gian">
                 <ResponsiveContainer width="100%" height="100%"><LineChart data={trend}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="name" /><YAxis tickFormatter={short} width={48} /><Tooltip formatter={(v) => fmtNum(Number(v))} /><Legend />
-                  <Line type="monotone" dataKey="GMV" stroke="#eb690b" strokeWidth={2} dot={trend.length < 20} /><Line type="monotone" dataKey="Đã chi" stroke="#545454" strokeWidth={2} dot={trend.length < 20} /></LineChart></ResponsiveContainer>
+                  <Line type="monotone" dataKey="GMV" stroke={SERIES[0]} strokeWidth={2} dot={trend.length < 20} /><Line type="monotone" dataKey="Đã chi" stroke={SERIES[1]} strokeWidth={2} dot={trend.length < 20} /></LineChart></ResponsiveContainer>
               </div>
             )}
           </Card>
@@ -74,7 +75,7 @@ function VideoPerformance() {
             <Card title="GMV và chi phí của top KOC">
               {topGmv.length === 0 ? <Empty>Chưa có dữ liệu.</Empty> : (
                 <div className="h-60" role="img" aria-label="Biểu đồ GMV và chi phí của top KOC"><ResponsiveContainer width="100%" height="100%"><BarChart data={topGmv}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="name" interval={0} tick={{ fontSize: 11 }} /><YAxis tickFormatter={short} width={48} /><Tooltip formatter={(v) => fmtNum(Number(v))} /><Legend />
-                  <Bar dataKey="GMV" fill="#eb690b" /><Bar dataKey="Đã chi" fill="#545454" /></BarChart></ResponsiveContainer></div>
+                  <Bar dataKey="GMV" fill={SERIES[0]} /><Bar dataKey="Đã chi" fill={SERIES[1]} /></BarChart></ResponsiveContainer></div>
               )}
             </Card>
           </div>

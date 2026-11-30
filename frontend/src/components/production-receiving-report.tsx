@@ -8,6 +8,7 @@ import { fmtDate, fmtNum } from '../lib/format'
 import { SIZES } from './production-model'
 import { Bars, ExportButtons, addDays, today } from './production-parts'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Spinner, Stat, Table, Td } from './ui'
+import { MUTED, SERIES } from '../lib/chart'
 
 interface Entry { id: string; date: string; supplier: string; sku: string; color: string; size: string; qty: number; classification: 'matched' | 'unmatched'; order_id: string | null; code: string; bag: string; actor: string; note: string; reason: string }
 interface Debt { order_id: string; code: string; supplier: string; delivery: string | null; sku: string; color: string; size: string; placed: number; received: number; pending: number; overdue: boolean }
@@ -50,7 +51,7 @@ export function ReceivingReport() {
             <>
               <div className="grid gap-4 lg:grid-cols-2">
                 <Card title="Tỷ trọng sản lượng nhận theo mã"><Bars rows={d.products.slice(0, 8).map((p) => ({ key: p.sku, label: p.sku, value: p.qty, share: p.share }))} picked={f.sku} onPick={(k) => setF({ ...f, sku: f.sku === k ? '' : k })} /></Card>
-                <Card title="Sản lượng nhận theo ngày"><div className="h-64"><ResponsiveContainer><BarChart data={d.daily.map((x) => ({ ...x, label: x.date.slice(5) }))}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" /><YAxis /><Tooltip /><Legend /><Bar dataKey="matched" name="Đã đối chiếu" stackId="a" fill="#eb690b" /><Bar dataKey="unmatched" name="Chưa đối chiếu" stackId="a" fill="#777777" /></BarChart></ResponsiveContainer></div></Card>
+                <Card title="Sản lượng nhận theo ngày"><div className="h-64"><ResponsiveContainer><BarChart data={d.daily.map((x) => ({ ...x, label: x.date.slice(5) }))}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" /><YAxis /><Tooltip /><Legend /><Bar dataKey="matched" name="Đã đối chiếu" stackId="a" fill={SERIES[0]} /><Bar dataKey="unmatched" name="Chưa đối chiếu" stackId="a" fill={MUTED} /></BarChart></ResponsiveContainer></div></Card>
               </div>
               <Card title="Mã → màu → số lượng từng size đã nhận" padded={false}>
                 {d.products.map((p) => (

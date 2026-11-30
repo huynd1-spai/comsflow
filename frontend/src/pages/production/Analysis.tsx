@@ -10,6 +10,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader,
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post, upload } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
+import { SERIES } from '../../lib/chart'
 
 type View = 'matrix' | 'charts' | 'detail' | 'issues'
 const SIGNAL_TONE: Record<string, 'green' | 'red' | 'gray' | 'blue'> = { 'Tăng trưởng': 'green', 'Giảm sút': 'red', 'Duy trì': 'blue', 'Chưa rõ': 'gray' }
@@ -104,9 +105,9 @@ export default function ProductionAnalysis() {
         {d && view === 'charts' && (
           <div className="grid gap-4 lg:grid-cols-2">
             <Card title="Top mã sản phẩm">{products.length === 0 ? <Empty>Chưa có số liệu.</Empty> : (
-              <div className="h-72"><ResponsiveContainer><BarChart data={products.slice(0, 10).map((p) => ({ name: p.sku, qty: p.qty }))} layout="vertical" margin={{ left: 20 }}><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" /><YAxis type="category" dataKey="name" width={70} /><Tooltip /><Bar dataKey="qty" name="Sản phẩm" fill="#eb690b" onClick={(x: { name?: string }) => { setCode(x.name ?? ''); setView('matrix') }} /></BarChart></ResponsiveContainer></div>)}</Card>
+              <div className="h-72"><ResponsiveContainer><BarChart data={products.slice(0, 10).map((p) => ({ name: p.sku, qty: p.qty }))} layout="vertical" margin={{ left: 20 }}><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" /><YAxis type="category" dataKey="name" width={70} /><Tooltip /><Bar dataKey="qty" name="Sản phẩm" fill={SERIES[0]} onClick={(x: { name?: string }) => { setCode(x.name ?? ''); setView('matrix') }} /></BarChart></ResponsiveContainer></div>)}</Card>
             <Card title="Sản lượng theo ngày">{daily.length === 0 ? <Empty>Chưa có số liệu.</Empty> : (
-              <div className="h-72"><ResponsiveContainer><BarChart data={daily}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" /><YAxis /><Tooltip /><Bar dataKey="qty" name="Sản phẩm" fill="#545454" /></BarChart></ResponsiveContainer></div>)}</Card>
+              <div className="h-72"><ResponsiveContainer><BarChart data={daily}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" /><YAxis /><Tooltip /><Bar dataKey="qty" name="Sản phẩm" fill={SERIES[1]} /></BarChart></ResponsiveContainer></div>)}</Card>
           </div>
         )}
         {d && view === 'detail' && (

@@ -162,7 +162,7 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
 
         <div className="overflow-x-auto rounded-lg border border-ink-100">
           <table className="w-full min-w-[720px] text-sm">
-            <thead><tr className="border-b border-ink-100 text-xs uppercase text-ink-500">
+            <thead><tr className="border-b border-ink-100 bg-ink-50 text-xs text-ink-500">
               {['Ảnh', 'Mã SP', 'Màu', 'Loại hàng', ...SIZES, 'Tổng', 'Ưu tiên', ''].map((h, i) => <th key={i} className="px-2 py-2 text-left">{h}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-ink-100">
