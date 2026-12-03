@@ -49,7 +49,7 @@ _RE = {
     "cancelled": r"cancel(?:led|ed)?|da huy|huy don",
     "explicit_pre": r"cancel(?:led|ed)?\s*before\s*(?:ship|handover)|huy truoc (?:giao|ban giao|xuat kho)",
     "returned": r"return(?:ed|ing)\s*(?:to\s*(?:sender|seller)|in\s*transit)|dang (?:hoan|quay dau|trung chuyen)|hang dang quay",
-    "failed": r"delivery\s*fail|failed\s*(?:delivery|attempt)|giao\s*(?:hang\s*)?that bai|khach\s*(?:tu choi|khong nhan)|khong lien he|bom hang",
+    "failed": r"delivery\s*fail|failed\s*(?:delivery|attempt)|giao\s*(?:hang\s*)?(?:that bai|khong thanh cong)|khach\s*(?:tu choi|khong nhan)|khong lien he|bom hang",
     "lost": r"lost\s*(?:in\s*transit|parcel|package|shipment)?|that lac|van chuyen bao mat",
     "delivered": r"return(?:ed)?\s*(?:delivered|completed|received)|delivered\s*to\s*(?:seller|sender)|da giao hoan|da (?:tra|hoan) ve kho",
     "rejected": r"reject|declin|refus|tu choi yeu cau|yeu cau bi huy",

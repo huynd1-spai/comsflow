@@ -7,13 +7,15 @@ from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import (models, models_bi, models_inventory, models_marketing, models_production, models_returns,  # noqa: F401  (register tables)
-               models_wms)
+               models_returns_v25, models_wms)
 from .core import triggers
 from .core.config import get_settings
 from .core.db import Base, get_engine
 from .routers import (auth, bi, cashbook, expenses, imports, inventory, marketing, master, masterdata, orders, pnl, production,
                       reports, retail)
 from .routers import returns as returns_router
+from .routers import returns_v25 as returns_v25_router
+from .routers import returns_v25_ops as returns_v25_ops_router
 from .routers import wms
 
 
@@ -34,7 +36,8 @@ def create_app() -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
                        allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
     for r in (auth.router, master.router, retail.router, expenses.router, imports.router, pnl.router, reports.router, cashbook.router,
-              masterdata.router, orders.router, inventory.router, wms.router, marketing.router, returns_router.router,
+              masterdata.router, orders.router, inventory.router, wms.router, marketing.router, returns_router.router, returns_v25_router.router,
+              returns_v25_ops_router.router,
               production.router, bi.router):
         app.include_router(r, prefix="/api")
 

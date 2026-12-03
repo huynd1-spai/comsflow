@@ -3,13 +3,14 @@ import { FileUp, Plus, Trash2, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, Copyable } from '../../components/ui'
+import { V25Import } from '../../components/returns-v25-import'
 import { OfficeOnly, ReadOnlyNotice, useReturnWarehouses, useReturnsAccess, useReturnsConfig } from '../../components/returns-parts'
 import { channelLabel, errText, fmtDateTime, labelOf, type ReturnCase } from '../../components/returns-model'
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post, upload } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 
-const TABS = [['files', 'File nguồn'], ['orders', 'Từ module Đơn hàng'], ['manual', 'Tạo hồ sơ thủ công'], ['history', 'Lịch sử nhập']] as const
+const TABS = [['files', 'File nguồn'], ['orders', 'Từ module Đơn hàng'], ['manual', 'Tạo hồ sơ thủ công'], ['history', 'Lịch sử nhập'], ['v25', 'Nhập từ app V25']] as const
 type Tab = (typeof TABS)[number][0]
 
 export default function ReturnsImportData() {
@@ -27,7 +28,7 @@ export default function ReturnsImportData() {
               className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === id ? 'border-brand-500 font-semibold text-brand-700' : 'border-transparent text-ink-500 hover:text-ink-800'}`}>{name}</button>
           ))}
         </div>
-        {!canManage || tab === 'history' ? <History /> : tab === 'files' ? <SourceFile /> : tab === 'orders' ? <FromOrders /> : <Manual />}
+        {!canManage || tab === 'history' ? <History /> : tab === 'v25' ? <V25Import /> : tab === 'files' ? <SourceFile /> : tab === 'orders' ? <FromOrders /> : <Manual />}
       </OfficeOnly>
     </>
   )
@@ -48,7 +49,8 @@ interface PreviewRow {
 }
 interface Preview {
   kind: string; filename: string; sheet: string; headers: string[]; mapping: Record<string, string>; ambiguous: Record<string, string[]>
-  fields: Record<string, string>; required: string[]; tiktok: boolean
+  fields: Record<string, string>; required: string[]; tiktok: boolean; shopee?: boolean
+  excluded?: { code: string; status: string; substatus: string; message: string; count: number }[]
   summary: {
     rows: number; valid: number; errors: number; duplicates: number; requests: number; orders: number; tracking: number; new_requests: number
     existing_requests: number; unchanged: number; status_changes: number; financial_changes: number; warnings: number; from_date: string | null; to_date: string | null
@@ -123,6 +125,8 @@ function SourceFile() {
 
       {preview && s && (
         <>
+          {preview.shopee && <Notice tone="info">Đã nhận dạng file Shopee (tiêu đề tiếng Việt, mã gói hàng, chỉ hoàn tiền / yêu cầu bị từ chối được suy từ trạng thái). Chọn kênh Shopee khi nhập.</Notice>}
+          {!!preview.excluded?.length && <Notice tone="warning"><b>Dòng bị loại khỏi lần nhập này:</b><ul className="list-disc pl-5">{preview.excluded.map((e) => <li key={`${e.code}-${e.status}-${e.substatus}`}>{fmtNum(e.count)} dòng: {e.message}{e.status ? ` (${e.status}${e.substatus ? ` · ${e.substatus}` : ''})` : ''}</li>)}</ul></Notice>}
           {preview.reused && <Notice tone="info">File này (cùng nội dung và thông tin nguồn) đã được nhập trước đó: nhập lại không thay đổi gì.</Notice>}
           <Card title="Ghép cột">
             <p className="mb-2 text-sm text-ink-500">Cột được nhận theo đúng tên đầy đủ{preview.tiktok ? ' (file hoàn TikTok: mã vận đơn hoàn lấy từ cột Return Logistics Tracking ID, không dùng mã vận đơn chiều đi)' : ''}. Kiểm tra trước khi nhập. Sheet: {preview.sheet}.</p>

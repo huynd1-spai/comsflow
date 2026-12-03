@@ -1,8 +1,10 @@
 """Reports of the returns module: operational overview (reference KPIs), reconciliation, the per-carrier follow-up
 workbook, and the ERP return-rate report.
 
-Return rate = returned units / units sold in the same period (``services.inventory.units_sold_by_day_code``); it is NOT the
-reference's cohort rate linked order by order. Money values from costs are estimates."""
+Return rate: when the manual denominator (orders sold, exact period and channel, ``ret2_denominators``) exists it is V25's ratio
+(return orders / denominator, see ``returns_v25_report``); otherwise it stays returned units / units sold in the same period
+(``services.inventory.units_sold_by_day_code``) and ``denominator_missing`` is true so the UI can say "chưa nhập mẫu số".
+Money values from costs are estimates."""
 from __future__ import annotations
 
 import io
@@ -24,6 +26,7 @@ from ..models_returns import ReturnCase, ReturnClaim, ReturnParcel, ReturnReceip
 from . import inventory as inv
 from . import returns as svc
 from . import returns_orders
+from . import returns_v25_report as v25_report
 
 UNKNOWN = "Chưa rõ"
 MAX_EXPORT_ROWS = 50_000
@@ -197,6 +200,17 @@ def _rate_row(name: str, units: int, sold: int | None, **extra) -> dict:
     return {"name": name, "returned_units": units, "units_sold": sold, "return_rate": eng.pct(units, sold) if sold else None, **extra}
 
 
+def _v25_rate(db: Session, ws: uuid.UUID, d_from: str, d_to: str, channel: str, sales_rate: float | None) -> dict:
+    """The rate to show: V25's (orders / denominator) when a matching denominator exists, else the sales-based one (kept, flagged)."""
+    v = v25_report.ratio_for_overview(db, ws, d_from, d_to, channel)
+    use = v["return_rate"] is not None
+    # same scale as the sales-based figure: a fraction (0.034 = 3.4 %)
+    return {"return_rate": round(v["return_rate"] / 100, 4) if use else sales_rate, "return_rate_basis": "denominator" if use else "sales",
+            "return_rate_sales_based": sales_rate, "denominator_missing": bool(v["denominator_missing"]),
+            "denominator_invalid": bool(not v["denominator_missing"] and not use), "denominator_orders": v["denominator"],
+            "return_orders": v["return_orders"]}
+
+
 def overview(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
     svc.ensure_defaults(db, ws)
     reasons = svc.reasons_map(db, ws)
@@ -287,6 +301,10 @@ def overview(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
                         tot["value_recovered"] += i.restocked_qty * value
     by_channel = sorted((_rate_row(k, v["units"], sold_ch.get(k) if k != "khac" else None, cases=v["cases"]) for k, v in ch_u.items()),
                         key=lambda r: -r["returned_units"])
+    for row in by_channel:
+        row.update(_v25_rate(db, ws, d_from, d_to, row["name"], row["return_rate"]) if row["name"] != "khac" else
+                   {"return_rate_basis": "sales", "return_rate_sales_based": row["return_rate"], "denominator_missing": True,
+                    "denominator_invalid": False, "denominator_orders": None, "return_orders": None})
     by_product = sorted((_rate_row(k, v["units"], sold_code.get(k), lines=v["lines"], lost_units=v["lost"], restocked_units=v["restocked"])
                          for k, v in code_u.items()), key=lambda r: -r["returned_units"])[:100]
     by_reason = sorted(({"name": k, "side": v["side"], "returned_units": v["units"], "cases": v["cases"],
@@ -299,7 +317,7 @@ def overview(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
         "from": d_from, "to": d_to,
         "totals": {
             "cases": len(cases), "excluded_no_goods": len(all_cases) - len(cases), "returned_units": tot["units"], "units_sold": sold_total,
-            "return_rate": eng.pct(tot["units"], sold_total), "inspected_physical_units": tot["physical"], "good_units": tot["good"],
+            **_v25_rate(db, ws, d_from, d_to, "all", eng.pct(tot["units"], sold_total)), "inspected_physical_units": tot["physical"], "good_units": tot["good"],
             "damaged_units": tot["damaged"], "missing_units": tot["missing"], "restocked_units": tot["restocked"],
             "recovery_rate": eng.pct(tot["restocked"], tot["physical"]), "value_lost_estimate": int(tot["value_lost"]),
             "value_recovered_estimate": int(tot["value_recovered"]), "claim_paid": int(tot["claim_paid"]),
@@ -312,7 +330,8 @@ def overview(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
                      "return_rate": eng.pct(week_u.get(w, 0), sold_week.get(w, 0))} for w in weeks],
         "by_condition": sorted(({"name": k, "units": v} for k, v in cond_u.items()), key=lambda r: -r["units"]),
         "notes": [
-            "Tỷ lệ hoàn (tạm tính) = số lượng hoàn ÷ số lượng bán cùng kỳ; chưa liên kết từng yêu cầu hoàn về đúng đơn bán và SKU.",
+            "Tỷ lệ hoàn: khi đã nhập mẫu số (tổng đơn bán đúng kỳ và kênh) thì = số đơn có yêu cầu hoàn ÷ mẫu số (cách của app V25); "
+            "chưa nhập mẫu số thì giữ cách cũ (tạm tính) = số lượng hoàn ÷ số lượng bán cùng kỳ và báo denominator_missing = true.",
             "Hồ sơ không cần trả hàng (chỉ hoàn tiền, bị từ chối) không tính vào số lượng hoàn.",
             "Giá trị thiệt hại và thu hồi là ước tính theo giá vốn hiện hành trong Tài chính; "
             f"{tot['unknown_cost']} dòng chưa có giá vốn không được tính.",

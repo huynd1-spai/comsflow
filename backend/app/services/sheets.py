@@ -74,7 +74,8 @@ def read_workbook(data: bytes, filename: str) -> list[dict]:
         if not rows:
             raise SheetError("File CSV không có dữ liệu.")
         return [{"name": "CSV", "rows": rows}]
-    if not (name.endswith(".xlsx") or name.endswith(".xlsm")):
+    # Shopee names its XLSX exports ".xls": accepted when the content really is an XLSX (a zip), never as the old binary format
+    if not (name.endswith(".xlsx") or name.endswith(".xlsm") or (name.endswith(".xls") and data[:2] == b"PK")):
         raise SheetError("Chỉ hỗ trợ file .xlsx hoặc .csv.")
     try:
         from openpyxl import load_workbook

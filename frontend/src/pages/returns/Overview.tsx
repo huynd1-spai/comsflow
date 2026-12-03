@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { V25Report } from '../../components/returns-v25-report'
 import { Card, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
 import { OfficeOnly } from '../../components/returns-parts'
 import { channelLabel, SIDE_NAME } from '../../components/returns-model'
@@ -68,6 +69,7 @@ interface Overview {
     cases: number; excluded_no_goods: number; returned_units: number; units_sold: number; return_rate: number | null; inspected_physical_units: number; good_units: number; damaged_units: number; missing_units: number
     restocked_units: number; recovery_rate: number | null; value_lost_estimate: number; value_recovered_estimate: number; claim_paid: number; net_value_lost_estimate: number
     claim_open_value: number; claims: number; lines_without_cost: number
+    return_rate_basis?: 'denominator' | 'sales'; denominator_missing?: boolean; denominator_orders?: number | null; return_orders?: number | null
   }
   by_channel: Rate[]; by_product: Rate[]
   by_reason: { name: string; side: string | null; returned_units: number; cases: number; share: number | null; return_rate: number | null }[]
@@ -97,11 +99,13 @@ function OverviewBody() {
   return (
     <>
       <OperationsBoard from={from} to={to} />
-      <h2 className="mb-3 text-base font-semibold">Tỷ lệ hoàn kỳ {fmtDate(from)} – {fmtDate(to)} (tạm tính: số hoàn ÷ số bán cùng kỳ; tiền thiệt hại ước tính theo giá vốn)</h2>
+      <div className="mb-6"><V25Report from={from} to={to} /></div>
+      <h2 className="mb-3 text-base font-semibold">Tỷ lệ hoàn kỳ {fmtDate(from)} – {fmtDate(to)} (số đơn hoàn ÷ mẫu số nhập tay; nếu chưa nhập thì tạm chia cho số bán trong ERP; tiền thiệt hại ước tính theo giá vốn)</h2>
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} onRetry={() => q.refetch()} /> : d && t && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Stat label="Tỷ lệ hoàn" info="Số lượng hoàn chia số lượng bán trong kỳ." value={t.return_rate == null ? '—' : fmtPct(t.return_rate)} tone={tone(t.return_rate)} sub={t.return_rate == null ? 'Chưa có số lượng bán trong kỳ' : `${fmtNum(t.returned_units)} hoàn / ${fmtNum(t.units_sold)} bán`} />
+            <Stat label="Tỷ lệ hoàn" info={t.return_rate_basis === 'denominator' ? 'Số đơn hoàn chia tổng đơn bán bạn đã nhập tay cho đúng kỳ.' : 'Chưa có mẫu số nhập tay nên đang chia cho số lượng bán trong ERP. Số này có thể lệch nhiều so với thực tế.'} value={t.return_rate == null ? '—' : fmtPct(t.return_rate)} tone={t.denominator_missing ? 'neutral' : tone(t.return_rate)}
+              sub={t.return_rate_basis === 'denominator' ? `${fmtNum(t.return_orders ?? 0)} đơn hoàn / ${fmtNum(t.denominator_orders ?? 0)} đơn bán (nhập tay)` : t.return_rate == null ? 'Chưa có số lượng bán trong kỳ' : `Chưa có mẫu số nhập tay · ${fmtNum(t.returned_units)} hoàn / ${fmtNum(t.units_sold)} bán trong ERP`} />
             <Stat label="Số lượng hoàn" value={fmtNum(t.returned_units)} sub={`${fmtNum(t.cases)} hồ sơ`} />
             <Stat label="Tỷ lệ thu hồi nhập kho" info="Số lượng nhập lại kho chia số lượng đã kiểm thực tế." value={t.recovery_rate == null ? '—' : fmtPct(t.recovery_rate)} tone="good" sub={`${fmtNum(t.restocked_units)} / ${fmtNum(t.inspected_physical_units)} đã kiểm`} />
             <Stat label="Thiệt hại (ước tính)" info="Giá trị theo giá vốn của hàng hỏng và hàng thiếu. Là số ước tính." value={fmtVnd(t.value_lost_estimate)} tone={t.value_lost_estimate ? 'bad' : 'neutral'} sub={`${fmtNum(t.damaged_units)} hỏng + ${fmtNum(t.missing_units)} thiếu · sau bồi thường ${fmtVnd(t.net_value_lost_estimate)}`} />

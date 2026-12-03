@@ -37,7 +37,7 @@ def _dt(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
-def read_source(data: bytes, filename: str, kind: str, mapping: dict[str, str] | None) -> tuple[str, dict]:
+def read_source(data: bytes, filename: str, kind: str, mapping: dict[str, str] | None, options: dict | None = None) -> tuple[str, dict]:
     """First sheet that parses. 422 when the file cannot be read at all."""
     try:
         book = sheets.read_workbook(data, filename)
@@ -45,7 +45,7 @@ def read_source(data: bytes, filename: str, kind: str, mapping: dict[str, str] |
         svc.fail(str(e))
     first = None
     for sheet in book:
-        result = intake.analyze(sheet["rows"], kind, mapping)
+        result = intake.analyze(sheet["rows"], kind, mapping, options)
         if not result["fatal"]:
             return sheet["name"], result
         first = first or result
@@ -130,32 +130,35 @@ def _evidence(lines: list[dict]) -> list[dict]:
     return [{"sku": x["sku"], "quantity": x["quantity"]} for x in lines if x["sku"] and x["quantity"] is not None]
 
 
-def _identity(kind: str, file_hash: str, channel: str, shop: str, warehouse_id: int, mapping: dict) -> str:
-    return _sha([kind, file_hash, channel, shop, warehouse_id, mapping])
+def _identity(kind: str, file_hash: str, channel: str, shop: str, warehouse_id: int, mapping: dict, options: dict | None = None) -> str:
+    extra = [] if not options or options == {"source_mode": "standard", "logistics_group": "mixed", "logistics_confirmed": False, "include_excluded": False} else [options]
+    return _sha([kind, file_hash, channel, shop, warehouse_id, mapping, *extra])  # the same file read another way is another import
 
 
 def analyse_upload(db: Session, ws: uuid.UUID, data: bytes, filename: str, kind: str, channel: str, shop: str, warehouse_id: int | None,
-                   mapping: dict[str, str] | None, lock: bool = False) -> dict:
+                   mapping: dict[str, str] | None, lock: bool = False, options: dict | None = None) -> dict:
     shop = (shop or "").strip()
     check_context(db, ws, kind, channel, shop, warehouse_id)
-    sheet, result = read_source(data, filename, kind, mapping)
+    sheet, result = read_source(data, filename, kind, mapping, options)
     if result["tiktok"] and kind == "customer_return" and channel != "tiktok":
         svc.fail("File nhận dạng là TikTok Shop; sàn chọn không khớp.")
+    if result["shopee"] and channel != "shopee":
+        svc.fail("File nhận dạng là Shopee; sàn chọn không khớp.")
     groups = _groups(result["rows"], kind)
     existing = {} if kind == "warehouse_receipt" else _existing_cases(db, ws, channel, shop, list(groups), lock)
     conflicts = _conflicts(db, ws, kind, shop, warehouse_id, groups, existing)
     errors = sorted(result["errors"] + conflicts, key=lambda e: e["row"])
     bad_rows = {e["row"] for e in errors}
-    identity = _identity(kind, hashlib.sha256(data).hexdigest(), channel, shop, warehouse_id, result["mapping"])
+    identity = _identity(kind, hashlib.sha256(data).hexdigest(), channel, shop, warehouse_id, result["mapping"], result["options"])
     prior = db.scalar(select(ReturnImport).where(ReturnImport.workspace_id == ws, ReturnImport.identity_hash == identity))
-    return {"sheet": sheet, "result": result, "groups": groups, "existing": existing, "errors": errors, "bad_rows": bad_rows,
+    return {"sheet": sheet, "result": result, "groups": groups, "existing": existing, "errors": errors, "bad_rows": bad_rows, "options": result["options"],
             "identity": identity, "prior": prior, "shop": shop, "fingerprint": _fingerprint(existing),
             "file_hash": hashlib.sha256(data).hexdigest()}
 
 
 def preview(db: Session, ws: uuid.UUID, data: bytes, filename: str, kind: str, channel: str, shop: str, warehouse_id: int | None,
-            mapping: dict[str, str] | None) -> dict:
-    a = analyse_upload(db, ws, data, filename, kind, channel, shop, warehouse_id, mapping)
+            mapping: dict[str, str] | None, options: dict | None = None) -> dict:
+    a = analyse_upload(db, ws, data, filename, kind, channel, shop, warehouse_id, mapping, options=options)
     result, groups, existing = a["result"], a["groups"], a["existing"]
     rows = [r for r in result["rows"] if r["row"] not in a["bad_rows"]]
     shown, changed_status, changed_money, unchanged = [], 0, 0, 0
@@ -185,11 +188,13 @@ def preview(db: Session, ws: uuid.UUID, data: bytes, filename: str, kind: str, c
         "new_requests": 0 if kind == "warehouse_receipt" else sum(1 for k in groups if k not in existing),
         "existing_requests": len(existing), "unchanged": unchanged, "status_changes": changed_status, "financial_changes": changed_money,
         "warnings": len(result["warnings"]), "from_date": dates[0] if dates else None, "to_date": dates[-1] if dates else None,
+        "excluded": len(result["excluded"]),
     }
     reused = a["prior"] is not None
     return {"kind": kind, "filename": filename, "sheet": a["sheet"], "headers": result["headers"], "mapping": result["mapping"],
             "ambiguous": result["ambiguous"], "fields": {k: v[0] for k, v in intake.FIELDS.items()},
-            "required": list(intake.REQUIRED[kind]), "tiktok": result["tiktok"], "summary": summary, "rows": shown,
+            "required": list(intake.REQUIRED[kind]), "tiktok": result["tiktok"], "shopee": result["shopee"], "options": a["options"],
+            "excluded": intake.exclusion_summary(result["excluded"]), "excluded_rows": result["excluded"][:100], "summary": summary, "rows": shown,
             "errors": [{"row": e["row"], "message": e["message"], "raw": e["raw"]} for e in a["errors"][:MAX_ERRORS]],
             "warnings": result["warnings"][:100], "fingerprint": a["fingerprint"], "reused": reused,
             "can_commit": not a["errors"] and bool(rows)}
@@ -296,6 +301,40 @@ def apply_case_source(db: Session, ctx: Ctx, c: ReturnCase | None, lines: list[d
     return c, changes, is_new
 
 
+def apply_source_extras(db: Session, ctx: Ctx, c: ReturnCase, lines: list[dict]) -> None:
+    """What the V25-style sources know beyond the ERP case columns (Shopee package, buyer account, "platform says returned",
+    the logistics group) goes to ``ret2_case_extras``. Empty values never erase, and the delivery follow-up already done on the case
+    is never overwritten."""
+    from . import returns_v25_core as v25
+    sources = [x["v25"] for x in lines if x.get("v25")]
+    group = next((x["logistics_group"] for x in lines if x.get("logistics_group")), "")
+    if not sources and not group:
+        return
+    e = v25.get_extras(db, c, lock=True)
+    if e is None:
+        e = v25.blank_extras(c.id, c.workspace_id)
+        db.add(e)
+    merged: dict[str, Any] = {}
+    for x in sources:
+        for k, v in x.items():
+            if v not in ("", None) and k not in merged:
+                merged[k] = v
+    if group:
+        merged["logistics_import_group"] = group
+        if not sources:
+            merged.setdefault("v25_import_source", "TikTok · Vấn đề gửi hàng và kho vận")
+            if not any((x.get("meta") or {}).get("cancelled_at") for x in lines):
+                merged.update(reporting_date_source="Created Time", reporting_date_fallback=True)
+    if e.delivery_status:  # the follow-up already done on the case wins over the file
+        merged.pop("delivery_status", None)
+    if isinstance(merged.get("platform_return_reported_at"), str):
+        merged["platform_return_reported_at"] = _dt(merged["platform_return_reported_at"])
+    for k, v in merged.items():
+        if hasattr(e, k):
+            setattr(e, k, v)
+    v25.touch(e, ctx)
+
+
 def _supersede_placeholders(db: Session, ctx: Ctx, channel: str, orders: list[str]) -> int:
     """Cases opened from the Orders module are only placeholders: the platform's own return file replaces untouched ones."""
     n = 0
@@ -314,15 +353,15 @@ def _supersede_placeholders(db: Session, ctx: Ctx, channel: str, orders: list[st
 
 
 def commit(db: Session, ctx: Ctx, data: bytes, filename: str, kind: str, channel: str, shop: str, warehouse_id: int | None,
-           mapping: dict[str, str] | None, fingerprint: str | None) -> dict:
+           mapping: dict[str, str] | None, fingerprint: str | None, options: dict | None = None) -> dict:
     ws = ctx.workspace_id
     svc.ensure_defaults(db, ws)
     svc.lock_returns(db, ws)
-    a = analyse_upload(db, ws, data, filename, kind, channel, shop, warehouse_id, mapping, lock=True)
+    a = analyse_upload(db, ws, data, filename, kind, channel, shop, warehouse_id, mapping, lock=True, options=options)
     if a["prior"] is not None:
         db.rollback()
         return {"reused": True, "import_id": str(a["prior"].id), "created": 0, "updated": 0, "unchanged": 0, "receipts": 0,
-                "matched": 0, "ambiguous": 0, "superseded": 0}
+                "matched": 0, "ambiguous": 0, "superseded": 0, "excluded": len(a["result"]["excluded"])}
     if a["errors"]:
         svc.fail("File còn dòng lỗi: không lưu một phần. Sửa hết rồi nhập lại.",
                  [f"Dòng {e['row']}: {e['message']}" for e in a["errors"][:20]])
@@ -336,7 +375,7 @@ def commit(db: Session, ctx: Ctx, data: bytes, filename: str, kind: str, channel
     db.add(record)
     db.flush()
     out = {"reused": False, "import_id": str(record.id), "created": 0, "updated": 0, "unchanged": 0, "receipts": 0, "matched": 0,
-           "ambiguous": 0, "superseded": 0}
+           "ambiguous": 0, "superseded": 0, "excluded": 0}
     codes = sorted({r["tracking"] for r in a["result"]["rows"] if r["tracking"]})
     orders = sorted({r["order"] for r in a["result"]["rows"] if r["order"]})
     catalog = svc.carriers_catalog(db, ws)
@@ -364,6 +403,7 @@ def commit(db: Session, ctx: Ctx, data: bytes, filename: str, kind: str, channel
                 number=next(numbers) if current is None else "", catalog=catalog, reasons=reasons)
             db.flush()
             db.add(ReturnSourceVersion(workspace_id=ws, case_id=c.id, import_id=record.id, rows=[x.get("raw", {}) for x in lines], changes=changes))
+            apply_source_extras(db, ctx, c, lines)
             out["created" if is_new else "updated" if changes else "unchanged"] += 1
             if is_new or changes:
                 svc.log(db, ctx, c, "import", "Tạo hồ sơ từ file nguồn." if is_new else f"Cập nhật nguồn ({len(changes)} thay đổi).",
@@ -373,6 +413,7 @@ def commit(db: Session, ctx: Ctx, data: bytes, filename: str, kind: str, channel
         svc.refresh_sharing(db, ws, codes, touched)
     match = receipts_svc.reconcile_receipts(db, ctx, codes=codes, orders=orders, warehouse_id=warehouse_id, limit=5000)
     out["matched"], out["ambiguous"] = match["matched"], match["ambiguous"]
+    out["excluded"] = len(a["result"]["excluded"])
     record.summary = {k: v for k, v in out.items() if k not in ("reused", "import_id")}
     audit(db, ctx, "returns.import_file", "return_import", record.id, {"filename": record.filename, "kind": kind, **record.summary})
     db.commit()

@@ -1,3 +1,4 @@
+import { ContactsPanel, DeliveryHub } from '../../components/returns-delivery-hub'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Link2, RefreshCw, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -13,12 +14,12 @@ import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
 import { useKept } from '../../lib/kept'
 import { usePageSize } from '../../lib/prefs'
 
-const TABS = [['check', 'Chưa nhận – cần kiểm tra'], ['ledger', 'Sổ nhận thực tế'], ['differences', 'Chênh lệch & đơn chưa có hồ sơ']] as const
+const TABS = [['delivery', 'Giao hoàn & phát lại'], ['contacts', 'Danh bạ shipper'], ['check', 'Chưa nhận – cần kiểm tra'], ['ledger', 'Sổ nhận thực tế'], ['differences', 'Chênh lệch & đơn chưa có hồ sơ']] as const
 type Tab = (typeof TABS)[number][0]
 
 export default function ReturnsReconcile() {
   const [params, setParams] = useSearchParams()
-  const tab: Tab = TABS.find(([id]) => id === params.get('tab'))?.[0] ?? 'check'
+  const tab: Tab = TABS.find(([id]) => id === params.get('tab'))?.[0] ?? 'delivery'
   return (
     <>
       <PageHeader title="Đối soát giao hoàn" subtitle="Đối chiếu theo từng hồ sơ và kiện: cái gì lẽ ra đã về mà chưa có bằng chứng, và cái gì đã về mà chưa có nguồn." />
@@ -29,6 +30,8 @@ export default function ReturnsReconcile() {
               className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === id ? 'border-brand-500 font-semibold text-brand-700' : 'border-transparent text-ink-500 hover:text-ink-800'}`}>{name}</button>
           ))}
         </div>
+        {tab === 'delivery' && <DeliveryHub />}
+        {tab === 'contacts' && <ContactsPanel />}
         {tab === 'check' && <NeedsCheck />}
         {tab === 'ledger' && <Ledger />}
         {tab === 'differences' && <Differences />}

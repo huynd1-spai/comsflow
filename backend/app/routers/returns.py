@@ -1,7 +1,7 @@
 """HTTP API of the returns module (Hàng hoàn). Mounted under /api/returns.
 
 Roles follow the reference app (its "staff" = our warehouse role), enforced here without touching the role matrix:
-* warehouse  - receive parcels (needs an active shift), see / inspect / note ONLY cases assigned to them or received by them,
+* warehouse  - receive parcels (no shift needed), see / inspect / note ONLY cases assigned to them or received by them,
                upload evidence, own hand-over sessions, undo their own receipt within 10 minutes;
 * manager+   - everything else: source files, case management, claims, parcels, matching, assignment, exports;
 * accountant - read only (dashboards, lists, reconcile);  viewer - no access.
@@ -358,6 +358,7 @@ class ScanIn(BaseModel):
     session_id: uuid.UUID | None = None
     courier: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=2000)
+    confirm_case_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)  # every case a multi-match code resolved to (V25 confirm)
 
 
 @router.post("/receiving/scan")
@@ -379,7 +380,7 @@ def undo(body: UndoIn, ctx: Ctx = Depends(write_ctx), db: Session = Depends(get_
 @router.get("/receiving/context")
 def receiving_context(ctx: Ctx = Depends(read_ctx), db: Session = Depends(get_db)):
     return {"shifts": [wms_shifts.shift_view(s) for s in wms_shifts.active_shifts(db, ctx.workspace_id, ctx.user.id)],
-            "can_start_shift": ctx.role in m.MASTER_WRITE_ROLES}
+            "can_start_shift": ctx.role in m.MASTER_WRITE_ROLES, "shift_required": False}
 
 
 @router.get("/receiving/pending")
@@ -502,21 +503,36 @@ def _mapping(raw: str) -> dict[str, str]:
     return {k: v for k, v in value.items() if v}
 
 
+def _options(source_mode: str, logistics_group: str, logistics_confirmed: bool, include_excluded: bool) -> dict:
+    """V25 import options (see ``engines.returns_intake.import_options``); a wrong combination is a 422."""
+    from ..engines.returns_intake import import_options
+    try:
+        return import_options({"source_mode": source_mode or "standard", "logistics_group": logistics_group or "mixed",
+                               "logistics_confirmed": logistics_confirmed, "include_excluded": include_excluded})
+    except ValueError as e:
+        svc.fail(str(e))
+
+
 @router.post("/import/preview")
 async def import_preview(file: UploadFile = File(...), kind: str = Form(...), channel: str = Form(...), shop: str = Form(...),
-                         warehouse_id: int = Form(...), mapping: str = Form(""), ctx: Ctx = Depends(manage_ctx), db: Session = Depends(get_db)):
+                         warehouse_id: int = Form(...), mapping: str = Form(""), source_mode: str = Form("standard"),
+                         logistics_group: str = Form("mixed"), logistics_confirmed: bool = Form(False), include_excluded: bool = Form(False),
+                         ctx: Ctx = Depends(manage_ctx), db: Session = Depends(get_db)):
     data = await _upload(file)
-    out = sources.preview(db, ctx.workspace_id, data, file.filename or "", kind, channel, shop, warehouse_id, _mapping(mapping))
+    out = sources.preview(db, ctx.workspace_id, data, file.filename or "", kind, channel, shop, warehouse_id, _mapping(mapping),
+                          _options(source_mode, logistics_group, logistics_confirmed, include_excluded))
     db.rollback()  # a preview never writes
     return out
 
 
 @router.post("/import/commit")
 async def import_commit(file: UploadFile = File(...), kind: str = Form(...), channel: str = Form(...), shop: str = Form(...),
-                        warehouse_id: int = Form(...), mapping: str = Form(""), fingerprint: str = Form(""),
+                        warehouse_id: int = Form(...), mapping: str = Form(""), fingerprint: str = Form(""), source_mode: str = Form("standard"),
+                        logistics_group: str = Form("mixed"), logistics_confirmed: bool = Form(False), include_excluded: bool = Form(False),
                         ctx: Ctx = Depends(manage_ctx), db: Session = Depends(get_db)):
     data = await _upload(file)
-    return sources.commit(db, ctx, data, file.filename or "", kind, channel, shop, warehouse_id, _mapping(mapping), fingerprint or None)
+    return sources.commit(db, ctx, data, file.filename or "", kind, channel, shop, warehouse_id, _mapping(mapping), fingerprint or None,
+                          _options(source_mode, logistics_group, logistics_confirmed, include_excluded))
 
 
 @router.get("/import/history")

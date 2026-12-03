@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { ApiError, get, post, put } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, Copyable } from './ui'
+import { V25CaseCard } from './returns-delivery-hub'
 import { DispositionPanel } from './returns-inspect'
 import { EvidenceList } from './returns-evidence'
 import { InspectionBadge, StateBadge, useReturnCarriers, useReturnMembers, useReturnWarehouses, useReturnsAccess, useReturnsConfig } from './returns-parts'
@@ -63,6 +64,7 @@ export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
           <Card title="Hướng xử lý hàng và nhập lại kho"><DispositionPanel c={c} canWrite={canWrite && !c.source_inactive} onSaved={saved} onConflict={reload} /></Card>
           {canWrite && <Processing key={c.version} c={c} canManage={canManage} onSaved={saved} onConflict={reload} />}
           <Claims c={c} canManage={canManage} onSaved={saved} onConflict={reload} />
+          <V25CaseCard id={c.id} />
           <Card title="Bằng chứng"><EvidenceList media={c.media} owner={{ case_id: c.id }} canUpload={canWrite} onUploaded={reload} /></Card>
           <Card title="Lịch sử hồ sơ">
             <ul className="divide-y divide-ink-100 text-sm">

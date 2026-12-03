@@ -197,21 +197,28 @@ def test_refund_only_is_not_a_missing_parcel(client, auth):
     c = by_request(client, auth)
     assert (c["obligation"], c["primary_state"], c["refund_only"]) == ("not_required", "not_required", True)
     assert cases(client, auth, state="needs_check") == [] and len(cases(client, auth, state="refund_only")) == 1
-    r = ok(scan(client, auth, T1, wh))
-    assert r["outcome"] == "unknown" and r["case_id"] is None                               # never received onto it
+    r = scan(client, auth, T1, wh)                                                          # V25 rule (f): refused with a clear message
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "NO_RECEIPT_CANDIDATES"
+    assert "Chỉ hoàn tiền" in r.json()["detail"]["message"] and r.json()["detail"]["skipped"][0]["reason"] == "refund_only"
+    assert ok(client.get(f"{B}/receipts", headers=auth))["total"] == 0                       # nothing was written
 
 
 # ---------------------------------------------------------------- receiving
 
-def test_receiving_needs_a_shift_and_a_valid_code(client, auth):
-    wh = mk_wh(client, auth)
-    assert scan(client, auth, T1, wh).status_code == 409
-    open_shift(client, auth, wh)
+def test_receiving_needs_no_shift_but_a_valid_known_code(client, auth):
+    wh = mk_wh(client, auth)                                                                 # no shift is opened anywhere (V25 has none)
+    assert ok(client.get(f"{B}/receiving/context", headers=auth))["shift_required"] is False
+    unknown = scan(client, auth, T1, wh)
+    assert unknown.status_code == 404 and unknown.json()["detail"]["code"] == "UNKNOWN_CODE"   # unknown code: an error, nothing written
+    assert ok(client.get(f"{B}/receipts", headers=auth))["total"] == 0 and ok(client.get(f"{B}/receiving/recent", headers=auth)) == []
+    assert cases(client, auth) == []
+    ok(upload(client, auth, wh, two_requests()))
     assert scan(client, auth, "ÂBC-123", wh).status_code == 422
     assert scan(client, auth, "ab", wh).status_code == 422
-    assert scan(client, auth, T1, None).status_code == 422
     other = mk_wh(client, auth, "SG")
-    assert scan(client, auth, T1, other).status_code == 409                                  # shift is for another warehouse
+    assert scan(client, auth, T1, other).status_code == 404                                  # the case belongs to another warehouse
+    assert ok(scan(client, auth, T1, None))["outcome"] == "received"                          # warehouse omitted: taken from the case
+    assert detail(client, auth, by_request(client, auth)["id"])["warehouse_id"] == wh
 
 
 def test_receive_duplicate_and_request_id_replay(client, auth):
@@ -232,58 +239,87 @@ def test_receive_duplicate_and_request_id_replay(client, auth):
     assert ok(client.get(f"{B}/receiving/pending", headers=auth))["total"] == 1
 
 
-def test_scan_before_source_is_kept_and_matched_later_with_original_receiver(client, auth, db_session):
+WH_HEAD = ["Mã vận đơn", "Mã đơn hàng", "SKU", "Số lượng", "Thời gian nhận", "Nhân viên"]
+
+
+def test_receipt_evidence_before_the_source_is_matched_later_with_the_original_receiver(client, auth, db_session):
+    """A parcel can no longer be "scanned before its source" (unknown codes are errors); the warehouse's own file still can."""
     wh = setup(client, auth)
-    r = ok(scan(client, auth, T1, wh))
-    assert r["outcome"] == "unknown" and r["match_state"] == "unmatched" and r["case_id"] is None
+    ok(upload(client, auth, wh, [WH_HEAD, [T1, "", "", "", "18/11/2026 15:00:00", "Lan (SaleWork)"]], kind="warehouse_receipt"))
     assert cases(client, auth) == []                                                          # no ghost case
-    assert ok(scan(client, auth, T1, wh))["outcome"] == "duplicate"
-    with db_session() as s:
-        s.execute(update(ReturnReceipt).values(received_at=datetime.now(timezone.utc) - timedelta(days=3)))
-        s.commit()
+    assert ok(client.get(f"{B}/receipts", headers=auth, params={"match_state": "waiting"}))["total"] == 1
     result = ok(upload(client, auth, wh, two_requests()))
     assert result["matched"] == 1
     c = by_request(client, auth)
     assert c["has_receipt"] and c["primary_state"] == "received"
     full = detail(client, auth, c["id"])
-    at = datetime.fromisoformat(full["parcels"][0]["received_at"])
-    assert datetime.now(timezone.utc) - at > timedelta(days=2) and full["parcels"][0]["received_by_name"] == "Owner"
+    assert full["parcels"][0]["received_at"].startswith("2026-11-18T08:00") and full["receipts"][0]["by"] == "Lan (SaleWork)"
     assert full["items"][0]["qty_received"] is None and full["inspection_status"] == "pending"
     assert any(e["action"] == "source_reconcile" for e in full["events"])
+    assert ok(scan(client, auth, T1, wh))["outcome"] == "duplicate"
+
+
+def test_scan_of_an_unknown_code_writes_nothing_even_when_repeated(client, auth, db_session):
+    wh = setup(client, auth)
+    for _ in range(2):
+        assert scan(client, auth, T1, wh, request_id="req-unknown").status_code == 404
+    with db_session() as s:
+        assert list(s.scalars(select(ReturnReceipt))) == [] and list(s.scalars(select(ReturnEvent))) == []
 
 
 def test_receipt_in_another_warehouse_is_not_matched(client, auth):
     wh = setup(client, auth)
     other = mk_wh(client, auth, "SG")
-    open_shift(client, auth, other)
-    ok(scan(client, auth, T1, other))
+    ok(upload(client, auth, other, [WH_HEAD, [T1, "", "", "", "18/11/2026 15:00:00", "Lan"]], kind="warehouse_receipt"))
     assert ok(upload(client, auth, wh, two_requests()))["matched"] == 0
     waiting = ok(client.get(f"{B}/receipts", headers=auth, params={"match_state": "waiting"}))
     assert waiting["total"] == 1 and waiting["items"][0]["match_state"] == "unmatched"
 
 
-def test_shared_tracking_code_is_ambiguous_until_a_manager_decides(client, auth, make_user):
+def shared_code_rows():
+    return [TT_HEAD, tt_row(), tt_row(request=REQ2, seller="MIU88", sku="1700000000000000002")]
+
+
+def test_shared_tracking_code_needs_confirmation_and_a_manager_can_pick_one(client, auth, make_user, db_session):
     wh = setup(client, auth)
-    ok(upload(client, auth, wh, [TT_HEAD, tt_row(), tt_row(request=REQ2, seller="MIU88", sku="1700000000000000002")]))
+    ok(upload(client, auth, wh, shared_code_rows()))
     a = by_request(client, auth)
     assert a["data_conflict"] and a["primary_state"] == "verify"
     r = ok(scan(client, auth, T1, wh))
-    assert r["outcome"] == "ambiguous" and len(r["candidates"]) == 2 and r["case_id"] is None
+    assert r["outcome"] == "needs_confirmation" and r["requires_confirmation"] and len(r["candidates"]) == 2 and r["case_id"] is None
+    with db_session() as s:                                                                   # asking for confirmation writes nothing
+        assert list(s.scalars(select(ReturnReceipt))) == [] and list(s.scalars(select(ReturnEvent).where(ReturnEvent.action == "received"))) == []
     chosen = r["candidates"][0]
-    assert scan(client, auth, T1, wh, parcel_id=chosen["parcel_id"]).status_code == 422        # needs a verification note
+    assert scan(client, auth, T1, wh, parcel_id=chosen["parcel_id"]).status_code == 422        # the manager's pick needs a verification note
     worker = make_user("kho@example.com", "warehouse")
-    give_shift(client, auth, worker, wh)
     assert scan(client, worker, T1, wh, parcel_id=chosen["parcel_id"], note="đã kiểm tra tem hàng").status_code == 403
     done = ok(scan(client, auth, T1, wh, parcel_id=chosen["parcel_id"], note="đã kiểm tra tem hàng"))
-    assert done["outcome"] == "received" and done["match_state"] == "matched" and done["at"] == r["at"]
+    assert done["outcome"] == "received" and done["match_state"] == "matched" and done["case_id"] == chosen["case_id"]
     second = r["candidates"][1]
     assert scan(client, auth, T1, wh, parcel_id=second["parcel_id"], note="đã kiểm tra tem hàng").status_code == 409
+
+
+def test_confirming_every_case_behind_one_code_receives_them_all_with_one_ledger_row(client, auth, db_session):
+    wh = setup(client, auth)
+    ok(upload(client, auth, wh, shared_code_rows()))
+    r = ok(scan(client, auth, T1, wh))
+    ids = [c["case_id"] for c in r["candidates"]]
+    assert scan(client, auth, T1, wh, confirm_case_ids=ids[:1]).status_code == 409             # the list must be exactly what matched
+    done = ok(scan(client, auth, T1, wh, confirm_case_ids=ids, request_id="req-multi"))
+    assert done["outcome"] == "received" and done["received_count"] == 2 and {x["case_id"] for x in done["received"]} == set(ids)
+    assert ok(scan(client, auth, T1, wh, confirm_case_ids=ids, request_id="req-multi"))["replayed"]
+    assert all(detail(client, auth, i)["has_receipt"] for i in ids)
+    assert ok(client.get(f"{B}/receipts", headers=auth))["total"] == 1                          # one ledger row for the one code
+    assert ok(scan(client, auth, T1, wh))["outcome"] == "duplicate"
+    # the first parcel of the batch can be undone although the second one was received after it by the same scan
+    ok(client.post(f"{B}/receiving/undo", headers=auth, json={"event_id": done["event_ids"][0], "reason": "quét nhầm kiện hàng"}))
+    assert not detail(client, auth, ids[0])["has_receipt"] and detail(client, auth, ids[1])["has_receipt"]
 
 
 def test_manual_link_of_a_waiting_receipt(client, auth):
     wh = setup(client, auth)
     ok(upload(client, auth, wh, [TT_HEAD, tt_row(), tt_row(request=REQ2, seller="MIU88", sku="1700000000000000002")]))
-    ok(scan(client, auth, T1, wh))
+    ok(upload(client, auth, wh, [WH_HEAD, [T1, "", "", "", "18/11/2026 15:00:00", "Lan"]], kind="warehouse_receipt"))   # shared code: stays waiting
     receipt = ok(client.get(f"{B}/receipts", headers=auth, params={"match_state": "waiting"}))["items"][0]
     target = by_request(client, auth)
     url = f"{B}/receipts/{receipt['id']}/verify"
@@ -493,7 +529,7 @@ def _kpis(client, auth):
 
 def test_parcel_corrections(client, auth):
     wh = setup(client, auth)
-    ok(scan(client, auth, "NEWCODE-1", wh))
+    ok(upload(client, auth, wh, [WH_HEAD, ["NEWCODE-1", "", "", "", "18/11/2026 15:00:00", "Lan"]], kind="warehouse_receipt"))
     ok(upload(client, auth, wh, two_requests()))
     c = by_request(client, auth)
 
@@ -682,10 +718,8 @@ def test_warehouse_role_follows_the_reference_staff_limits(client, auth, make_us
     mine, other = by_request(client, auth), by_request(client, auth, REQ2)
     assert cases(client, worker) == []
     assert client.get(f"{B}/cases/{mine['id']}", headers=worker).status_code == 403
-    assert scan(client, worker, T1, wh).status_code == 409                                      # no shift assigned yet
     assert client.post("/api/wms/shifts/start-self", headers=worker, json={"warehouse_id": wh}).status_code == 403
-    give_shift(client, auth, worker, wh)
-    assert ok(scan(client, worker, T1, wh))["outcome"] == "received"
+    assert ok(scan(client, worker, T1, wh))["outcome"] == "received"                            # no shift is needed to receive
     assert [c["id"] for c in cases(client, worker)] == [mine["id"]]
     assert client.get(f"{B}/cases/{other['id']}", headers=worker).status_code == 403
     ok(inspect(client, worker, mine))
@@ -726,7 +760,7 @@ def test_tenant_isolation(client, auth):
     assert client.get(f"{B}/cases/{c['id']}", headers=other).status_code == 404
     assert processing_foreign(client, other, c).status_code == 404
     assert scan(client, other, T1, wh).status_code in (404, 409, 422)                          # foreign warehouse
-    assert ok(scan(client, other, T1, their_wh))["outcome"] == "unknown"                        # their ledger, their data
+    assert scan(client, other, T1, their_wh).status_code == 404                                 # their data has no such code
     assert client.post(f"{B}/receipts/{receipt['id']}/verify", headers=other,
                        json={"version": 1, "case_id": c["id"], "reason": "đối chiếu tem vận đơn"}).status_code == 404
     assert upload(client, other, wh, two_requests(), step="preview").status_code == 422

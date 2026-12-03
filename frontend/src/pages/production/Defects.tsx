@@ -23,6 +23,7 @@ export default function ProductionDefects() {
   const q = useQuery({ queryKey: ['production', 'cases', filters], queryFn: () => get<CaseList>('/production/defect-cases', filters), placeholderData: keepPreviousData })
   const criteria = useQuery({ queryKey: ['production', 'qc-criteria'], queryFn: () => get<Criteria>('/production/qc-criteria') })
   const d = q.data
+  const names = new Map((criteria.data?.defect_codes ?? []).map((x) => [x.code, x.name]))
   const select = (k: keyof typeof filters, label: string, options: string[]) => <Field label={label}><select value={filters[k]} onChange={(e) => set({ [k]: e.target.value })}><option value="">Tất cả</option>{options.map((o) => <option key={o}>{o}</option>)}</select></Field>
 
   return (
@@ -59,7 +60,7 @@ export default function ProductionDefects() {
                     <Td><Copyable value={c.code} label="mã case"><button type="button" className="whitespace-nowrap font-semibold text-brand-700 underline" onClick={() => set({ case: c.id })}>{c.code}</button></Copyable><div className="text-xs text-ink-500">{c.receipt_number}{c.parent && ` · tách từ ${c.parent}`}</div></Td>
                     <Td className="min-w-40">{c.sku} · {c.color} · {c.size}<div className="text-xs text-ink-500">{c.standard}</div></Td>
                     <Td>{c.supplier}<div className="text-xs text-ink-500">{c.order_code}</div></Td>
-                    <Td className="text-xs">{c.defect_codes.join(', ')}{c.severity && <div className="text-ink-500">{c.severity}</div>}</Td>
+                    <Td className="text-xs">{c.defect_codes.map((x) => names.get(x) ?? x).join(', ')}{c.severity && <div className="text-ink-500">{c.severity}</div>}</Td>
                     <Td right>{fmtNum(c.initial)}</Td><Td right className="font-bold">{fmtNum(c.open)}</Td>
                     <Td className="min-w-32 text-xs">{[c.held && `kho chờ ${c.held}`, c.workshop && `xưởng ${c.workshop}`, c.reqc && `chờ tái QC ${c.reqc}`, c.rejected_pending && `loại chờ quyết ${c.rejected_pending}`].filter(Boolean).join(' · ') || '—'}{c.location && <div className="text-ink-500">{c.location}</div>}</Td>
                     <Td className="text-xs">{c.plan_label}<div className="text-ink-500">{c.assignee}</div></Td>

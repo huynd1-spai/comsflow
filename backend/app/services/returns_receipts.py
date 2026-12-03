@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import models as m
 from ..core.deps import Ctx, audit
 from ..engines import wms as wms_eng
 from ..engines import wms_carriers
@@ -25,6 +26,7 @@ OUTCOME_MESSAGE = {
     "duplicate": "MÃ ĐÃ ĐƯỢC NHẬN TRƯỚC ĐÓ",
     "unknown": "ĐÃ LƯU NHẬN THỰC TẾ — CHỜ ĐỐI CHIẾU NGUỒN",
     "ambiguous": "ĐÃ LƯU NHẬN THỰC TẾ — MÃ KHỚP NHIỀU HỒ SƠ, CẦN XÁC MINH",
+    "needs_confirmation": "MÃ KHỚP NHIỀU HỒ SƠ — XÁC NHẬN DANH SÁCH TRƯỚC KHI NHẬN",
 }
 
 
@@ -208,9 +210,10 @@ def verify_receipt(db: Session, ctx: Ctx, receipt_id: uuid.UUID, version: int, c
 
 # ----------------------------------------------------------------------------- scan station
 
-def _candidate(p: ReturnParcel, c: ReturnCase) -> dict:
-    return {"parcel_id": str(p.id), "case_id": str(c.id), "number": c.number, "external_id": c.external_id,
-            "order_number": c.order_number, "order_channel": c.order_channel, "shop": c.shop}
+def _candidate(p: ReturnParcel | None, c: ReturnCase, pending: list[ReturnParcel] | None = None) -> dict:
+    return {"parcel_id": str(p.id) if p else None, "case_id": str(c.id), "number": c.number, "external_id": c.external_id,
+            "order_number": c.order_number, "order_channel": c.order_channel, "shop": c.shop,
+            "pending_parcel_ids": [str(x.id) for x in pending or []]}
 
 
 def get_session(db: Session, ctx: Ctx, session_id: uuid.UUID) -> ReturnSession:
@@ -220,7 +223,70 @@ def get_session(db: Session, ctx: Ctx, session_id: uuid.UUID) -> ReturnSession:
     return s
 
 
+NO_RETURN_REASON = {"redelivered": "Đã phát lại thành công cho khách, không nhận hoàn kho",
+                    "rejected": "Yêu cầu bị sàn từ chối",
+                    "refund_only": "Chỉ hoàn tiền, không yêu cầu trả hàng",
+                    "no_return": "Hồ sơ không cần trả hàng"}
+
+
+def refusal(c: ReturnCase, redelivered: bool) -> str | None:
+    """Why a case must not be received (V25 receiptExclusionReason): None when a parcel is expected."""
+    if redelivered:
+        return "redelivered"
+    if "reject" in (c.platform_status or "").lower():
+        return "rejected"
+    if c.refund_only:
+        return "refund_only"
+    if c.no_physical_return or c.obligation == "not_required":
+        return "no_return"
+    return None
+
+
+def find_cases(db: Session, ws: uuid.UUID, code: str, warehouse_id: int | None) -> list[tuple[ReturnCase, str]]:
+    """Every case a scanned code identifies: a return tracking code, the original tracking code, the order code or the return
+    request id (V25 scan-engine). -> [(case, matched_by)] ordered by case number."""
+    from ..models_returns_v25 import ReturnCaseExtras as X
+    found: dict[uuid.UUID, str] = {}
+    base = [ReturnCase.workspace_id == ws, ~ReturnCase.source_inactive]
+    if warehouse_id is not None:
+        base.append(or_(ReturnCase.warehouse_id.is_(None), ReturnCase.warehouse_id == warehouse_id))
+    for cid in db.scalars(select(ReturnParcel.case_id).join(ReturnCase, ReturnCase.id == ReturnParcel.case_id)
+                          .where(*base, ReturnParcel.tracking_code == code, ReturnParcel.active)):
+        found[cid] = "tracking"
+    for cid in db.scalars(select(X.case_id).join(ReturnCase, ReturnCase.id == X.case_id)
+                          .where(*base, or_(X.v25_tracking_id == code, X.v25_return_tracking_id == code))):
+        found.setdefault(cid, "tracking")
+    for cid in db.scalars(select(ReturnCase.id).where(*base, ReturnCase.source_rows.contains([{"meta": {"original_tracking": code}}]))):
+        found.setdefault(cid, "tracking")  # the outbound code printed on the parcel's first label (V25 Tracking_ID)
+    for cid in db.scalars(select(ReturnCase.id).where(*base, func.upper(ReturnCase.order_number) == code)):
+        found.setdefault(cid, "order")
+    for cid in db.scalars(select(ReturnCase.id).where(*base, func.upper(ReturnCase.external_id) == code)):
+        found.setdefault(cid, "request")
+    if not found:
+        return []
+    rows = list(db.scalars(select(ReturnCase).where(ReturnCase.id.in_(found)).order_by(ReturnCase.number)))
+    return [(c, found[c.id]) for c in rows]
+
+
+def _targets(c: ReturnCase, code: str, by: str, receipts_by_parcel: set) -> tuple[list[ReturnParcel | None], list[ReturnParcel | None]]:
+    """(pending, done) parcels of a case for this scan. A tracking code selects that parcel; an order or request code selects every
+    parcel still waiting. A case without any parcel is received as a whole (an order-level receipt)."""
+    parcels = [p for p in c.parcels if p.active]
+    if not parcels:
+        return ([] if c.has_receipt else [None]), ([None] if c.has_receipt else [])
+    chosen = [p for p in parcels if p.tracking_code == code] if by == "tracking" else parcels
+    chosen = chosen or parcels  # the code is the case's original / extras tracking code: the case's own parcels
+    pending = [p for p in chosen if p.received_at is None and p.id not in receipts_by_parcel]
+    return pending, [p for p in chosen if p not in pending]
+
+
 def receive(db: Session, ctx: Ctx, body: dict) -> dict:
+    """Receive a returned parcel by scanning a tracking code, an order code or a return request id (V25 rules).
+
+    No shift or hand-over session is needed. One scan receives every parcel (SKU line) still waiting for the case(s) the code
+    identifies. An unknown code is an error that writes nothing. Several cases behind one code need an explicit confirmation
+    (``confirm_case_ids``); a manager can alternatively pick one parcel (``parcel_id`` + a verification note). Cases that need no
+    physical return (refund only, rejected, redelivered, a manager's decision) are refused."""
     ws = ctx.workspace_id
     code = wms_eng.normalize_code(body["code"])
     if wms_eng.valid_code(code):
@@ -235,82 +301,153 @@ def receive(db: Session, ctx: Ctx, body: dict) -> dict:
                 raise HTTPException(409, "Mã thao tác đã dùng cho nội dung khác.")
             db.rollback()
             return {**prior.data["response"], "event_id": prior.id, "replayed": True}
-    shift = wms_shifts.require_shift(db, ctx, body.get("warehouse_id"), body.get("shift_id"))
-    warehouse_id = shift["warehouse_id"]
-    rows = db.execute(select(ReturnParcel, ReturnCase).join(ReturnCase, ReturnCase.id == ReturnParcel.case_id).where(
-        ReturnParcel.workspace_id == ws, ReturnParcel.tracking_code == code, ReturnParcel.active,
-        or_(ReturnCase.warehouse_id.is_(None), ReturnCase.warehouse_id == warehouse_id), ~ReturnCase.no_physical_return,
-        ReturnCase.obligation != "not_required", ~ReturnCase.source_inactive).order_by(ReturnCase.number)).all()
-    chosen = None
     note = (body.get("note") or "").strip()
-    if body.get("parcel_id"):
-        chosen = next(((p, c) for p, c in rows if str(p.id) == str(body["parcel_id"])), None)
-        if chosen is None:
-            raise HTTPException(409, "Kiện đã chọn không khớp mã / kho.")
-        if len(rows) > 1:
-            svc.require_manager(ctx)
-            if len(note) < 8:
-                svc.fail("Nhập ghi chú xác minh ít nhất 8 ký tự trước khi chọn hồ sơ trùng mã.")
-    elif len(rows) == 1:
-        chosen = rows[0]
     session = None
     carrier_id = body.get("carrier_id")
     courier = (body.get("courier") or "").strip()
+    warehouse_id = body.get("warehouse_id")
     if body.get("session_id"):
         session = get_session(db, ctx, uuid.UUID(str(body["session_id"])))
-        if session.closed_at or session.warehouse_id != warehouse_id or session.created_by != ctx.user.id:
+        if session.closed_at or (warehouse_id and session.warehouse_id != warehouse_id) or session.created_by != ctx.user.id:
             raise HTTPException(409, "Phiên bàn giao đã đóng hoặc không đúng kho / người nhận.")
         if session.carrier_id and carrier_id and session.carrier_id != carrier_id:
             raise HTTPException(409, "Hãng không khớp phiên bàn giao.")
+        warehouse_id = session.warehouse_id
         carrier_id = session.carrier_id or carrier_id
         courier = courier or session.courier_name
+    if warehouse_id is not None:
+        svc.check_warehouse(db, ws, warehouse_id)
     if carrier_id:
         from .wms import get_carrier
         get_carrier(db, ws, carrier_id)
 
-    case: ReturnCase | None = None
-    parcel: ReturnParcel | None = None
-    if chosen is None:
-        outcome = "ambiguous" if rows else "unknown"
+    matched = find_cases(db, ws, code, warehouse_id)
+    if body.get("parcel_id"):  # the manager's own pick between cases that share a code (kept from the previous flow)
+        picked = db.get(ReturnParcel, uuid.UUID(str(body["parcel_id"])))
+        if picked is None or picked.workspace_id != ws or picked.case_id not in {c.id for c, _ in matched}:
+            raise HTTPException(409, "Kiện đã chọn không khớp mã / kho.")
+        if len(matched) > 1:
+            svc.require_manager(ctx)
+            if len(note) < 8:
+                svc.fail("Nhập ghi chú xác minh ít nhất 8 ký tự trước khi chọn hồ sơ trùng mã.")
+        matched = [(c, by) for c, by in matched if c.id == picked.case_id]
+        code_for_parcel = picked.tracking_code
     else:
-        parcel, case = chosen
-        case = svc.get_case(db, ctx, case.id, lock=True)
-        parcel = db.get(ReturnParcel, parcel.id, populate_existing=True)
-        if carrier_id and parcel.carrier_id and parcel.carrier_id != carrier_id:
-            raise HTTPException(409, "Hãng bàn giao không khớp nguồn của vận đơn; cần quản lý xác minh trước.")
-        if parcel.received_at is not None:
-            outcome = "duplicate"
+        code_for_parcel = code
+    if not matched:
+        raise HTTPException(404, {"message": "Mã không tồn tại. Nhập dữ liệu nguồn hoặc quét lại mã.", "errors": ["Mã không tồn tại."],
+                                  "code": "UNKNOWN_CODE"})
+    from ..models_returns_v25 import ReturnCaseExtras as X
+    flags = dict(db.execute(select(X.case_id, X.redelivery_confirmed).where(X.case_id.in_([c.id for c, _ in matched]))).all())
+    considered, skipped = [], []
+    for c, by in matched:
+        why = refusal(c, bool(flags.get(c.id)) and not c.has_receipt)
+        if why and not c.has_receipt:
+            skipped.append({"case_id": str(c.id), "number": c.number, "external_id": c.external_id, "reason": why, "message": NO_RETURN_REASON[why]})
         else:
-            outcome = "received"
-            parcel.received_at, parcel.received_by = svc.now(), ctx.user.id
-            if case.warehouse_id is None:
-                case.warehouse_id = warehouse_id
-            svc.bump(case)
-    receipt, existed = record_receipt(
-        db, ctx, warehouse_id=warehouse_id, code=code, case=case, parcel=parcel, ambiguous=outcome == "ambiguous", courier=courier,
-        note=note, carrier_id=carrier_id, session=session, shift_name=shift["name"], at=parcel.received_at if parcel else None)
-    if existed and case is None:
-        outcome = "duplicate"
-    if existed and outcome == "received" and parcel is not None:  # an earlier unresolved receipt keeps its receiver and time
-        parcel.received_at, parcel.received_by = receipt.received_at, receipt.recorded_by
-    if case is not None:
-        apply_receipt_quantities(db, case)
-        svc.refresh(db, case)
-    names = svc.user_names(db, [receipt.recorded_by])
+            considered.append((c, by))
+    if not considered:
+        reasons = "; ".join(sorted({s["message"] for s in skipped}))
+        raise HTTPException(409, {"message": f"Mã chỉ khớp hồ sơ không cần nhận kho ({reasons}). Không có kiện nào cần nhận.",
+                                  "errors": [reasons], "code": "NO_RECEIPT_CANDIDATES", "skipped": skipped})
+    plan = []  # (case, by, pending parcels, done parcels)
+    for c, by in considered:
+        pending, done = _targets(c, code_for_parcel, by, set())
+        plan.append((c, by, pending, done))
+    waiting = [x for x in plan if x[2]]
+    if len(waiting) > 1:
+        ids = {str(c.id) for c, *_ in waiting}
+        confirmed = body.get("confirm_case_ids")
+        if confirmed is None and not body.get("parcel_id"):
+            return {"outcome": "needs_confirmation", "requires_confirmation": True, "message": OUTCOME_MESSAGE["needs_confirmation"], "code": code,
+                    "case_id": None, "parcel_id": None, "receipt_id": None, "match_state": None, "at": None, "employee": "", "carrier_name": "",
+                    "candidates": [_candidate(next((p for p in pend if p), None), c, [p for p in pend if p]) for c, _, pend, _ in waiting],
+                    "skipped": skipped, "cases": [], "case_number": None, "items": [], "event_id": None, "replayed": False}
+        if confirmed is not None and {str(x) for x in confirmed} != ids:
+            raise HTTPException(409, "Danh sách hồ sơ khớp mã đã thay đổi. Quét lại để kiểm tra trước khi xác nhận.")
+    shift_name = ""
+    for sh in wms_shifts.active_shifts(db, ws, ctx.user.id):
+        if warehouse_id is None or sh["warehouse_id"] == warehouse_id:
+            shift_name = sh["name"]
+            break
+    default_wh = db.scalar(select(m.Warehouse.id).where(m.Warehouse.workspace_id == ws).order_by(m.Warehouse.id).limit(1))
+    batch = uuid.uuid4().hex
+    received: list[dict] = []  # one entry per parcel (or order-level receipt) recorded by this scan
+    ledger: dict[str, ReturnReceipt] = {}  # a code shared by several cases is one ledger row, held by the first case
+    for c, by, pending, done in waiting:
+        c = svc.get_case(db, ctx, c.id, lock=True)
+        wid = warehouse_id or c.warehouse_id or default_wh
+        if wid is None:
+            svc.fail("Chưa có kho nào trong workspace để ghi nhận kiện.")
+        before = len(received)
+        for p in pending:
+            p = db.get(ReturnParcel, p.id, populate_existing=True) if p is not None else None
+            if p is not None and carrier_id and p.carrier_id and p.carrier_id != carrier_id:
+                raise HTTPException(409, "Hãng bàn giao không khớp nguồn của vận đơn; cần quản lý xác minh trước.")
+            at = svc.now()
+            if p is not None:
+                p.received_at, p.received_by = at, ctx.user.id
+            if c.warehouse_id is None:
+                c.warehouse_id = wid
+            key = p.tracking_code if p is not None else ""
+            if key and key in ledger:
+                receipt = ledger[key]
+                if "dùng chung" not in receipt.note:
+                    receipt.note = f"{receipt.note} · dùng chung cho {len(waiting)} hồ sơ".strip(" ·")
+            else:
+                receipt, existed = record_receipt(
+                    db, ctx, warehouse_id=wid, code=key, order="" if key else c.order_number, shop="" if key else c.shop, case=c, parcel=p,
+                    courier=courier, note=note, carrier_id=carrier_id, session=session, shift_name=shift_name, at=at)
+                if key:
+                    ledger[key] = receipt
+                if existed and p is not None:  # an earlier unresolved receipt keeps its receiver and time
+                    p.received_at, p.received_by = receipt.received_at, receipt.recorded_by
+            received.append({"case_id": str(c.id), "case_number": c.number, "parcel_id": str(p.id) if p else None, "tracking_code": key,
+                             "receipt_id": str(receipt.id), "at": svc.iso(receipt.received_at), "_case": c, "_receipt": receipt, "_parcel": p})
+        if len(received) > before:
+            apply_receipt_quantities(db, c)
+            svc.bump(c)
+            svc.refresh(db, c)
+    names = svc.user_names(db, [ctx.user.id])
+    outcome = "received" if received else "duplicate"
+    if received:
+        head = received[0]
+        first_case, first_parcel, first_receipt = head["_case"], head["_parcel"], head["_receipt"]
+    else:  # everything the code identifies was received before: say when and by whom, change nothing
+        first_case = plan[0][0]
+        first_parcel = next((p for _, _, _, done in plan for p in done if p is not None), None)
+        first_receipt = db.scalar(select(ReturnReceipt).where(ReturnReceipt.case_id == first_case.id, ReturnReceipt.active)
+                                  .order_by(ReturnReceipt.received_at).limit(1))
+    when = (first_receipt.received_at if first_receipt else first_parcel.received_at if first_parcel is not None else first_case.received_at)
+    if first_parcel is not None and first_parcel.received_at:
+        when = first_parcel.received_at
     response = {
-        "outcome": outcome, "message": OUTCOME_MESSAGE[outcome], "code": code, "case_id": str(case.id) if case else
-        (str(receipt.case_id) if receipt.case_id else None), "parcel_id": str(parcel.id) if parcel else None,
-        "receipt_id": str(receipt.id), "match_state": receipt.match_state, "at": svc.iso(receipt.received_at),
-        "employee": receipt.employee_source or names.get(receipt.recorded_by, ""), "carrier_name": receipt.carrier_name,
-        "candidates": [_candidate(p, c) for p, c in rows] if outcome == "ambiguous" else [],
-        "case_number": case.number if case else None,
-        "items": [{"product_code": i.product_code, "variation": i.variation, "qty": i.qty_expected} for i in case.items if i.active] if case else [],
+        "outcome": outcome, "requires_confirmation": False, "message": OUTCOME_MESSAGE[outcome], "code": code,
+        "case_id": str(first_case.id), "parcel_id": str(first_parcel.id) if first_parcel is not None else None,
+        "receipt_id": str(first_receipt.id) if first_receipt else None, "match_state": first_receipt.match_state if first_receipt else None,
+        "at": svc.iso(when), "carrier_name": first_receipt.carrier_name if first_receipt else "", "candidates": [],
+        "employee": (first_receipt.employee_source or names.get(first_receipt.recorded_by, "")) if first_receipt else names.get(ctx.user.id, ""),
+        "case_number": first_case.number, "received_count": len(received),
+        "cases": [{"case_id": str(c.id), "case_number": c.number, "matched_by": by, "received": any(r["case_id"] == str(c.id) for r in received)}
+                  for c, by, _, _ in plan],
+        "received": [{k: v for k, v in r.items() if not k.startswith("_")} for r in received], "skipped": skipped,
+        "items": [{"product_code": i.product_code, "variation": i.variation, "qty": i.qty_expected} for i in first_case.items if i.active],
     }
-    event = svc.log(db, ctx, case, outcome, f"{OUTCOME_MESSAGE[outcome]} ({code}).", {"payload": payload, "response": response},
-                    receipt_id=receipt.id, parcel_id=parcel.id if parcel else None, request_id=request_id, code=code,
-                    audit_it=outcome == "received")
+    events: list[ReturnEvent] = []
+    if received:
+        for n, r in enumerate(received):
+            events.append(svc.log(db, ctx, r["_case"], "received", f"{OUTCOME_MESSAGE['received']} ({code}).", {"batch": batch},
+                                  receipt_id=r["_receipt"].id, parcel_id=r["_parcel"].id if r["_parcel"] is not None else None,
+                                  request_id=request_id if n == 0 else "", code=code))
+    else:
+        events.append(svc.log(db, ctx, first_case, "duplicate", f"{OUTCOME_MESSAGE['duplicate']} ({code}).", {"batch": batch},
+                              receipt_id=first_receipt.id if first_receipt else None, parcel_id=first_parcel.id if first_parcel is not None else None,
+                              request_id=request_id, code=code, audit_it=False))
+    db.flush()
+    response["event_ids"] = [e.id for e in events]
+    events[0].data = {"batch": batch, "payload": payload, "response": response}
     db.commit()
-    return {**response, "event_id": event.id, "replayed": False}
+    return {**response, "event_id": events[0].id, "replayed": False}
 
 
 def undo(db: Session, ctx: Ctx, event_id: int, reason: str) -> dict:
@@ -324,24 +461,34 @@ def undo(db: Session, ctx: Ctx, event_id: int, reason: str) -> dict:
     if svc.is_staff(ctx) and (event.user_id != ctx.user.id or svc.now() - event.at > timedelta(minutes=UNDO_MINUTES)):
         raise HTTPException(403, f"Nhân viên chỉ hoàn tác lượt của mình trong {UNDO_MINUTES} phút.")
     c = svc.get_case(db, ctx, event.case_id, lock=True)
-    if db.scalar(select(ReturnEvent.id).where(ReturnEvent.case_id == c.id, ReturnEvent.id > event.id,
-                                              ReturnEvent.action.not_in(PASSIVE_ACTIONS)).limit(1)):
+    batch = (event.data or {}).get("batch")
+    later = db.scalars(select(ReturnEvent).where(ReturnEvent.case_id == c.id, ReturnEvent.id > event.id,
+                                                 ReturnEvent.action.not_in(PASSIVE_ACTIONS)))
+    if any(not (batch and (e.data or {}).get("batch") == batch) for e in later):  # parcels received by the same scan do not block each other
         raise HTTPException(409, "Đã có kiểm nhận / cập nhật sau lượt này; không hoàn tác để tránh mất lịch sử.")
     parcel = db.get(ReturnParcel, event.parcel_id) if event.parcel_id else None
-    if parcel is None or parcel.received_at is None:
+    if parcel is not None and parcel.received_at is None:
         raise HTTPException(409, "Lượt nhận này đã được hoàn tác.")
-    for r in db.scalars(select(ReturnReceipt).where(ReturnReceipt.parcel_id == parcel.id, ReturnReceipt.active).with_for_update()):
+    if parcel is None:  # an order-level receipt (the case has no parcel)
+        receipt = db.get(ReturnReceipt, event.receipt_id, with_for_update=True) if event.receipt_id else None
+        if receipt is None or not receipt.active or receipt.case_id != c.id:
+            raise HTTPException(409, "Lượt nhận này đã được hoàn tác.")
+        rows = [receipt]
+    else:
+        rows = list(db.scalars(select(ReturnReceipt).where(ReturnReceipt.parcel_id == parcel.id, ReturnReceipt.active).with_for_update()))
+    for r in rows:
         independent = any(e.data.get("source") == "warehouse_file" or e.data.get("session_id")
                           for e in db.scalars(select(ReturnEvent).where(ReturnEvent.receipt_id == r.id, ReturnEvent.action == "duplicate_receipt")))
         if r.source == "warehouse_file" or independent:
             raise HTTPException(409, "Có bằng chứng nhận độc lập (file kho hoặc phiên bàn giao); không hoàn tác lượt quét.")
         r.active, r.parcel_id, r.match_state, r.version = False, None, "unmatched", r.version + 1
-    parcel.received_at, parcel.received_by = None, None
+    if parcel is not None:
+        parcel.received_at, parcel.received_by = None, None
     db.flush()
     apply_receipt_quantities(db, c)
     svc.bump(c)
     svc.log(db, ctx, c, "undo_receive", f"Hoàn tác lượt nhận: {reason.strip()}", {"event_id": event_id, "reason": reason.strip()},
-            parcel_id=parcel.id, code=event.code)
+            parcel_id=parcel.id if parcel is not None else None, code=event.code)
     svc.refresh(db, c)
     db.commit()
     return {"ok": True}
@@ -415,7 +562,7 @@ def session_detail(db: Session, ctx: Ctx, s: ReturnSession) -> dict:
 
 
 def open_session(db: Session, ctx: Ctx, warehouse_id: int, carrier_id: uuid.UUID | None, courier: str, note: str) -> ReturnSession:
-    wms_shifts.require_shift(db, ctx, warehouse_id)
+    svc.check_warehouse(db, ctx.workspace_id, warehouse_id)  # no shift is needed: V25 has none
     name = ""
     if carrier_id:
         from .wms import get_carrier

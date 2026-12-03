@@ -49,7 +49,9 @@ def kpis(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> list[dict]:
         return r
 
     return [
-        row("return_rate", "Tỷ lệ hoàn", _p(t["return_rate"]), "pct", "down", "Tạm tính: số lượng hoàn ÷ số lượng bán trong kỳ."),
+        row("return_rate", "Tỷ lệ hoàn", _p(t["return_rate"]), "pct", "down",
+            "Số đơn có yêu cầu hoàn ÷ mẫu số (tổng đơn bán) đã nhập tay cho kỳ này." if t.get("return_rate_basis") == "denominator" else
+            "Tạm tính: số lượng hoàn ÷ số lượng bán trong kỳ (chưa nhập mẫu số)."),
         row("return_open_cases", "Hồ sơ hoàn đang mở", open_cases, "count", "down", "Chưa xử lý xong và có hàng cần theo dõi (hiện tại)."),
         row("return_uninspected", "Hồ sơ đã nhận chưa kiểm xong", uninspected, "count", "down"),
         row("return_avg_days_inspect", "Số ngày TB từ nhận đến kiểm", avg_days, "days", "down"),
@@ -84,9 +86,12 @@ def alerts(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> list[dict]:
         _alert(out, "warning", "returns-unmatched-receipts",
                f"{len(receipts)} kiện đã nhận quá {RECEIPT_WAIT_DAYS} ngày chưa ghép được hồ sơ.", "/returns/reconcile")
     t = rep.overview(db, ws, d_from, d_to)["totals"]
-    if t["return_rate"] is not None and t["return_rate"] > RATE_ALERT and t["units_sold"] >= MIN_UNITS_FOR_RATE_ALERT:
+    by_orders = t.get("return_rate_basis") == "denominator"
+    base = (t.get("denominator_orders") or 0) if by_orders else t["units_sold"]
+    if t["return_rate"] is not None and t["return_rate"] > RATE_ALERT and base >= MIN_UNITS_FOR_RATE_ALERT:
+        what = f"{t['return_orders']}/{t['denominator_orders']} đơn" if by_orders else f"{t['returned_units']}/{t['units_sold']} sản phẩm"
         _alert(out, "danger" if t["return_rate"] > 2 * RATE_ALERT else "warning", "returns-rate-high",
-               f"Tỷ lệ hoàn {t['return_rate'] * 100:.1f}% vượt ngưỡng {RATE_ALERT * 100:.0f}% ({t['returned_units']}/{t['units_sold']} sản phẩm).", "/returns")
+               f"Tỷ lệ hoàn {t['return_rate'] * 100:.1f}% vượt ngưỡng {RATE_ALERT * 100:.0f}% ({what}).", "/returns")
     claimed = select(ReturnClaim.case_id).where(ReturnClaim.workspace_id == ws)
     reasons = svc.reasons_map(db, ws)
     problem = [c for c in db.scalars(select(ReturnCase).where(*_live(ws), ReturnCase.goods_problem, ReturnCase.inspection_status != "pending",
