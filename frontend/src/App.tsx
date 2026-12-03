@@ -188,6 +188,7 @@ function Gate() {
             <Route path="production/workshops" element={<ProductionWorkshops />} />
             <Route path="production/legacy" element={<ProductionLegacy />} />
             <Route path="production/orders" element={<ProductionOrders />} />
+            <Route path="production/orders/new" element={<ProductionOrders startNew />} />
             <Route path="production/receipts" element={<Navigate to="/production/receiving" replace />} />
             <Route path="production/auto" element={<Navigate to="/production/legacy" replace />} />
             <Route path="production/history" element={<ProductionHistory />} />

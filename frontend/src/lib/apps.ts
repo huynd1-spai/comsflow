@@ -63,7 +63,7 @@ export const moduleOfPath = (pathname: string): ModuleId | '' => moduleById(path
 /** The function (sidebar entry) a path belongs to: exact match first, then the longest non-`end` prefix. */
 export function navItemOf(pathname: string): NavItem | undefined {
   const nav = navOf(moduleOfPath(pathname))
-  return nav.find((n) => n.to === pathname) ?? nav.filter((n) => !n.end && pathname.startsWith(`${n.to}/`)).sort((a, b) => b.to.length - a.to.length)[0]
+  return nav.find((n) => n.to === pathname || n.also?.includes(pathname)) ?? nav.filter((n) => !n.end && pathname.startsWith(`${n.to}/`)).sort((a, b) => b.to.length - a.to.length)[0]
 }
 
 /**
@@ -81,14 +81,7 @@ export const RELATED: Record<string, string[]> = {
   '/returns/import': ['/orders/list'],
   '/returns/inspection': ['/production/stock'],
   '/returns/reconcile': ['/orders/list', '/wms/shipments'],
-  '/production/forecast': ['/master/products'],
-  '/production/orders': ['/master/partners'],
-  '/production/history': ['/finance/costs'],
-  '/production/analysis': ['/orders'],
-  '/production/products': ['/master/products'],
-  '/production/workshops': ['/master/partners'],
-  '/production/permissions': ['/master/accounts'],
-  '/production/stock': ['/master/warehouses'],
+  // Production keeps a minimal sidebar: its own functions only. Links out of the other modules into Production stay below.
   '/marketing/kocs': ['/master/partners'],
   '/marketing/agencies': ['/master/partners'],
   '/marketing/samples': ['/orders/sales', '/wms/shipments'],

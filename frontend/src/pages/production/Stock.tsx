@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { ReadOnlyNotice, today, toInt, useCanWrite, useLookups } from '../../components/production-parts'
 import { REASON_LABEL, fmtDateTime, type StockLevel, type StockMovement } from '../../components/production-model'
 import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td, Toast } from '../../components/ui'
+import { StockInSettingCard } from '../../components/production-stock-in-setting'
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
@@ -50,8 +51,10 @@ export default function ProductionStock() {
       <div className="space-y-6">
         <ReadOnlyNotice />
         <Toast message={flash} />
-        <Notice tone="info">Nhận hàng theo lệnh sản xuất không ghi vào sổ này (theo quy trình đội đang dùng). Tồn dùng để dự kiến sản xuất là tồn khai báo theo mã · màu · size ở trang Dự kiến sản xuất. Cần nhập kho vào sổ thì dùng "Điều chỉnh tồn" (loại "Nhập kho tay").</Notice>
+        <Notice tone="info">Nhận hàng theo lệnh sản xuất không ghi vào sổ này. Hàng chỉ vào sổ khi duyệt QC và đã bật thiết lập “Nhập kho khi duyệt QC” bên dưới. Tồn dùng để dự kiến sản xuất là tồn khai báo theo mã · màu · size ở trang Dự kiến sản xuất. Cần nhập kho vào sổ thì dùng "Điều chỉnh tồn" (loại "Nhập kho tay").</Notice>
         <Notice tone="warning">Tồn kho chỉ giảm theo doanh số khi bạn bấm "Đồng bộ xuất bán từ đơn hàng". Đơn TikTok/Shopee lấy từ file đã nhập (chưa có kết nối API), nên chưa nhập file thì chưa trừ tồn. Số âm nghĩa là đã bán nhiều hơn tồn ghi sổ.</Notice>
+
+        <StockInSettingCard />
 
         <Card title="Tồn hiện tại" padded={false}>
           <div className="flex flex-wrap items-end gap-3 p-4 pb-2">

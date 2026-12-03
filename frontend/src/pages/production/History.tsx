@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { OrderList } from '../../components/production-order-list'
+import { OrdersViews } from '../../components/production-orders-nav'
 import { ReceivingReport } from '../../components/production-receiving-report'
 import { REVISION_LABEL, fmtDateTime, type Activity, type Order, type Receipt } from '../../components/production-model'
 import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Spinner, Table, Td, Copyable } from '../../components/ui'
@@ -28,6 +29,7 @@ export default function ProductionHistory() {
     <>
       <PageHeader title="Lịch sử & giao nhận" subtitle={`Tiến độ mọi lệnh; đợt giao và nhật ký trong kỳ ${fmtDate(from)} – ${fmtDate(to)} (đổi kỳ ở thanh trên cùng).`} />
       <div className="space-y-6">
+        <OrdersViews current="history" />
         <ErrorBox error={orders.error} onRetry={() => orders.refetch()} />
         {orders.isLoading && <Spinner />}
         {orders.data && <OrderList orders={orders.data} mode="history" openId={openId} onOpen={setOpen} />}

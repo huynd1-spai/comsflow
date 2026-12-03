@@ -1,5 +1,6 @@
 // Read-only reports: quantities still pending per code x colour x size, and the share of products on order.
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { ShareChart } from './production-share-chart'
 import { Fragment, useState } from 'react'
 import { get } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
@@ -75,7 +76,7 @@ export function PendingPanel({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 interface ShareSource { id: string; code: string; supplier: string; delivery: string | null; placed: number; received: number; pending: number; share_in_order: number; overdue: boolean }
-interface ShareProduct { sku: string; placed: number; received: number; pending: number; share: number; order_count: number; supplier_count: number; overdue_orders: number; colors: { color: string; quantities: Record<string, number>; total: number }[]; sources: ShareSource[] }
+export interface ShareProduct { sku: string; placed: number; received: number; pending: number; share: number; order_count: number; supplier_count: number; overdue_orders: number; colors: { color: string; quantities: Record<string, number>; total: number }[]; sources: ShareSource[] }
 interface Share {
   basis: 'pending' | 'placed'; totals: { placed: number; received: number; pending: number; products: number; orders: number; overdue_orders: number }
   products: ShareProduct[]; options: { suppliers: string[]; skus: string[]; orders: { id: string; code: string }[] }
@@ -84,13 +85,18 @@ interface Share {
 export function ShareReport({ onOpen }: { onOpen: (id: string) => void }) {
   const [f, setF] = useKept('ShareReport.f', { date_from: '', date_to: '', order_id: '', supplier: '', sku: '', scope: 'pending', basis: 'pending', include_drafts: false, include_paused: false })
   const [open, setOpen] = useState<string | null>(null)
+  const [view, setView] = useKept<'list' | 'chart'>('ShareReport.view', 'list')
   const query = { ...f, include_drafts: f.include_drafts ? true : undefined, include_paused: f.include_paused ? true : undefined }
   const q = useQuery({ queryKey: ['production', 'share', f], queryFn: () => get<Share>('/production/reports/share', query), placeholderData: keepPreviousData })
   const d = q.data
   const basisLabel = f.basis === 'pending' ? 'Còn chờ' : 'Đã đặt'
   return (
     <div className="space-y-4">
-      <Card title="Báo cáo tỷ trọng sản phẩm gối" actions={<ExportButtons kind="production-report" query={query} />}>
+      <Card title="Tỷ trọng mã chờ sản xuất" description="Cùng một số liệu, hai cách xem: danh sách và biểu đồ tương tác."
+        actions={<><div className="flex rounded-lg bg-muted p-1" role="group" aria-label="Cách hiển thị">
+          {([['list', 'Danh sách'], ['chart', 'Biểu đồ']] as const).map(([k, text]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}
+            className={`min-h-8 rounded-md px-3 text-[13px] font-medium transition ${view === k ? 'bg-white text-brand-700 shadow-sm' : 'text-ink-700 hover:text-ink-900'}`}>{text}</button>)}
+        </div><ExportButtons kind="production-report" query={query} /></>}>
         <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <Field label="Lập lệnh từ ngày"><input type="date" value={f.date_from} onChange={(e) => setF({ ...f, date_from: e.target.value })} /></Field>
           <Field label="Đến ngày"><input type="date" value={f.date_to} onChange={(e) => setF({ ...f, date_to: e.target.value })} /></Field>
@@ -114,7 +120,9 @@ export function ShareReport({ onOpen }: { onOpen: (id: string) => void }) {
             <Stat label="Đã đặt" value={fmtNum(d.totals.placed)} /><Stat label="Đã nhận" value={fmtNum(d.totals.received)} />
             <Stat label="Còn chờ" value={fmtNum(d.totals.pending)} /><Stat label="Lệnh quá hạn" value={d.totals.overdue_orders} tone={d.totals.overdue_orders ? 'bad' : 'neutral'} />
           </section>
-          {d.products.length === 0 ? <Empty>Không có dữ liệu theo bộ lọc.</Empty> : (
+          {d.products.length === 0 ? <Empty>Không có dữ liệu theo bộ lọc.</Empty> : view === 'chart' ? (
+            <ShareChart products={d.products} basis={d.basis} picked={open} onPick={setOpen} onOpenOrder={onOpen} />
+          ) : (
             <>
               <Card title={`Top mã theo ${basisLabel.toLowerCase()}`}><Bars rows={d.products.slice(0, 10).map((p) => ({ key: p.sku, label: p.sku, value: p[d.basis], share: p.share }))} onPick={(k) => setOpen(open === k ? null : k)} picked={open ?? ''} /></Card>
               <Card padded={false}>

@@ -73,13 +73,16 @@ export interface BatchSummary {
   size: string; supplier: string; version: number; checked: number; accept: number | null; rework: number | null; reject: number | null
   created_by: string; submitted_by: string; approved_by: string; approved_at: string | null
 }
-export const BATCH_STATE: Record<string, { label: string; tone: Tone }> = { draft: { label: 'Nháp', tone: 'gray' }, submitted: { label: 'Chờ duyệt', tone: 'brand' }, approved: { label: 'Đã duyệt', tone: 'green' } }
+export const BATCH_STATE: Record<string, { label: string; tone: Tone }> = { draft: { label: 'Đang kiểm', tone: 'gray' }, submitted: { label: 'Chờ duyệt kết quả', tone: 'brand' }, approved: { label: 'Đã duyệt', tone: 'green' } }
 export interface BatchDetail extends BatchSummary {
   content: QcContent & { source_ids: string[] }; sources: Source[]; available: Record<string, number>
   standard: { label: string; hash: string; snapshot: Snapshot; files: FileInfo[] }
   files: FileInfo[]; file_kinds: Record<string, string>; missing: string[]; cases: { id: string; code: string; qty: number; origin: string }[]
   dispositions: (Disposition & { source_id: string })[]; history: EventRow[]
+  result?: { stock?: StockPosting } | null
 }
+/** What approving a QC batch did to the shared stock ledger (setting "Nhập kho khi duyệt QC"). */
+export interface StockPosting { posted: boolean; qty: number; warehouse_id: number | null; warehouse_name: string; movements: number; reason: string }
 export interface Criteria { version: number; severities: string[]; defect_codes: { code: string; name: string; active: boolean }[] }
 
 export const CASE_STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -97,7 +100,9 @@ export interface CaseList { items: CaseRow[]; open_units: number; options: Recor
 export interface CaseDetail extends CaseRow {
   defect_names: string[]; source: Source; qc_batch: BatchDetail; reinspections: BatchSummary[]; files: FileInfo[]; file_kinds: Record<string, string>
   plans: Record<string, string>; bucket_labels: Record<string, string>; children: { id: string; code: string; initial: number; open: number }[]
-  actions: { id: number; action: string; qty: number; moves: [string, string, number][]; reason: string; document_ref: string; date: string; due_date: string | null; actor: string; at: string; file_ids: string[] }[]
+  actions: { id: number; action: string; qty: number; moves: [string, string, number][]; reason: string; document_ref: string; date: string; due_date: string | null; actor: string; at: string; file_ids: string[]; executor?: { id: string; name: string } | null }[]
+  /** Active suppliers that may carry out send-repair / return / scrap. */
+  executors: { id: string; name: string }[]
 }
 export const ACTION_LABEL: Record<string, string> = {
   propose_plan: 'Đề xuất phương án', approve_plan: 'Duyệt phương án', assign: 'Phân công / vị trí', send_repair: 'Gửi sửa', rework_return: 'Nhận lại hàng sửa',

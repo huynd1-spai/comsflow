@@ -37,7 +37,7 @@ export default function ProductionQc() {
 
   return (
     <>
-      <PageHeader title="QC hàng về" subtitle="Kiểm theo đúng phiên bản mẫu chốt của từng nguồn hàng. Chỉ lượng đạt đã duyệt mới tính là đạt." />
+      <PageHeader title="Kiểm soát chất lượng" subtitle="Hàng đã nhận chờ kiểm theo đúng mẫu chốt của từng nguồn. Chỉ số lượng đạt đã được duyệt mới tính là hàng đạt." />
       <div className="space-y-6">
         <Tabs value={tab} onChange={(t) => { setPicked([]); setParams({ tab: t }, { replace: true }) }}
           tabs={[['pending', `Chờ QC (${fmtNum(units.pending ?? 0)})`], ['blocked', `Treo, chưa có chuẩn (${fmtNum(units.blocked ?? 0)})`], ['legacy', `Hàng cũ chưa đánh giá (${fmtNum(units.legacy ?? 0)})`], ['done', 'Nguồn đã kiểm'], ['lots', 'Lô QC']]} />

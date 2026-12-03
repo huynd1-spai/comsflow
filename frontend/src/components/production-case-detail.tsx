@@ -12,17 +12,18 @@ import { Files, PickFiles, filesForm, sendForm, useCapabilities, useKeyedPost, u
 import { ACTION_LABEL, BATCH_STATE, CASE_STATUS, type BatchDetail, type CaseDetail } from './production-quality-model'
 import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner } from './ui'
 
-type Need = 'qty' | 'plan' | 'location' | 'due' | 'document' | 'reason' | 'files' | 'assignee' | 'bucket'
+type Need = 'qty' | 'plan' | 'location' | 'due' | 'document' | 'reason' | 'files' | 'assignee' | 'bucket' | 'executor'
+const EXECUTOR_LABEL: Record<string, string> = { send_repair: 'Xưởng nhận sửa', return_goods: 'Xưởng nhận hàng trả', scrap: 'Đơn vị thực hiện loại bỏ' }
 interface Spec { caps: string[]; fields: Need[]; when: (c: CaseDetail) => boolean; hint: string }
 const waiting = (c: CaseDetail) => c.replacement_approved - c.replacement_delivered
 const SPECS: Record<string, Spec> = {
   propose_plan: { caps: ['qc_record', 'defect_handle', 'order_edit'], fields: ['plan', 'reason'], when: (c) => c.status !== 'CLOSED' && c.open > 0, hint: 'Chỉ là đề xuất, chưa đổi gì.' },
   approve_plan: { caps: ['defect_approve'], fields: ['plan', 'location', 'assignee', 'due', 'reason'], when: (c) => c.status !== 'CLOSED' && c.open > 0, hint: 'Duyệt phương án. Chọn "Sửa" cho hàng đang loại chờ quyết định sẽ chuyển chúng sang chờ sửa.' },
   assign: { caps: ['defect_handle', 'defect_approve'], fields: ['location', 'assignee', 'due'], when: (c) => c.status !== 'CLOSED', hint: 'Cập nhật vị trí hàng, người xử lý, hạn.' },
-  send_repair: { caps: ['defect_handle'], fields: ['qty', 'location', 'due', 'document'], when: (c) => c.plan === 'REPAIR' && c.held > 0, hint: 'Chuyển hàng chờ sửa tại kho sang xưởng.' },
+  send_repair: { caps: ['defect_handle'], fields: ['qty', 'executor', 'location', 'due', 'document'], when: (c) => c.plan === 'REPAIR' && c.held > 0, hint: 'Chuyển hàng chờ sửa tại kho sang xưởng.' },
   rework_return: { caps: ['defect_handle'], fields: ['qty', 'document'], when: (c) => c.workshop > 0, hint: 'Chính các sản phẩm đã gửi sửa quay về: KHÔNG tăng số nhận mới; chuyển sang chờ tái QC.' },
-  return_goods: { caps: ['defect_handle'], fields: ['qty', 'document', 'reason'], when: (c) => c.plan === 'RETURN' && c.held + c.rejected_pending > 0, hint: 'Hoàn trả hẳn cho xưởng.' },
-  scrap: { caps: ['defect_approve'], fields: ['qty', 'reason', 'files'], when: (c) => c.plan === 'SCRAP' && c.held + c.rejected_pending > 0, hint: 'Loại bỏ, bắt buộc có biên bản / ảnh.' },
+  return_goods: { caps: ['defect_handle'], fields: ['qty', 'executor', 'document', 'reason'], when: (c) => c.plan === 'RETURN' && c.held + c.rejected_pending > 0, hint: 'Hoàn trả hẳn cho xưởng.' },
+  scrap: { caps: ['defect_approve'], fields: ['qty', 'executor', 'reason', 'files'], when: (c) => c.plan === 'SCRAP' && c.held + c.rejected_pending > 0, hint: 'Loại bỏ, bắt buộc có biên bản / ảnh.' },
   accept_loss: { caps: ['defect_approve'], fields: ['qty', 'reason', 'files'], when: (c) => !!c.plan && c.workshop > 0, hint: 'Duyệt chấp nhận mất / thiếu phần còn ở xưởng.' },
   split: { caps: ['defect_approve'], fields: ['qty', 'bucket', 'reason'], when: (c) => c.status !== 'CLOSED' && c.held + c.rejected_pending > 0 && c.open > 1, hint: 'Tách một phần sang case con khi đổi phương án; tổng lượng giữ nguyên.' },
   approve_replacement: { caps: ['defect_approve'], fields: ['qty', 'due', 'reason'], when: (c) => c.status !== 'CLOSED' && c.rejected + c.rejected_pending - c.replacement_approved > 0, hint: 'Cho phép xưởng giao hàng MỚI thay cho hàng loại / hoàn trả.' },
@@ -81,7 +82,7 @@ export function CaseDetailModal({ id, onClose }: { id: string; onClose: () => vo
           <section>
             <h4 className="mb-1 font-semibold">Lịch sử xử lý (chỉ ghi thêm)</h4>
             {!c.actions.length ? <p className="text-ink-500">Chưa có thao tác.</p> : (
-              <ol className="space-y-1">{c.actions.map((a) => <li key={a.id} className="rounded-lg border border-ink-100 px-3 py-1.5"><b>{ACTION_LABEL[a.action] ?? a.action}</b>{a.qty > 0 && ` · ${fmtNum(a.qty)} sp`} <span className="text-ink-500">· {fmtDate(a.date)} · {a.actor}{a.document_ref && ` · phiếu ${a.document_ref}`}{a.reason && ` · ${a.reason}`}</span>{a.moves.length > 0 && <div className="text-xs text-ink-500">{a.moves.map(([from, to, n]) => `${c.bucket_labels[from]} → ${c.bucket_labels[to]}: ${n}`).join(' · ')}</div>}</li>)}</ol>
+              <ol className="space-y-1">{c.actions.map((a) => <li key={a.id} className="rounded-lg border border-ink-100 px-3 py-1.5"><b>{ACTION_LABEL[a.action] ?? a.action}</b>{a.qty > 0 && ` · ${fmtNum(a.qty)} sp`} <span className="text-ink-500">· {fmtDate(a.date)} · {a.actor}{a.executor && ` · đơn vị thực hiện: ${a.executor.name}`}{a.document_ref && ` · phiếu ${a.document_ref}`}{a.reason && ` · ${a.reason}`}</span>{a.moves.length > 0 && <div className="text-xs text-ink-500">{a.moves.map(([from, to, n]) => `${c.bucket_labels[from]} → ${c.bucket_labels[to]}: ${n}`).join(' · ')}</div>}</li>)}</ol>
             )}
           </section>
         </div>
@@ -96,7 +97,7 @@ function ActionForm({ data, onRefusal }: { data: CaseDetail; onRefusal: (e: unkn
   const keyed = useKeyedPost()
   const allowed = Object.keys(SPECS).filter((k) => SPECS[k].caps.some(can) && SPECS[k].when(data))
   const [action, setAction] = useState('')
-  const [f, setF] = useState({ qty: '', plan: data.plan || 'REPAIR', location: data.location, due_date: data.due_date ?? '', document_ref: '', reason: '', assignee: data.assignee, bucket: data.held ? 'held' : 'rejected_pending', file_ids: [] as string[] })
+  const [f, setF] = useState({ qty: '', plan: data.plan || 'REPAIR', location: data.location, due_date: data.due_date ?? '', document_ref: '', reason: '', assignee: data.assignee, bucket: data.held ? 'held' : 'rejected_pending', file_ids: [] as string[], executor_id: data.executors.find((x) => x.name.trim().toLowerCase() === data.supplier.trim().toLowerCase())?.id ?? '' })
   const spec = SPECS[action]
   const run = useMutation({ meta: { success: 'Đã ghi nhận bước xử lý hàng lỗi.' },
     mutationFn: () => {
@@ -104,7 +105,7 @@ function ActionForm({ data, onRefusal }: { data: CaseDetail; onRefusal: (e: unkn
       return keyed(`/production/defect-cases/${data.id}/actions`, {
         action, version: data.version, ...(has('qty') ? { qty: Number(f.qty) || 0 } : {}), ...(has('plan') ? { plan: f.plan } : {}), ...(has('location') ? { location: f.location } : {}),
         ...(has('due') && f.due_date ? { due_date: f.due_date } : {}), ...(has('document') ? { document_ref: f.document_ref } : {}), ...(has('reason') ? { reason: f.reason } : {}),
-        ...(has('assignee') ? { assignee: f.assignee } : {}), ...(has('bucket') ? { bucket: f.bucket } : {}), ...(has('files') ? { file_ids: f.file_ids } : {}),
+        ...(has('assignee') ? { assignee: f.assignee } : {}), ...(has('bucket') ? { bucket: f.bucket } : {}), ...(has('files') ? { file_ids: f.file_ids } : {}), ...(has('executor') && f.executor_id ? { executor_id: f.executor_id } : {}),
       })
     },
     onMutate: () => onRefusal(null),
@@ -120,6 +121,7 @@ function ActionForm({ data, onRefusal }: { data: CaseDetail; onRefusal: (e: unkn
         <p className="text-xs text-ink-500">{spec.hint}</p>
         <div className="grid gap-2 sm:grid-cols-3">
           {need('plan') && <Field label="Phương án"><select value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>{Object.entries(data.plans).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>}
+          {need('executor') && <Field label={EXECUTOR_LABEL[action] ?? 'Đơn vị thực hiện'} hint={data.executors.length ? 'Nhà cung cấp / xưởng trong Master Data. Có thể để trống.' : 'Chưa có nhà cung cấp đang hoạt động trong Master Data.'}><select value={f.executor_id} onChange={(e) => setF({ ...f, executor_id: e.target.value })}><option value="">Chưa chọn</option>{data.executors.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>}
           {need('qty') && <Field label="Số lượng"><input className="num text-right" inputMode="numeric" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>}
           {need('bucket') && <Field label="Tách từ"><select value={f.bucket} onChange={(e) => setF({ ...f, bucket: e.target.value })}><option value="held">Chờ xử lý tại kho</option><option value="rejected_pending">Loại chờ quyết định</option></select></Field>}
           {need('location') && <Field label="Nơi sửa / vị trí hàng"><input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></Field>}

@@ -16,9 +16,11 @@ from ..engines import production as eng
 from ..engines import production_qc as rules
 from ..models_production_quality import (Acceptance, DefectAction, DefectCase, ProductionFile, QcBatch, QcDisposition,
                                          QcMeasurement, QcSource)
+from . import inventory
 from . import production as svc
 from . import production_base as base
 from . import production_ledger as ledgers
+from . import production_settings as settings
 from .production import bad, conflict, user_name
 
 CRITERIA_KEY = "production.qc_criteria"
@@ -287,7 +289,8 @@ def approve(db: Session, ctx: Ctx, batch_id: uuid.UUID, version: int, note: str)
         conflict("Số liệu nguồn đã thay đổi hoặc lô chưa hợp lệ: " + " ".join(errors[:5]))
     info = {str(s["id"]): s for s in sources}
     units = {"checked": summary["checked"], "accept": summary["accept"], "rework": summary["rework"], "reject": summary["reject"]}
-    cases, moves = [], []
+    cases, moves, accepted_by_source = [], [], []
+    stock_in = settings.usable_stock_in(db, ws)
     for line in b.content["lines"]:
         source = info[line["source_id"]]
         accepted = 0
@@ -309,6 +312,8 @@ def approve(db: Session, ctx: Ctx, batch_id: uuid.UUID, version: int, note: str)
         if accepted:
             db.add(Acceptance(workspace_id=ws, batch_id=b.id, source_id=source["id"], order_id=source["order_id"],
                               line_id=source["line_id"], qty=accepted, round=b.round))
+            accepted_by_source.append((source, accepted))
+    stock = _post_stock(db, ctx, b, stock_in, accepted_by_source)
     for x in summary["measurements"]:
         db.add(QcMeasurement(workspace_id=ws, batch_id=b.id, sample_no=x["sample_no"], code=x["code"], size=x["size"], value=x["value"],
                              unit=x["unit"], lower=x["lower"], upper=x["upper"], passed=x["passed"], override=x["override"]))
@@ -321,12 +326,30 @@ def approve(db: Session, ctx: Ctx, batch_id: uuid.UUID, version: int, note: str)
     b.result = base.jsonable({**units, "measurements": summary["measurements"], "failing_samples": summary["failing_samples"],
                               "failed_items": summary["failed_items"], "overrides": summary["overrides"],
                               "standard": {"label": standard["label"], "hash": standard["hash"], "snapshot": standard["snapshot"]},
-                              "self_approved": self_approved, "note": note})
+                              "self_approved": self_approved, "note": note, "stock": stock})
     db.flush()
     base.record(db, ctx, "qc", b.id, "approve", note, {**units, "self_approved": self_approved, "overrides": summary["overrides"],
-                                                       "cases": [c.code for c in cases]})
-    return {"id": str(b.id), "code": b.code, "state": "approved", **units, "self_approved": self_approved,
+                                                       "cases": [c.code for c in cases], "stock": stock})
+    return {"id": str(b.id), "code": b.code, "state": "approved", **units, "self_approved": self_approved, "stock": stock,
             "cases": [{"id": str(c.id), "code": c.code, "qty": c.qty, "origin": c.origin} for c in cases]}
+
+
+def _post_stock(db: Session, ctx: Ctx, batch: QcBatch, setting: dict | None, accepted: list[tuple[dict, int]]) -> dict:
+    """Accepted units go into the shared stock ledger, one movement per source, inside the approving transaction. Only
+    "accept" counts: rework and reject never reach stock here. ``ref_key`` makes every posting idempotent."""
+    if setting is None:
+        return {"posted": False, "qty": 0, "warehouse_id": None, "warehouse_name": "", "movements": 0, "reason": "disabled"}
+    n = qty = 0
+    for source, units in accepted:
+        ref = source["receipt_number"] or source["order_code"] or str(source["id"])[:8]
+        mv = inventory.add_movement(db, ctx.workspace_id, source["sku"], units, "production_in", warehouse_id=setting["warehouse_id"],
+                                    variation=f"{source['color']} / {source['size']}", ref_type="production_qc", ref_id=str(batch.id),
+                                    ref_key=f"prd-qc:{batch.id}:{source['id']}", user_id=ctx.user.id,
+                                    note=f"QC {batch.code} · nguồn {ref}")
+        n += mv is not None
+        qty += units
+    return {"posted": n > 0, "qty": qty, "warehouse_id": setting["warehouse_id"], "warehouse_name": setting["warehouse_name"],
+            "movements": n, "reason": ""}
 
 
 def _open_case(db: Session, ctx: Ctx, batch: QcBatch, source: dict, row: QcDisposition) -> DefectCase:

@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { CaseDetailModal } from '../../components/production-case-detail'
+import { HandoverCard } from '../../components/production-defect-handover'
 import { ExportButtons } from '../../components/production-parts'
 import { CASE_STATUS, type CaseList, type Criteria } from '../../components/production-quality-model'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td, Copyable } from '../../components/ui'
@@ -70,6 +71,7 @@ export default function ProductionDefects() {
             )}
           </Card>
         )}
+        <HandoverCard suppliers={d?.options.supplier ?? []} />
         <Notice tone="info">Một sản phẩm có nhiều lỗi vẫn là một sản phẩm. MVP không tự tạo bút toán bồi thường tài chính.</Notice>
       </div>
       {caseId && <CaseDetailModal key={caseId} id={caseId} onClose={() => set({ case: '' })} />}

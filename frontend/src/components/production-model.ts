@@ -99,7 +99,7 @@ export interface IncomingRow {
   variant_id: number | null; order_id: string | null; remember: boolean; mode: 'manual' | 'auto' | 'unmatched'; excess_order_id: string | null
   split_by_standard?: boolean
 }
-export interface IncomingForm { date: string; note: string; supplier: string; include_drafts: boolean; include_paused: boolean; rows: IncomingRow[] }
+export interface IncomingForm { date: string; note: string; supplier: string; include_drafts: boolean; include_paused: boolean; rows: IncomingRow[]; slip_no?: string; inspectors?: string[]; checked_at?: string | null }
 export interface Allocation {
   row_id: string; order_id: string; code: string; supplier: string; sku: string; color: string; size: string; qty: number
   pending_before: number; pending_after: number; excess: number; standard?: string; standard_label?: string

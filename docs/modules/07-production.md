@@ -23,12 +23,12 @@ Trang mở đầu phân hệ là **Tổng quan** (`/production`). Người khôn
 |---|---|---|---|
 | — | Tổng quan | `/production` | KPI theo 3 trục ngày, lọc xưởng/mã/màu/size/giai đoạn; mỗi chỉ số mở danh sách nguồn và xuất Excel/CSV cùng bộ lọc; cảnh báo; xếp hạng xưởng; lỗi theo mã; trạng thái mẫu hiển thị riêng |
 | 01 · Sản xuất mẫu | Hồ sơ mẫu | `/production/samples` | Danh sách có tìm kiếm, phân trang; hồ sơ: định danh, thông số, ảnh & tài liệu, nghiệm thu & chốt, thị trường, lịch sử |
-| 02 · Sản xuất | Đơn sản xuất | `/production/orders` | Trình soạn ma trận; chuẩn mẫu từng dòng + **Xác nhận sản xuất**; lịch giao theo đợt; nhận theo lệnh; số QC; **chốt hoàn tất có duyệt** |
-| | Đề xuất gối hàng | `/production/forecast` | Công thức theo SKU, hàng chờ có ETA, cảnh báo hết tồn trước ngày về, lên lệnh nhanh (chỉ điền sẵn) |
-| | Lịch sử & giao nhận · Lệnh đã xóa | `/production/history`, `/deleted` | Đợt giao, nhật ký, báo cáo hàng về; khôi phục |
-| 03 · Chất lượng | Hàng về (cộng dồn) | `/production/receiving` | Xưởng + SKU/số lượng → xem trước FIFO → kiểm tra → xác nhận; ảnh phiếu tùy chọn |
-| | QC hàng về | `/production/qc` | Nguồn chờ QC / treo vì chưa có chuẩn / hàng cũ; tạo lô, đo, checklist, phân loại, bằng chứng, gửi duyệt, duyệt; duyệt chuẩn cho hàng chưa có chuẩn |
-| 04 · Hàng lỗi/hỏng | Danh sách hàng lỗi | `/production/defects` | Lọc theo xưởng, lệnh, mẫu chốt, SKU, lỗi, mức độ, người xử lý, tuổi nợ, quá hạn; xuất file; hồ sơ case và thao tác |
+| 02 · Sản xuất | Lên đơn sản xuất | `/production/orders/new` | Trình soạn ma trận; chuẩn mẫu từng dòng + **Xác nhận sản xuất**; nút **Thêm sản phẩm mới** mở SKU & ảnh rồi quay về đúng đơn đang soạn (bản chép tạm trong trình duyệt, 6 giờ, không phải nháp trên máy chủ) |
+| | Quản lý đơn sản xuất | `/production/orders` (+ `/history`, `/deleted`) | 3 cách xem: **Danh sách** (lọc, lịch giao, nhận theo lệnh, chốt hoàn tất có duyệt) · **Tỷ trọng** (danh sách hoặc biểu đồ tương tác: bấm/rê để xem chi tiết) · **Tiến độ**; Lịch sử & giao nhận và Lệnh đã xóa là hai nhãn của mục này |
+| | Đề xuất lên đơn sản xuất | `/production/forecast` | Công thức theo SKU, hàng chờ có ETA, cảnh báo hết tồn trước ngày về, lên lệnh nhanh (chỉ điền sẵn), thêm SKU mới |
+| 03 · Nhập hàng về | Nhận đơn hàng sản xuất | `/production/receiving` | Nhập đúng mẫu **Phiếu kiểm kê hàng hóa về kho**: nhà cung cấp, phiếu số, ngày nhập, thời gian kiểm, người kiểm; bảng mã × màu × S/M/L/XL; xem trước FIFO → kiểm tra → xác nhận; bảng **đối chiếu thiếu / đủ** (sao chép, CSV, in A4). Đơn vị tính cố định "cái". Chưa đọc ảnh phiếu tự động (OCR chưa làm) |
+| | Kiểm soát chất lượng | `/production/qc` | Nguồn chờ QC / treo vì chưa có chuẩn / hàng cũ; tạo lô, đo, checklist, phân loại, bằng chứng, gửi duyệt, duyệt; duyệt chuẩn cho hàng chưa có chuẩn. Duyệt kèm xác nhận số đạt sẽ nhập kho khi thiết lập đang bật |
+| 04 · Hàng lỗi/hỏng | Danh sách hàng lỗi | `/production/defects` | Lọc theo xưởng, lệnh, mẫu chốt, SKU, lỗi, mức độ, người xử lý, tuổi nợ, quá hạn; xuất file; hồ sơ case và thao tác (gửi sửa / hoàn trả / loại bỏ chọn **đơn vị thực hiện** là nhà cung cấp trong Master Data); **Biên bản bàn giao hàng lỗi** in A4 |
 | Thiết lập chung | SKU & ảnh · Công thức gối · Tiêu chí QC · Phân quyền · Xưởng · Nguồn dữ liệu · Dữ liệu bán hàng · Chứng từ & ảnh · **Tra cứu hàng về cũ** · Sổ kho ERP | `/products`, `/formula`, `/qc-criteria`, `/permissions`, `/workshops`, `/config`, `/analysis`, `/archive`, `/legacy`, `/stock` | |
 
 Công cụ hàng về cũ (**ma trận bao, nhập JSON**) đã đưa khỏi giao diện mới. Phiếu, JSON nguồn, biên nhận và ảnh cũ vẫn giữ và mở được ở **Tra cứu hàng về cũ** (chỉ xem). `/production/receipts`, `/auto`, `/overview` chuyển hướng sang trang mới.
@@ -153,7 +153,7 @@ Mỗi người có **nhiều quyền**; máy chủ kiểm ở mỗi thao tác. K
 
 ## 7. Liên kết với phân hệ khác
 - **Dữ liệu gốc:** xưởng = Đối tác NCC; chốt mẫu / SKU mới tạo Sản phẩm nếu chưa có (không sửa sản phẩm đã có).
-- **Sổ kho dùng chung:** Sản xuất không ghi. Nhận hàng và đạt QC **không** làm tăng tồn sổ kho mà WMS, Hàng hoàn, BI đọc.
+- **Sổ kho dùng chung:** nhận hàng **không bao giờ** làm tăng tồn. Duyệt QC chỉ nhập kho phần **đạt** khi bật thiết lập *Nhập kho khi duyệt QC* (trang Sổ kho ERP, mặc định **tắt**) và đã chọn kho đang hoạt động: mỗi nguồn một dòng `production_in`, khóa `prd-qc:{lô}:{nguồn}` nên không ghi đôi. Hàng cần sửa hoặc loại không vào kho. Lô đã duyệt là bất biến, nên **không có thao tác hủy** dòng nhập này; sửa tồn qua “Điều chỉnh tồn”. Lô tái QC (hàng sửa xong) cũng nhập phần đạt của nó.
 - **Đơn hàng / Tài chính:** đề xuất gối chỉ dùng file đơn TikTok nhập tại phân hệ; không ghi giá vốn hay bồi thường.
 - **Đường tắt menu** (`lib/apps.ts → RELATED`): Đề xuất gối → Sản phẩm & SKU; Đơn sản xuất, Xưởng → Đối tác; Lịch sử → Giá vốn; Dữ liệu bán → Đơn hàng; SKU & ảnh → Sản phẩm; Phân quyền → Tài khoản; Sổ kho ERP → Kho.
 - **BI** (`services/production_kpis.py`): `production.critical_skus, suggested_units, pending_units, overdue_orders, units_received, unmatched_units, quality_short_units, pending_qc_units, open_defect_units`; `fpy_pct`, `otd_qty_pct` chỉ xuất hiện khi kỳ có dữ liệu. Cảnh báo: `critical_skus, missing_stock, overdue_orders, unmatched_receipts, over_receipts, qc_blocked, late_batches, late_cases`.
@@ -181,7 +181,7 @@ Mỗi người có **nhiều quyền**; máy chủ kiểm ở mỗi thao tác. K
 ## 9. Quyết định mặc định và khác biệt — chờ chủ sản phẩm duyệt
 
 ### 9.1 Mặc định slide 47
-Quản lý duyệt, cho kiêm nhiệm có audit · QC ghi số thực kiểm, không AQL · không ghi sổ kho · hỗ trợ nhịp 5 ngày, mặc định 2 · chốt thiếu/dư cần quyền và lý do · hàng cũ nhận được, QC chờ chuẩn được duyệt, không tự PASS.
+Quản lý duyệt, cho kiêm nhiệm có audit · QC ghi số thực kiểm, không AQL · mặc định không ghi sổ kho (bật được bằng thiết lập “Nhập kho khi duyệt QC”, mục 3.6) · hỗ trợ nhịp 5 ngày, mặc định 2 · chốt thiếu/dư cần quyền và lý do · hàng cũ nhận được, QC chờ chuẩn được duyệt, không tự PASS.
 
 ### 9.2 Chỗ slide để ngỏ, đã chọn phương án an toàn
 1. Quyền mặc định như bảng mục 6 (manager không mặc định được ghi QC; manager được nhận hàng như trước).
@@ -197,6 +197,9 @@ Quản lý duyệt, cho kiêm nhiệm có audit · QC ghi số thực kiểm, kh
 11. Lệnh cũ giữ trạng thái nội bộ tự do và được sửa bằng quyền soạn lệnh; không được rời Nháp nếu chưa xác nhận.
 
 ### 9.3 Khác với slide
+- **Cập nhật theo file Canva “Logic module dự báo lệnh SX”:** (1) menu 01–04 và tên mục đổi theo slide 4; (2) ĐVT cố định “cái”; (3) mẫu nhập hàng theo phiếu giấy: mỗi ô S/M/L/XL có số là một dòng nhận, mã được chuẩn hóa (Miu 01 → MIU01), màu khớp đúng (không phân biệt hoa thường, dấu) hoặc theo bảng alias, nếu không thì vào “chưa đối chiếu”, bao số bỏ trống kế thừa dòng trên; (4) **biên bản bàn giao chỉ ghi nhận**, không đổi số lượng case; số biên bản dùng làm số chứng từ khi chạy “Hoàn trả xưởng”; (5) chưa có mẫu biên bản của công ty nên dùng mẫu tự thiết kế A4; (6) quay lại đơn đang soạn dùng bản chép tạm trong trình duyệt.
+- Bảng mới: `prd_settings`, `prd_action_executors`, `prd_defect_handovers`, `prd_defect_handover_lines` (biên bản và đơn vị thực hiện chỉ ghi thêm, có trigger chặn sửa/xóa). Quyền đổi thiết lập nhập kho: `settings` (Owner, Admin, Manager). Duyệt QC khi kho đã chọn bị ngừng hoạt động bị từ chối (409) thay vì bỏ qua nhập kho. Biên bản không trừ số đã lập trước đó (giao diện có cảnh báo).
+- Kiểm thử bổ sung: `tests/test_production_stock_handover.py` (19 test); nhóm test sản xuất 139 đạt. Cả bộ: 562 đạt, 1 lỗi sẵn có ở `tests/test_returns.py::test_many_claims_and_three_separate_amounts` (hạn claim cố định 01/12/2026 trong test, hôm nay đã qua; không liên quan thay đổi này). Không chạy hai lần pytest cùng lúc trên một CSDL test.
 - Tên bảng/trường khác gợi ý slide 38–39 (giữ các bất biến). Dòng lô QC nháp nằm trong nội dung lô; chỉ thành dòng bất biến khi duyệt.
 - Override do người có quyền duyệt QC tự nhập (không có bước đề nghị riêng).
 - QC chưa có thao tác "góp ý / đề xuất chốt" riêng trên mẫu.
@@ -209,7 +212,7 @@ Quản lý duyệt, cho kiêm nhiệm có audit · QC ghi số thực kiểm, kh
 ## 10. Giới hạn, vận hành, chưa kiểm chứng
 
 ### 10.1 Chưa làm
-AQL/lấy mẫu; bàn giao kho và mọi ghi sổ kho; KPI SLA thời gian QC; gắn lại hàng "chưa đối chiếu" vào lệnh sau khi đã ghi (vẫn QC được qua duyệt chuẩn); bồi thường tài chính; crawler; sao lưu/khôi phục diễn tập, cờ bật/tắt tính năng và chạy song song (slide 43); nhập JSON sao lưu V9; API Lark; phiếu nháp hàng về chưa xóa được.
+AQL/lấy mẫu; OCR đọc ảnh phiếu kiểm kê; xuất HTML; hủy dòng nhập kho sau khi QC đã duyệt; KPI SLA thời gian QC; gắn lại hàng "chưa đối chiếu" vào lệnh sau khi đã ghi (vẫn QC được qua duyệt chuẩn); bồi thường tài chính; crawler; sao lưu/khôi phục diễn tập, cờ bật/tắt tính năng và chạy song song (slide 43); nhập JSON sao lưu V9; API Lark; phiếu nháp hàng về chưa xóa được.
 
 ### 10.2 Giới hạn
 - Danh sách lệnh, nguồn QC, case, kho ảnh và KPI tải toàn bộ dữ liệu workspace rồi tính trong ứng dụng (chỉ danh sách mẫu phân trang ở máy chủ); **chưa đo hiệu năng** với dữ liệu lớn.

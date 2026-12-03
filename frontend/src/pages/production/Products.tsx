@@ -1,9 +1,13 @@
 // "Thiết lập sản phẩm": shared photo + default goods type per code, own photo per colour.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Plus } from 'lucide-react'
+import { AddSkuModal } from '../../components/production-add-sku'
+import { readOrderDraft } from '../../components/production-order-draft'
 import { GOODS_TYPES, matches, type Profile } from '../../components/production-model'
 import { ProductThumb, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, toastResult } from '../../components/ui'
 import { get, post, upload } from '../../lib/api'
 import { useKept } from '../../lib/kept'
 
@@ -28,6 +32,11 @@ async function shrink(file: File): Promise<File> {
 export default function ProductionProducts() {
   const qc = useQueryClient()
   const perms = usePermissions()
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const [adding, setAdding] = useState(params.get('add') === '1')
+  const backToOrder = params.get('return') === 'order' && !!readOrderDraft()
+  const [created, setCreated] = useState('')
   const [search, setSearch] = useKept('ProductionProducts.search', '')
   const [only, setOnly] = useKept('ProductionProducts.only', '')
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -42,9 +51,14 @@ export default function ProductionProducts() {
   })
   return (
     <>
-      <PageHeader title="SKU & ảnh" subtitle="Ảnh nhận diện và loại hàng (In / Trơn). Thêm mã mới ở trang Dự kiến sản xuất." />
+      <PageHeader title="SKU & ảnh" subtitle="Tạo sản phẩm mới, ảnh nhận diện và loại hàng (In / Trơn)."
+        actions={perms.plan ? <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" />Thêm sản phẩm mới</Button> : undefined} />
       <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
+        {backToOrder && (
+          <Notice tone="info"><span className="flex flex-wrap items-center gap-3">Bạn đang lập dở một lệnh sản xuất.{created && <b>{created}</b>}
+            <Button size="sm" onClick={() => navigate('/production/orders/new?resume=1')}>Quay lại lệnh sản xuất</Button></span></Notice>
+        )}
         <Card>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Tìm mã / tên / màu (không cần dấu)" className="min-w-[14rem] flex-1"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
@@ -79,6 +93,8 @@ export default function ProductionProducts() {
           ))}
         </div>
       </div>
+      {adding && <AddSkuModal onClose={() => { setAdding(false); if (params.get('add')) setParams((p) => { p.delete('add'); return p }, { replace: true }) }}
+        onSaved={(m) => { setAdding(false); setCreated(m); toastResult(m); if (params.get('add')) setParams((p) => { p.delete('add'); return p }, { replace: true }) }} />}
       {target && <PhotoModal target={target} onClose={() => setTarget(null)} />}
       <Modal open={!!append} title="Thêm size còn thiếu" onClose={() => setAppend(null)} footer={<><Button variant="secondary" onClick={() => setAppend(null)}>Đóng</Button><Button loading={addSizes.isPending} onClick={() => append && addSizes.mutate(append)}>Tạo {append?.sizes.length} SKU</Button></>}>
         <p className="text-sm">Tạo SKU <b>{append?.code} · {append?.color}</b> cho size {append?.sizes.join(', ')}. SKU đã có giữ nguyên.</p>

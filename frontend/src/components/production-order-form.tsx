@@ -3,11 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { ApiError, get, post, put } from '../lib/api'
 import { fmtNum, fmtVnd } from '../lib/format'
 import {
   GOODS_TYPES, PRIORITIES, SIZES, STATUSES, type ForecastTable, type Order, type Priority, type QuickLine, type Size,
 } from './production-model'
+import { dropOrderDraft, keepOrderDraft, type OrderDraft } from './production-order-draft'
 import { ProductThumb, useLookups } from './production-parts'
 import { Button, ErrorBox, Field, Modal, Notice, problemOf } from './ui'
 
@@ -39,20 +41,21 @@ function initialGroups(order: Order | null, quick: QuickLine[]): Group[] {
   return [...groups.values()]
 }
 
-export function OrderFormModal({ order, quick = [], onClose, onSaved }:
-  { order: Order | null; quick?: QuickLine[]; onClose: () => void; onSaved: (o: Order, created: boolean) => void }) {
+export function OrderFormModal({ order, quick = [], resume = null, onClose, onSaved }:
+  { order: Order | null; quick?: QuickLine[]; resume?: OrderDraft | null; onClose: () => void; onSaved: (o: Order, created: boolean) => void }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const lk = useLookups()
   const table = useQuery({ queryKey: ['production', 'forecast'], queryFn: () => get<ForecastTable>('/production/forecast') })
   const catalogue = useMemo(() => table.data?.items ?? [], [table.data])
-  const [code, setCode] = useState(order?.code ?? '')
-  const [orderedAt, setOrderedAt] = useState(toVnInput(order?.ordered_at ?? new Date().toISOString()))
-  const [supplier, setSupplier] = useState(order?.supplier ?? '')
-  const [delivery, setDelivery] = useState(order?.delivery ?? '')
-  const [requestedBy, setRequestedBy] = useState(order?.requested_by ?? '')
-  const [status, setStatus] = useState(order?.status ?? 'Nháp')
-  const [notes, setNotes] = useState(order?.notes ?? '')
-  const [groups, setGroups] = useState<Group[]>(() => initialGroups(order, quick))
+  const [code, setCode] = useState(resume?.code ?? order?.code ?? '')
+  const [orderedAt, setOrderedAt] = useState(resume?.orderedAt ?? toVnInput(order?.ordered_at ?? new Date().toISOString()))
+  const [supplier, setSupplier] = useState(resume?.supplier ?? order?.supplier ?? '')
+  const [delivery, setDelivery] = useState(resume?.delivery ?? order?.delivery ?? '')
+  const [requestedBy, setRequestedBy] = useState(resume?.requestedBy ?? order?.requested_by ?? '')
+  const [status, setStatus] = useState(resume?.status ?? order?.status ?? 'Nháp')
+  const [notes, setNotes] = useState(resume?.notes ?? order?.notes ?? '')
+  const [groups, setGroups] = useState<Group[]>(() => (resume?.groups as Group[] | undefined) ?? initialGroups(order, quick))
   const [reason, setReason] = useState('')
   const [reopen, setReopen] = useState(false)
   const [showCost, setShowCost] = useState(false)
@@ -120,9 +123,15 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
       const body = { code: code.trim() || null, ordered_at: fromVnInput(orderedAt), supplier, delivery: delivery || null, requested_by: requester, notes, status, lines, ...(basis ? { basis } : {}) }
       return order ? put<Order>(`/production/orders/${order.id}`, { version: order.version, reason, reopen, order: body }) : post<Order>('/production/orders', body)
     },
-    onSuccess: (o) => { void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(o, !order) },
+    onSuccess: (o) => { dropOrderDraft(); void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(o, !order) },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
+
+  /** Keep what has been typed, go to the product page, and come back to the same form. */
+  const addNewProduct = () => {
+    keepOrderDraft({ code, orderedAt, supplier, delivery, requestedBy, status, notes, groups })
+    navigate('/production/products?add=1&return=order')
+  }
 
   function submit(ev: React.FormEvent) {
     ev.preventDefault()
@@ -210,7 +219,12 @@ export function OrderFormModal({ order, quick = [], onClose, onSaved }:
             {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className="num !w-20 text-right" value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
             <Button type="button" variant="secondary" onClick={add}><Plus className="h-4 w-4" />Thêm các màu đã chọn</Button>
           </div>
-          <p className="mt-1 text-xs text-ink-500">SKU mới chỉ được ghi vào danh mục khi lưu lệnh thành công; mặc định "Mở bán" và chưa nhập tồn.</p>
+          {!order && (
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-700">Mã chưa có trong danh mục?
+              <Button type="button" size="sm" variant="secondary" onClick={addNewProduct}><Plus className="h-4 w-4" />Thêm sản phẩm mới</Button>
+              <span className="text-ink-500">Bạn sang trang SKU & ảnh để tạo, rồi quay lại đúng lệnh này, phần đã nhập vẫn còn.</span></p>
+          )}
+          <p className="mt-1 text-xs text-ink-500">SKU mới gõ ngay ở đây chỉ được ghi vào danh mục khi lưu lệnh thành công; mặc định "Mở bán" và chưa nhập tồn.</p>
         </fieldset>
 
         <Field label="Ghi chú gửi xưởng"><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={3000} /></Field>

@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { get, post, put } from '../lib/api'
 import { fmtNum } from '../lib/format'
 import { Files, History, PickFiles, filesForm, sendForm, useCapabilities, useKeyedPost, useRefresh } from './production-quality-parts'
+import { useProductionSettings } from './production-stock-in-setting'
 import { BATCH_STATE, DISPOSITION_LABEL, type BatchDetail, type Criteria, type Disposition, type QcAnswer, type QcContent, type QcLine, type QcMeasure, type SnapshotMeasurement } from './production-quality-model'
 import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, useConfirm } from './ui'
 
@@ -63,6 +64,8 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
     onError: onRefusal,
     onSettled: refresh,
   })
+  const stockIn = useProductionSettings().data?.stock_in
+  const acceptedNow = batch.content.lines.reduce((n, l) => n + (l.dispositions.find((d) => d.disposition === 'accept')?.qty ?? 0), 0)
   const approve = useMutation({ meta: { success: 'Đã duyệt lô QC.' }, mutationFn: () => keyed(`/production/qc-batches/${batch.id}/approve`, { version: batch.version, note: reason }), onSuccess: refresh })
   const back = useMutation({ meta: { success: 'Đã trả lại lô QC để sửa.' }, mutationFn: () => post(`/production/qc-batches/${batch.id}/send-back`, { version: batch.version, reason }), onSuccess: refresh })
   const discard = useMutation({ meta: { success: 'Đã hủy bản nháp lô QC.' }, mutationFn: () => post(`/production/qc-batches/${batch.id}/discard`, { version: batch.version, reason }), onSuccess: () => { refresh(); onDiscarded() } })
@@ -179,7 +182,7 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
       </section>
 
       {batch.state !== 'approved' && batch.missing.length > 0 && <Notice tone="warning"><b>Còn thiếu để gửi duyệt (theo bản đã lưu):</b><ul className="list-disc pl-5">{batch.missing.map((m) => <li key={m}>{m}</li>)}</ul></Notice>}
-      {batch.state === 'approved' && <Notice tone="success">Đã duyệt bởi {batch.approved_by}. Kết quả bất biến.{batch.cases.length > 0 && <> Case hàng lỗi: {batch.cases.map((x) => <Link key={x.id} className="mr-2 underline" to={`/production/defects?case=${x.id}`}>{x.code} ({fmtNum(x.qty)})</Link>)}</>}</Notice>}
+      {batch.state === 'approved' && <Notice tone="success">Đã duyệt bởi {batch.approved_by}. Kết quả bất biến.{batch.result?.stock?.posted ? <> Đã nhập kho {fmtNum(batch.result.stock.qty)} sản phẩm đạt vào kho {batch.result.stock.warehouse_name}.</> : <> Chưa nhập kho (tắt thiết lập hoặc không có hàng đạt).</>}{batch.cases.length > 0 && <> Case hàng lỗi: {batch.cases.map((x) => <Link key={x.id} className="mr-2 underline" to={`/production/defects?case=${x.id}`}>{x.code} ({fmtNum(x.qty)})</Link>)}</>}</Notice>}
       {batch.state !== 'approved' && (can('qc_record') || can('qc_approve')) && (
         <div className="space-y-2 border-t border-ink-100 pt-3">
           <Field label="Nhận xét duyệt / lý do trả lại, bỏ lô"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
@@ -187,7 +190,7 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
             {editable && <Button type="button" variant="secondary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Lưu nháp</Button>}
             {editable && <Button type="button" loading={submit.isPending} onClick={() => submit.mutate()}><Send className="h-4 w-4" />Gửi duyệt</Button>}
             {batch.state === 'submitted' && can('qc_approve') && <>
-              <Button type="button" loading={approve.isPending} onClick={() => ask({ title: 'Duyệt kết quả QC?', confirmLabel: 'Duyệt kết quả', body: <>Lô <b>{batch.code}</b> sau khi duyệt sẽ <b>không sửa được nữa</b>. Sản phẩm không đạt được mở hồ sơ hàng lỗi.</>, onConfirm: () => approve.mutate() })}><Check className="h-4 w-4" />Duyệt kết quả QC</Button>
+              <Button type="button" loading={approve.isPending} onClick={() => ask({ title: 'Duyệt kết quả QC?', confirmLabel: 'Duyệt kết quả', body: <>Lô <b>{batch.code}</b> sau khi duyệt sẽ <b>không sửa được nữa</b>. Sản phẩm không đạt được mở hồ sơ hàng lỗi.<br />{stockIn?.enabled ? <>Số lượng <b>đạt ({fmtNum(acceptedNow)})</b> sẽ được nhập vào kho <b>{stockIn.warehouse_name}</b>. Dòng nhập kho đã ghi không tự hủy được.</> : <>Duyệt không thay đổi tồn kho (thiết lập “Nhập kho khi duyệt QC” đang tắt).</>}</>, onConfirm: () => approve.mutate() })}><Check className="h-4 w-4" />Duyệt kết quả QC</Button>
               <Button type="button" variant="secondary" disabled={reason.trim().length < 3} loading={back.isPending} onClick={() => back.mutate()}>Trả lại</Button></>}
             <Button type="button" variant="ghost" disabled={reason.trim().length < 3} loading={discard.isPending} onClick={() => ask({ title: 'Bỏ lô chưa duyệt?', confirmLabel: 'Bỏ lô', variant: 'danger', body: <>Bỏ lô <b>{batch.code}</b> cùng kết quả đang nhập. Lý do: {reason}</>, onConfirm: () => discard.mutate() })}>Bỏ lô chưa duyệt</Button>
           </div>

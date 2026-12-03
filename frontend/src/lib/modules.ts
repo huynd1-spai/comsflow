@@ -1,9 +1,9 @@
 import {
-  ArrowLeftRight, BarChart3, BellRing, Boxes, ClipboardCheck, ClipboardList, Database, Gift, Handshake, History, LayoutDashboard, LineChart, Megaphone, PackageCheck, PackageOpen, PackageSearch, Plug, RefreshCw, Scale, ScanLine, ScrollText, Shirt, SlidersHorizontal, Target, TrendingUp, Truck, Upload, Users, Video, Wallet, Wrench, type LucideIcon,
+  ArrowLeftRight, BarChart3, BellRing, Boxes, ClipboardCheck, ClipboardList, Database, FilePlus2, Gift, Handshake, LayoutDashboard, LineChart, Megaphone, PackageCheck, PackageOpen, PackageSearch, Plug, RefreshCw, Scale, ScanLine, ScrollText, Shirt, SlidersHorizontal, Target, TrendingUp, Truck, Upload, Users, Video, Wallet, Wrench, type LucideIcon,
 } from 'lucide-react'
 
 /** ``group``: optional sidebar heading; consecutive items with the same group are listed under it. */
-export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean; group?: string }
+export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean; group?: string; also?: string[] }
 
 /** Sub-navigation of the operational modules (Finance / Master Data / Orders keep theirs in components/Layout.tsx). */
 export const MODULE_NAV: Record<string, NavItem[]> = {
@@ -42,13 +42,12 @@ export const MODULE_NAV: Record<string, NavItem[]> = {
   ],
   production: [
     { to: '/production', label: 'Tổng quan', icon: LayoutDashboard, end: true },
-    { to: '/production/samples', label: 'Hồ sơ mẫu', icon: Shirt, group: '01 · Sản xuất mẫu' },
-    { to: '/production/orders', label: 'Đơn sản xuất', icon: ClipboardList, group: '02 · Sản xuất' },
-    { to: '/production/forecast', label: 'Đề xuất gối hàng', icon: TrendingUp, group: '02 · Sản xuất' },
-    { to: '/production/history', label: 'Lịch sử & giao nhận', icon: History, group: '02 · Sản xuất' },
-    { to: '/production/deleted', label: 'Lệnh đã xóa', icon: ScrollText, group: '02 · Sản xuất' },
-    { to: '/production/receiving', label: 'Hàng về (cộng dồn)', icon: PackageCheck, group: '03 · Chất lượng' },
-    { to: '/production/qc', label: 'QC hàng về', icon: ClipboardCheck, group: '03 · Chất lượng' },
+    { to: '/production/samples', label: 'Hồ sơ mẫu', icon: Shirt, group: '01 · Hàng mẫu' },
+    { to: '/production/orders/new', label: 'Lên đơn sản xuất', icon: FilePlus2, group: '02 · Sản xuất' },
+    { to: '/production/orders', label: 'Quản lý đơn sản xuất', icon: ClipboardList, group: '02 · Sản xuất', also: ['/production/history', '/production/deleted'] },
+    { to: '/production/forecast', label: 'Đề xuất lên đơn sản xuất', icon: TrendingUp, group: '02 · Sản xuất' },
+    { to: '/production/receiving', label: 'Nhận đơn hàng sản xuất', icon: PackageCheck, group: '03 · Nhập hàng về' },
+    { to: '/production/qc', label: 'Kiểm soát chất lượng', icon: ClipboardCheck, group: '03 · Nhập hàng về' },
     { to: '/production/defects', label: 'Danh sách hàng lỗi', icon: Wrench, group: '04 · Hàng lỗi / hỏng' },
     { to: '/production/products', label: 'SKU & ảnh', icon: PackageOpen, group: 'Thiết lập chung' },
     { to: '/production/formula', label: 'Công thức gối', icon: SlidersHorizontal, group: 'Thiết lập chung' },

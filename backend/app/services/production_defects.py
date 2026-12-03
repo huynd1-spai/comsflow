@@ -14,10 +14,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import models as m
 from ..core.deps import Ctx
 from ..engines import production as eng
 from ..engines import production_qc as rules
-from ..models_production_quality import DefectAction, DefectCase, DeliveryBatch, QcBatch, QcSource
+from ..models_production_quality import ActionExecutor, DefectAction, DefectCase, DeliveryBatch, QcBatch, QcSource
 from . import production as svc
 from . import production_base as base
 from . import production_ledger as ledgers
@@ -44,6 +45,7 @@ ACTIONS: dict[str, tuple[str, ...]] = {
 }
 NEEDS_REASON = ("propose_plan", "approve_plan", "scrap", "accept_loss", "split", "approve_replacement", "cancel_replacement",
                 "close", "reopen")
+EXECUTOR_ACTIONS = ("send_repair", "return_goods", "scrap")  # actions a workshop partner can carry out
 FILE_KINDS = {"defect_photo": "Ảnh lỗi", "repair_photo": "Ảnh sửa xong", "approval_record": "Biên bản duyệt / loại bỏ",
               "transfer_slip": "Phiếu gửi / nhận"}
 
@@ -98,6 +100,31 @@ def apply_reinspection(db: Session, ctx: Ctx, batch: QcBatch, moves: list[list],
     base.record(db, ctx, "case", case.id, "reqc_result", data={**units, "batch": batch.code})
 
 
+# ---------------------------------------------------------------- executors (who carries an action out)
+
+def active_suppliers(db: Session, ws: uuid.UUID) -> list[m.Partner]:
+    return list(db.scalars(select(m.Partner).where(m.Partner.workspace_id == ws, m.Partner.type == "supplier",
+                                                   m.Partner.status == "active").order_by(m.Partner.name, m.Partner.code)))
+
+
+def _executor_of(db: Session, ws: uuid.UUID, name: str, executor_id: uuid.UUID | None) -> m.Partner | None:
+    if executor_id is None:
+        return None
+    if name not in EXECUTOR_ACTIONS:
+        bad("Chỉ chọn đơn vị thực hiện cho thao tác gửi sửa, hoàn trả hoặc loại bỏ.")
+    p = db.scalar(select(m.Partner).where(m.Partner.id == executor_id, m.Partner.workspace_id == ws, m.Partner.type == "supplier",
+                                          m.Partner.status == "active"))
+    if p is None:
+        bad("Đơn vị thực hiện phải là xưởng / nhà cung cấp đang hoạt động trong Master Data.")
+    return p
+
+
+def _executors(db: Session, case_id: uuid.UUID) -> dict[int, dict]:
+    rows = db.scalars(select(ActionExecutor).join(DefectAction, DefectAction.id == ActionExecutor.action_id)
+                      .where(DefectAction.case_id == case_id))
+    return {x.action_id: {"id": str(x.partner_id), "name": x.partner_name} for x in rows}
+
+
 # ---------------------------------------------------------------- actions
 
 def act(db: Session, ctx: Ctx, case_id: uuid.UUID, data: dict) -> dict:
@@ -118,6 +145,7 @@ def act(db: Session, ctx: Ctx, case_id: uuid.UUID, data: dict) -> dict:
     day = data.get("date") or eng.vn_today()
     if day > eng.vn_today():
         bad("Ngày thực hiện không được ở tương lai.")
+    executor = _executor_of(db, ctx.workspace_id, name, data.get("executor_id"))
     own = {str(f.id) for f in base.files_for(db, ctx.workspace_id, case_id=case.id)}
     file_ids = [str(x) for x in data.get("file_ids") or []]
     if any(x not in own for x in file_ids):
@@ -128,7 +156,7 @@ def act(db: Session, ctx: Ctx, case_id: uuid.UUID, data: dict) -> dict:
     common = {"reason": reason, "document_ref": data.get("document_ref") or "", "business_date": day, "file_ids": file_ids,
               "due_date": due}
     plan = data.get("plan") or ""
-    child = None
+    child = done = None
 
     def move(order: tuple[str, ...], target: str) -> list[list]:
         try:
@@ -167,7 +195,8 @@ def act(db: Session, ctx: Ctx, case_id: uuid.UUID, data: dict) -> dict:
             bad("Gửi sửa cần ghi nơi sửa (vị trí hàng) và hạn trả.")
         if case.due_date < day:
             bad("Hạn trả không được trước ngày gửi.")
-        _log(db, ctx, case, name, qty, move(("held",), "workshop"), data={"location": case.location}, **{**common, "due_date": case.due_date})
+        done = _log(db, ctx, case, name, qty, move(("held",), "workshop"), data={"location": case.location},
+                    **{**common, "due_date": case.due_date})
     elif name == "rework_return":
         if not (data.get("document_ref") or "").strip():
             bad("Nhận lại hàng sửa cần số phiếu / chứng từ.")
@@ -176,12 +205,12 @@ def act(db: Session, ctx: Ctx, case_id: uuid.UUID, data: dict) -> dict:
         needs_plan("RETURN")
         if not (data.get("document_ref") or "").strip():
             bad("Hoàn trả cần số phiếu / chứng từ.")
-        _log(db, ctx, case, name, qty, move(("rejected_pending", "held"), "rejected"), **common)
+        done = _log(db, ctx, case, name, qty, move(("rejected_pending", "held"), "rejected"), **common)
     elif name == "scrap":
         needs_plan("SCRAP")
         if not file_ids:
             bad("Loại bỏ hàng bắt buộc đính kèm biên bản / ảnh.")
-        _log(db, ctx, case, name, qty, move(("rejected_pending", "held"), "rejected"), **common)
+        done = _log(db, ctx, case, name, qty, move(("rejected_pending", "held"), "rejected"), **common)
     elif name == "accept_loss":
         if not case.plan:
             conflict("Cần phương án đã duyệt trước khi chấp nhận mất / thiếu.")
@@ -226,9 +255,12 @@ def act(db: Session, ctx: Ctx, case_id: uuid.UUID, data: dict) -> dict:
             conflict("Case chưa đóng.")
         case.closed_at = None
         _log(db, ctx, case, name, **common)
+    if executor is not None:
+        db.add(ActionExecutor(action_id=done.id, workspace_id=ctx.workspace_id, partner_id=executor.id, partner_name=executor.name))
     after = _settle(db, case)
     base.record(db, ctx, "case", case.id, name, reason, {"qty": qty, "plan": plan, "before": buckets, "after": after,
-                                                         **({"child": child.code} if child else {})})
+                                                         **({"child": child.code} if child else {}),
+                                                         **({"executor": {"id": str(executor.id), "name": executor.name}} if executor else {})})
     row = ledgers.case_rows(db, ctx.workspace_id)[case.id]
     return {"id": str(case.id), "code": case.code, "version": case.version, "status": row["status"], "buckets": row["buckets"],
             **({"child_case": {"id": str(child.id), "code": child.code}} if child else {})}
@@ -385,6 +417,7 @@ def case_detail(db: Session, ws: uuid.UUID, case_id: uuid.UUID) -> dict:
     reinspections = [qc.batch_summary(b) for b in db.scalars(select(QcBatch).where(
         QcBatch.workspace_id == ws, QcBatch.case_id == case.id, QcBatch.state != "discarded").order_by(QcBatch.code))]
     names = {c["code"]: c["name"] for c in qc.get_criteria(db, ws)["defect_codes"]}
+    executors = _executors(db, case.id)
     return {**item, "defect_names": [names.get(c, c) for c in case.defect_codes],
             "source": ledgers.source_json(ledger["sources"][case.source_id]),
             "qc_batch": batch, "reinspections": reinspections,
@@ -394,4 +427,5 @@ def case_detail(db: Session, ws: uuid.UUID, case_id: uuid.UUID) -> dict:
             "actions": [{"id": a.id, "action": a.action, "qty": a.qty, "moves": a.moves, "reason": a.reason,
                          "document_ref": a.document_ref, "date": a.business_date.isoformat(),
                          "due_date": a.due_date.isoformat() if a.due_date else None, "data": a.data, "file_ids": a.file_ids,
-                         "actor": a.actor_name, "at": a.at.isoformat()} for a in _actions(db, case.id)]}
+                         "actor": a.actor_name, "at": a.at.isoformat(), "executor": executors.get(a.id)} for a in _actions(db, case.id)],
+            "executors": [{"id": str(p.id), "name": p.name} for p in active_suppliers(db, ws)]}

@@ -18,10 +18,12 @@ from ..services import production as svc
 from ..services import production_base as base
 from ..services import production_defects as defects
 from ..services import production_incoming as incoming
+from ..services import production_handover as handovers
 from ..services import production_ledger as ledgers
 from ..services import production_orders as ords
 from ..services import production_qc as qc
 from ..services import production_samples as samples
+from ..services import production_settings as prd_settings
 from ..services import production_standards as standards
 from .production_deps import file_bytes, need, read
 
@@ -411,6 +413,7 @@ class CaseActionIn(BaseModel):
     date: date_cls | None = None
     due_date: date_cls | None = None
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=40)
+    executor_id: uuid.UUID | None = None  # send_repair / return_goods / scrap: the supplier partner who carries it out
 
 
 class ReplacementPreviewIn(BaseModel):
@@ -435,6 +438,67 @@ def case_list(request: Request, ctx: Ctx = Depends(read), db: Session = Depends(
             "options": {k: sorted({r[k] for r in everything if r[k]}) for k in ("supplier", "sku", "standard", "assignee", "severity")}}
 
 
+# ---------------------------------------------------------------- production settings
+
+class StockInIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+    warehouse_id: StrictInt | None = None
+    version: StrictInt
+
+
+@router.get("/settings")
+def production_settings(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return {"stock_in": prd_settings.get_stock_in(db, ctx.workspace_id), "can_edit": "settings" in ctx.caps}
+
+
+@router.put("/settings/stock-in")
+def put_stock_in(body: StockInIn, ctx: Ctx = Depends(need("settings")), db: Session = Depends(get_db)):
+    res = prd_settings.set_stock_in(db, ctx, body.enabled, body.warehouse_id, body.version)
+    db.commit()
+    return res
+
+
+# ---------------------------------------------------------------- defect hand-over records (declared before /defect-cases/{id})
+
+class HandoverLineIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    case_id: uuid.UUID
+    qty: StrictInt
+
+
+class HandoverIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    supplier: str = ""
+    handed_date: date_cls
+    handed_by: str = ""
+    received_by: str = ""
+    note: str = ""
+    lines: list[HandoverLineIn] = Field(default_factory=list, max_length=500)
+
+
+@router.get("/defect-cases/handover-candidates")
+def handover_candidates(supplier: str = "", ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return {"items": handovers.candidates(db, ctx.workspace_id, supplier)}
+
+
+@router.get("/defect-handovers")
+def handover_list(request: Request, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return handovers.listing(db, ctx.workspace_id, dict(request.query_params))
+
+
+@router.post("/defect-handovers", status_code=201)
+def handover_create(body: HandoverIn, ctx: Ctx = Depends(need("defect_handle")), db: Session = Depends(get_db)):
+    res = handovers.create(db, ctx, body.model_dump())
+    db.commit()
+    return res
+
+
+@router.get("/defect-handovers/{handover_id}")
+def handover(handover_id: uuid.UUID, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+    return handovers.detail(db, ctx.workspace_id, handover_id)
+
+
 @router.get("/defect-cases/{case_id}")
 def case(case_id: uuid.UUID, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
     return defects.case_detail(db, ctx.workspace_id, case_id)
@@ -443,7 +507,9 @@ def case(case_id: uuid.UUID, ctx: Ctx = Depends(read), db: Session = Depends(get
 @router.post("/defect-cases/{case_id}/actions")
 def case_action(case_id: uuid.UUID, body: CaseActionIn, idempotency_key: str = Header(default=""), ctx: Ctx = Depends(read),
                 db: Session = Depends(get_db)):
-    result, replayed = base.idempotent(db, ctx, f"case-action:{case_id}", idempotency_key, body.model_dump(),
+    # a request without executor hashes exactly as before this field existed (replays across a deploy stay valid)
+    payload = body.model_dump(exclude=set() if body.executor_id else {"executor_id"})
+    result, replayed = base.idempotent(db, ctx, f"case-action:{case_id}", idempotency_key, payload,
                                        lambda: defects.act(db, ctx, case_id, body.model_dump()))
     db.commit()
     return {**result, "replayed": replayed}

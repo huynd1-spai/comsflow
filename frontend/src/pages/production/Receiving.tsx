@@ -1,17 +1,18 @@
-// "Hàng về (cộng dồn)": the minimal receiving flow. Workshop + SKU / quantity -> FIFO preview -> a person checks ->
-// confirm. It reuses the existing calculator; receiving never changes stock and never means "passed QC".
+// "Nhận đơn hàng sản xuất": the receiving flow, entered like the paper slip. Header + code/colour/size grid -> FIFO preview -> a person
+// checks -> confirm. It reuses the existing calculator; receiving never changes stock and never means "passed QC".
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Calculator, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Calculator, X } from 'lucide-react'
+import { useMemo, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { SIZES, matches, newId, type AllocationPlan, type DraftDetail, type DraftSummary, type ForecastTable, type IncomingForm, type IncomingRow, type Order, type Size } from '../../components/production-model'
+import type { AllocationPlan, DraftDetail, DraftSummary, ForecastTable, IncomingForm, Order } from '../../components/production-model'
+import { ReceivingSheet, blankLine, toIncomingRows, type ColorAlias, type SheetLine } from '../../components/production-receiving-sheet'
+import { ShortagePanel } from '../../components/production-shortage'
 import { ReadOnlyNotice, today, usePermissions } from '../../components/production-parts'
 import { PickFiles, useRefresh } from '../../components/production-quality-parts'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { get, post, upload } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 
-const blank = (): IncomingRow => ({ id: newId(), sku: '', color: '', size: 'M', qty: null, bag: '', bag_group: null, line_group: null, variant_id: null, order_id: null, remember: false, mode: 'auto', excess_order_id: null, split_by_standard: false })
 
 export default function ProductionReceiving() {
   const perms = usePermissions()
@@ -19,7 +20,13 @@ export default function ProductionReceiving() {
   const catalogue = useQuery({ queryKey: ['production', 'forecast'], queryFn: () => get<ForecastTable>('/production/forecast') })
   const orders = useQuery({ queryKey: ['production', 'orders'], queryFn: () => get<Order[]>('/production/orders') })
   const recent = useQuery({ queryKey: ['production', 'slips'], queryFn: () => get<DraftSummary[]>('/production/incoming'), enabled: perms.receive })
-  const [form, setForm] = useState<IncomingForm>({ date: today(), note: '', supplier: '', include_drafts: false, include_paused: false, rows: [blank()] })
+  const aliases = useQuery({ queryKey: ['production', 'aliases'], queryFn: () => get<ColorAlias[]>('/production/color-aliases') })
+  const emptyForm = (supplier = ''): IncomingForm => ({ date: today(), note: '', supplier, include_drafts: false, include_paused: false, rows: [], slip_no: '', inspectors: [], checked_at: '' })
+  const [form, setForm] = useState<IncomingForm>(() => emptyForm())
+  const [lines, setLines] = useState<SheetLine[]>(() => [blankLine(), blankLine(), blankLine()])
+  const [split, setSplit] = useState<Record<string, boolean>>({})
+  const [doneOrders, setDoneOrders] = useState<{ ids: string[]; date: string } | null>(null)
+  const [nameDraft, setNameDraft] = useState('')
   const [draft, setDraft] = useState<{ id: string; version: number } | null>(null)
   const [photos, setPhotos] = useState<File[]>([])
   const [plan, setPlan] = useState<AllocationPlan | null>(null)
@@ -29,10 +36,21 @@ export default function ProductionReceiving() {
 
   const live = useMemo(() => (orders.data ?? []).filter((o) => !o.deleted_at && !o.cancelled && !o.closure && (!form.supplier || o.supplier === form.supplier)), [orders.data, form.supplier])
   const suppliers = [...new Set((orders.data ?? []).filter((o) => !o.deleted_at).map((o) => o.supplier))].sort()
-  const items = catalogue.data?.items ?? []
-  const change = (patch: Partial<IncomingForm>) => { setForm((f) => ({ ...f, ...patch })); setPlan(null); setChecked(false); setDone(null) }
-  const row = (id: string, patch: Partial<IncomingRow>) => change({ rows: form.rows.map((r) => (r.id === id ? { ...r, ...patch } : r)) })
-  const filled = () => ({ ...form, rows: form.rows.filter((r) => r.sku && r.color && r.qty !== null) })
+  const items = useMemo(() => catalogue.data?.items ?? [], [catalogue.data])
+  const change = (patch: Partial<IncomingForm>) => { setForm((f) => ({ ...f, ...patch })); setPlan(null); setChecked(false); setDone(null); setDoneOrders(null) }
+  const editLines = (next: SheetLine[]) => { setLines(next); setPlan(null); setChecked(false); setDone(null); setDoneOrders(null) }
+  const rows = useMemo(() => toIncomingRows(lines, items, aliases.data ?? [], split), [lines, items, aliases.data, split])
+  /** What is sent: header fields only when filled (so a plain slip looks like before), line notes joined into the slip note. */
+  const filled = (): IncomingForm => {
+    const lineNotes = lines.filter((l) => l.note.trim() && l.sku.trim()).map((l) => `${l.sku.trim()} ${l.color.trim()}: ${l.note.trim()}`)
+    const { slip_no, inspectors, checked_at, ...rest } = form
+    return {
+      ...rest, rows, note: [form.note.trim(), ...lineNotes].filter(Boolean).join(' | ').slice(0, 1000),
+      ...(slip_no?.trim() ? { slip_no: slip_no.trim() } : {}), ...(inspectors?.length ? { inspectors } : {}), ...(checked_at ? { checked_at } : {}),
+    }
+  }
+  const addName = () => { const n = nameDraft.trim(); if (n && !(form.inspectors ?? []).some((x) => x.toLowerCase() === n.toLowerCase()) && (form.inspectors ?? []).length < 10) change({ inspectors: [...(form.inspectors ?? []), n.slice(0, 80)] }); setNameDraft('') }
+  const nameKey = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addName() } else if (e.key === 'Backspace' && !nameDraft && form.inspectors?.length) change({ inspectors: form.inspectors.slice(0, -1) }) }
 
   const preview = useMutation({
     mutationFn: async () => {
@@ -50,46 +68,51 @@ export default function ProductionReceiving() {
   })
   const confirm = useMutation({
     mutationFn: () => post<NonNullable<DraftDetail['result']>>(`/production/incoming/${draft!.id}/confirm`, { version: draft!.version, form: filled(), checked: true, accept_unmatched: acceptUnmatched, preview_id: plan!.id, orders: plan!.orders }),
-    onSuccess: (r) => { setDone(r); setPlan(null); setDraft(null); setPhotos([]); setForm({ date: today(), note: '', supplier: form.supplier, include_drafts: false, include_paused: false, rows: [blank()] }); refresh() },
+    onSuccess: (r) => { setDone(r); setDoneOrders({ ids: r.receipts.map((x) => x.order_id), date: form.date }); setPlan(null); setDraft(null); setPhotos([]); setForm(emptyForm(form.supplier)); setLines([blankLine(), blankLine(), blankLine()]); setSplit({}); refresh() },
   })
   const blocked = plan?.unallocated.some((u) => !u.can_record_unmatched) ?? false
-  const label = (r: IncomingRow) => (r.sku ? `${r.sku} · ${r.color} · ${r.size}` : 'dòng mới')
 
   return (
     <>
-      <PageHeader title="Hàng về (cộng dồn)" subtitle="Chọn xưởng, nhập SKU và số lượng thực về, xem phân bổ theo lệnh cũ trước, rồi xác nhận. Nhận hàng không tăng tồn và chưa phải đạt QC." />
+      <PageHeader title="Nhận đơn hàng sản xuất" subtitle="Nhập đúng như phiếu kiểm kê giấy: đầu phiếu, rồi mỗi dòng một mã và màu theo size. Xem phân bổ theo lệnh cũ trước, rồi xác nhận. Nhận hàng không tăng tồn và chưa phải đạt QC." />
       <div className="space-y-6">
         <ReadOnlyNotice need="receive" />
         {done && (
           <Notice tone="success">Đã ghi nhận {fmtNum(done.received)} sản phẩm ({fmtNum(done.matched_received)} vào lệnh, {fmtNum(done.unmatched_received)} chưa đối chiếu).{' '}
             {done.receipts.map((r) => <Link key={r.order_id} className="mr-2 underline" to={`/production/orders?order=${r.order_id}`}>{r.code} · {r.number} ({fmtNum(r.received)})</Link>)}
-            Bước tiếp theo: <Link className="underline" to="/production/qc">QC hàng về</Link>.</Notice>
+            Bước tiếp theo: <Link className="underline" to="/production/qc">Kiểm soát chất lượng</Link>.</Notice>
         )}
+        {doneOrders && orders.data && <ShortagePanel orders={orders.data.filter((o) => doneOrders.ids.includes(o.id))} receivedAt={doneOrders.date} />}
         {perms.receive && (
-          <Card title="1. Hàng thực về">
+          <Card title="1. Phiếu kiểm kê hàng hóa về kho" description="Các ô giống phiếu giấy. Bao số bỏ trống nghĩa là cùng bao với dòng trên.">
             {catalogue.isLoading && <Spinner />}
             <ErrorBox error={catalogue.error ?? orders.error} />
-            <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="Nhà xưởng trả hàng" hint="Bắt buộc khi SKU đang chờ ở nhiều xưởng hoặc có hàng chưa đối chiếu.">
-                  <input list="rcv-suppliers" value={form.supplier} onChange={(e) => change({ supplier: e.target.value })} /></Field>
-                <Field label="Ngày hàng về" hint="Ghi lùi ngày cần quyền duyệt ngoại lệ."><input type="date" max={today()} value={form.date} onChange={(e) => change({ date: e.target.value })} /></Field>
-                <Field label="Ghi chú"><input value={form.note} maxLength={1000} onChange={(e) => change({ note: e.target.value })} /></Field>
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <Field label="Nhà cung cấp" hint="Bắt buộc khi SKU đang chờ ở nhiều xưởng hoặc có hàng chưa đối chiếu.">
+                  <input list="rcv-suppliers" value={form.supplier} onChange={(e) => change({ supplier: e.target.value })} placeholder="Tên xưởng" /></Field>
+                <Field label="Phiếu số" hint="Số ghi trên phiếu giấy (nếu có)."><input value={form.slip_no ?? ''} maxLength={60} onChange={(e) => change({ slip_no: e.target.value })} /></Field>
+                <Field label="Ngày nhập hàng" hint="Ghi lùi ngày cần quyền duyệt ngoại lệ."><input type="date" max={today()} value={form.date} onChange={(e) => change({ date: e.target.value })} /></Field>
+                <Field label="Thời gian kiểm hàng" hint="Giờ Việt Nam."><input type="datetime-local" value={form.checked_at ?? ''} onChange={(e) => change({ checked_at: e.target.value })} /></Field>
+                <Field label="Người kiểm hàng" hint="Gõ tên rồi bấm Enter hoặc dấu phẩy. Tối đa 10 người." className="xl:col-span-2">
+                  <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2 py-1 focus-within:border-brand-600 focus-within:ring-3 focus-within:ring-brand-500/20">
+                    {(form.inspectors ?? []).map((n) => (
+                      <span key={n} className="inline-flex items-center gap-1 rounded-md bg-brand-50 py-0.5 pl-2 pr-1 text-[13px] font-medium text-brand-700">{n}
+                        <button type="button" aria-label={`Bỏ ${n}`} className="grid h-5 w-5 place-items-center rounded hover:bg-brand-100" onClick={() => change({ inspectors: (form.inspectors ?? []).filter((x) => x !== n) })}><X className="h-3 w-3" aria-hidden /></button></span>
+                    ))}
+                    <input className="!min-h-8 min-w-32 flex-1 !border-0 !p-1 !ring-0" aria-label="Thêm người kiểm hàng" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} onKeyDown={nameKey} onBlur={addName} />
+                  </div>
+                </Field>
+                <Field label="Ghi chú" className="sm:col-span-2 xl:col-span-3"><input value={form.note} maxLength={600} onChange={(e) => change({ note: e.target.value })} /></Field>
               </div>
               <datalist id="rcv-suppliers">{suppliers.map((s) => <option key={s} value={s} />)}</datalist>
-              <ul className="space-y-2">
-                {form.rows.map((r) => (
-                  <ReceiveRow key={r.id} row={r} items={items} orders={live} onChange={(p) => row(r.id, p)}
-                    onRemove={form.rows.length > 1 ? () => change({ rows: form.rows.filter((x) => x.id !== r.id) }) : undefined} label={label(r)} />
-                ))}
-              </ul>
+              <ReceivingSheet lines={lines} onChange={editLines} items={items} aliases={aliases.data ?? []} orders={live} />
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" size="sm" variant="secondary" onClick={() => change({ rows: [...form.rows, blank()] })}><Plus className="h-4 w-4" />Thêm dòng</Button>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.include_drafts} onChange={(e) => change({ include_drafts: e.target.checked })} />Tính cả lệnh Nháp</label>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.include_paused} onChange={(e) => change({ include_paused: e.target.checked })} />Tính cả lệnh Tạm dừng</label>
-                {!draft && <PickFiles label={photos.length ? `${photos.length} ảnh phiếu đã chọn` : 'Ảnh phiếu giao (tùy chọn)'} onPick={setPhotos} />}
+                {!draft && <PickFiles label={photos.length ? `${photos.length} ảnh phiếu đã chọn` : 'Ảnh phiếu giấy (tùy chọn)'} onPick={setPhotos} />}
               </div>
-              <Button type="button" disabled={!filled().rows.some((r) => (r.qty ?? 0) > 0)} loading={preview.isPending} onClick={() => preview.mutate()}><Calculator className="h-4 w-4" />Xem trước cộng dồn</Button>
+              <Button type="button" disabled={!rows.length} loading={preview.isPending} onClick={() => preview.mutate()}><Calculator className="h-4 w-4" />Xem trước cộng dồn ({rows.reduce((n, r) => n + (r.qty ?? 0), 0)} sản phẩm)</Button>
               <ErrorBox error={preview.error} />
             </div>
           </Card>
@@ -106,7 +129,7 @@ export default function ProductionReceiving() {
               {plan.unallocated.map((u) => (
                 <Notice key={u.row_id} tone={u.can_record_unmatched ? 'warning' : 'danger'}>
                   <b>{u.sku} · {u.color} · {u.size}: {fmtNum(u.qty)} chưa phân bổ.</b> {u.reason}
-                  {u.reason.includes('chuẩn mẫu khác nhau') && <div className="mt-1"><Button type="button" size="sm" variant="secondary" onClick={() => row(u.row_id, { split_by_standard: true })}>Tôi xác nhận: chia FIFO và tách lô QC theo từng chuẩn</Button> (sau đó xem trước lại)</div>}
+                  {u.reason.includes('chuẩn mẫu khác nhau') && <div className="mt-1"><Button type="button" size="sm" variant="secondary" onClick={() => { setSplit((c) => ({ ...c, [u.row_id]: true })); setPlan(null); setChecked(false) }}>Tôi xác nhận: chia FIFO và tách lô QC theo từng chuẩn</Button> (sau đó xem trước lại)</div>}
                 </Notice>
               ))}
               {plan.remaining > 0 && !blocked && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={acceptUnmatched} onChange={(e) => setAcceptUnmatched(e.target.checked)} />Ghi phần chưa phân bổ vào sổ "chưa đối chiếu lệnh" (không trừ nợ lệnh nào; cần chọn xưởng)</label>}
@@ -128,40 +151,5 @@ export default function ProductionReceiving() {
         <Notice tone="info">Hàng <b>sửa xong gửi lại</b> không nhập ở đây: mở case tại <Link className="underline" to="/production/defects">Hàng lỗi/hỏng</Link> và dùng "Nhận lại hàng sửa". Hàng <b>mới giao bù</b> cũng thao tác từ case đó. Phiếu theo bao, JSON và ảnh cũ: <Link className="underline" to="/production/legacy">Tra cứu hàng về cũ</Link>.</Notice>
       </div>
     </>
-  )
-}
-
-function ReceiveRow({ row, items, orders, onChange, onRemove, label }: { row: IncomingRow; items: ForecastTable['items']; orders: Order[]; onChange: (p: Partial<IncomingRow>) => void; onRemove?: () => void; label: string }) {
-  const [search, setSearch] = useState('')
-  const [free, setFree] = useState(false)
-  const found = items.filter((v) => !search || matches(`${v.product_code} ${v.color} ${v.size} ${v.name}`, search)).slice(0, 200)
-  const holding = orders.filter((o) => o.lines.some((l) => l.variant_id === row.variant_id))
-  const pick = (id: string) => {
-    const v = items.find((x) => x.id === Number(id))
-    onChange(v ? { variant_id: v.id, sku: v.product_code, color: v.color, size: v.size, order_id: null, excess_order_id: null, split_by_standard: false } : { variant_id: null, sku: '', color: '' })
-  }
-  return (
-    <li className="space-y-2 rounded-lg border border-ink-100 p-3">
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_6rem_auto] sm:items-end">
-        {!free ? <>
-          <Field label="Tìm SKU"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="mã, màu, size" /></Field>
-          <Field label="Mã · màu · size"><select value={row.variant_id ?? ''} onChange={(e) => pick(e.target.value)}><option value="">Chọn SKU ({found.length})</option>{found.map((v) => <option key={v.id} value={v.id}>{v.product_code} · {v.color} · {v.size}</option>)}</select></Field>
-        </> : <>
-          <Field label="Mã (như trên phiếu)"><input value={row.sku} onChange={(e) => onChange({ sku: e.target.value })} /></Field>
-          <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-2"><Field label="Màu (giữ nguyên mô tả nguồn)"><input value={row.color} onChange={(e) => onChange({ color: e.target.value })} /></Field>
-            <Field label="Size"><select value={row.size} onChange={(e) => onChange({ size: e.target.value as Size })}>{SIZES.map((s) => <option key={s}>{s}</option>)}</select></Field></div>
-        </>}
-        <Field label="Số lượng"><input className="num text-right" inputMode="numeric" aria-label={`Số lượng ${label}`} value={row.qty ?? ''} onChange={(e) => onChange({ qty: e.target.value.trim() === '' ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) })} /></Field>
-        {onRemove ? <Button type="button" size="sm" variant="ghost" aria-label={`Bỏ ${label}`} onClick={onRemove}><Trash2 className="h-4 w-4 text-rose-600" /></Button> : <span />}
-      </div>
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <label className="flex items-center gap-1"><input type="checkbox" checked={free} onChange={(e) => { setFree(e.target.checked); onChange({ variant_id: null, sku: '', color: '', mode: e.target.checked ? 'unmatched' : 'auto', order_id: null }) }} />Chưa rõ SKU / màu</label>
-        <select className="!w-64" aria-label={`Cách phân bổ ${label}`} value={row.mode} disabled={free} onChange={(e) => onChange({ mode: e.target.value as IncomingRow['mode'], order_id: null, excess_order_id: null })}>
-          <option value="auto">Tự động: lệnh cũ nhận trước</option><option value="manual">Chọn lệnh nhận</option><option value="unmatched">Chưa đối chiếu lệnh</option></select>
-        {row.mode === 'manual' && <select className="!w-64" aria-label={`Lệnh nhận ${label}`} value={row.order_id ?? ''} onChange={(e) => onChange({ order_id: e.target.value || null })}><option value="">Chọn lệnh</option>{holding.map((o) => <option key={o.id} value={o.id}>{o.code} · {o.supplier}</option>)}</select>}
-        {row.mode === 'auto' && holding.length > 0 && <select className="!w-64" aria-label={`Lệnh nhận phần dư ${label}`} value={row.excess_order_id ?? ''} onChange={(e) => onChange({ excess_order_id: e.target.value || null })}><option value="">Phần dư: chưa chỉ định</option>{holding.map((o) => <option key={o.id} value={o.id}>Phần dư vào {o.code}</option>)}</select>}
-        {row.split_by_standard && <Badge tone="brand">Đã xác nhận tách lô theo chuẩn</Badge>}
-      </div>
-    </li>
   )
 }

@@ -460,6 +460,65 @@ class DefectAction(WorkspaceScoped, Base):
     at: Mapped[datetime] = _created()
 
 
+# ---------------------------------------------------------------- 05 settings, action executors, hand-over records
+
+class ProductionSetting(Base):
+    """One JSON setting of the production module per workspace and key (e.g. the warehouse QC-accepted goods go into)."""
+    __tablename__ = "prd_settings"
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_by: Mapped[uuid.UUID | None] = _user()
+    updated_at: Mapped[datetime] = _touched()
+
+
+class ActionExecutor(WorkspaceScoped, Base):
+    """Who carried out a send-repair / return / scrap action: a supplier partner of Master Data (name kept as a snapshot)."""
+    __tablename__ = "prd_action_executors"
+    action_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("prd_defect_actions.id"), primary_key=True)
+    partner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)  # no FK: the snapshot survives partner changes
+    partner_name: Mapped[str] = _name()
+
+
+class DefectHandover(WorkspaceScoped, Base):
+    """"Biên bản bàn giao hàng lỗi": a printable record of defective goods handed back to a workshop. Documents only."""
+    __tablename__ = "prd_defect_handovers"
+    __table_args__ = (UniqueConstraint("workspace_id", "code", name="uq_prd_handover_code"),
+                      Index("ix_prd_handover_date", "workspace_id", "handed_date"))
+    id: Mapped[uuid.UUID] = _pk()
+    code: Mapped[str] = mapped_column(String(40))
+    supplier: Mapped[str] = mapped_column(String(200))
+    handed_date: Mapped[date] = mapped_column(Date)
+    handed_by: Mapped[str] = mapped_column(String(200), default="")
+    received_by: Mapped[str] = mapped_column(String(200), default="")
+    note: Mapped[str] = mapped_column(String(1000), default="")
+    created_by: Mapped[uuid.UUID | None] = _user()
+    created_name: Mapped[str] = _name()
+    created_at: Mapped[datetime] = _created()
+
+
+class DefectHandoverLine(WorkspaceScoped, Base):
+    """A snapshot of one case at the time of the record: later changes of the case never alter the printed document."""
+    __tablename__ = "prd_defect_handover_lines"
+    __table_args__ = (UniqueConstraint("handover_id", "case_id", name="uq_prd_handover_case"),
+                      CheckConstraint("qty > 0", name="ck_prd_handover_qty"))
+    id: Mapped[int] = _seq()
+    handover_id: Mapped[uuid.UUID] = _ref("prd_defect_handovers.id")
+    case_id: Mapped[uuid.UUID] = _ref("prd_defect_cases.id")
+    case_code: Mapped[str] = mapped_column(String(40))
+    sku: Mapped[str] = mapped_column(String(90))
+    color: Mapped[str] = mapped_column(String(200))
+    size: Mapped[str] = mapped_column(String(4))
+    qty: Mapped[int] = mapped_column(Integer)
+    reasons: Mapped[str] = mapped_column(Text, default="")  # defect names joined
+    severity: Mapped[str] = mapped_column(String(40), default="")
+    order_code: Mapped[str] = mapped_column(String(90), default="")
+    receipt_number: Mapped[str] = mapped_column(String(40), default="")
+    standard: Mapped[str] = mapped_column(String(300), default="")
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
 # ---------------------------------------------------------------- documents and photos of the new objects
 
 class ProductionFile(WorkspaceScoped, Base):
@@ -495,7 +554,8 @@ BEGIN RAISE EXCEPTION 'Lich su san xuat chi duoc ghi them, khong sua hoac xoa'; 
 
 for _model in (Event, Request, FormulaVersion, SampleReview, SampleMarketNote, OrderMeta, LineBinding, OrderConfirmation,
                DeliveryBatch, OrderClosure, OrderClosureReversal, ReceiptMeta, QcSource, Baseline, SourceStandard,
-               QcDisposition, QcMeasurement, Acceptance, DefectAction, ProductionFile):
+               QcDisposition, QcMeasurement, Acceptance, DefectAction, ProductionFile, ActionExecutor, DefectHandover,
+               DefectHandoverLine):
     _table = _model.__table__
     event.listen(_table, "after_create", _APPEND_ONLY_FN)
     event.listen(_table, "after_create", DDL(

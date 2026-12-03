@@ -9,12 +9,12 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from .production import RETIRED_SIZES, SIZES, code_of, color_key, normalize_label
+from .production import RETIRED_SIZES, SIZES, VN_TZ, code_of, color_key, normalize_label
 
 MAX_ALLOCATION_ORDERS = 200
 MAX_ALLOCATION_LINES = 1000
@@ -22,6 +22,79 @@ MAX_ALLOCATION_LINES = 1000
 
 class IncomingError(ValueError):
     pass
+
+
+# ---------------------------------------------------------------- header of the paper slip ("phiếu kiểm kê")
+# Who counted, when and under which paper number. It documents the slip only: it never takes part in the FIFO allocation.
+
+HEADER_DEFAULTS: dict[str, Any] = {"slip_no": "", "inspectors": [], "checked_at": None}
+_CHECKED_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+
+
+def parse_checked_at(value: str | None, now: datetime | None = None) -> str | None:
+    """ISO datetime with a time zone, or a plain ``YYYY-MM-DDTHH:MM`` read as Vietnam time -> ISO text in Vietnam time."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        if not _CHECKED_RE.match(text):
+            raise ValueError
+        at = datetime.fromisoformat(text)
+    except ValueError:
+        raise IncomingError("Thời điểm kiểm không hợp lệ (dạng 2026-11-30T08:30, có thể kèm múi giờ).") from None
+    at = (at.replace(tzinfo=VN_TZ) if at.tzinfo is None else at).astimezone(VN_TZ)
+    if at > (now or datetime.now(VN_TZ)) + timedelta(minutes=5):  # a few minutes of clock skew between phone and server
+        raise IncomingError("Thời điểm kiểm không được ở tương lai.")
+    if at.year < 2000:
+        raise IncomingError("Thời điểm kiểm không hợp lệ.")
+    return at.isoformat(timespec="seconds")
+
+
+def clean_inspectors(names: Any) -> list[str]:
+    if not isinstance(names, (list, tuple)) or len(names) > 10:
+        raise IncomingError("Người kiểm tối đa 10 người.")
+    out: list[str] = []
+    for n in names:
+        name = " ".join(str(n if n is not None else "").split())
+        if not 1 <= len(name) <= 80:
+            raise IncomingError("Tên người kiểm cần từ 1 đến 80 ký tự, không để trống.")
+        if name.casefold() in {x.casefold() for x in out}:
+            raise IncomingError(f"Người kiểm '{name}' bị nhập trùng.")
+        out.append(name)
+    return out
+
+
+def clean_header(form: dict) -> dict[str, Any]:
+    slip = " ".join(str(form.get("slip_no") or "").split())
+    if len(slip) > 60:
+        raise IncomingError("Số phiếu giấy tối đa 60 ký tự.")
+    return {"slip_no": slip, "inspectors": clean_inspectors(form.get("inspectors") or []),
+            "checked_at": parse_checked_at(form.get("checked_at"))}
+
+
+def without_header(form: dict) -> dict:
+    """The form as the allocation sees it: changing the paper-slip header never needs a new FIFO preview."""
+    return {k: v for k, v in form.items() if k not in HEADER_DEFAULTS}
+
+
+def header_line(form: dict) -> str:
+    """e.g. ``Phiếu giấy số 12 · Người kiểm: Ngọc, Oanh · Kiểm lúc 30/11/2026 08:30`` (only the parts that were given)."""
+    parts = []
+    if form.get("slip_no"):
+        parts.append(f"Phiếu giấy số {form['slip_no']}")
+    if form.get("inspectors"):
+        parts.append("Người kiểm: " + ", ".join(form["inspectors"]))
+    if form.get("checked_at"):
+        parts.append("Kiểm lúc " + datetime.fromisoformat(form["checked_at"]).astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M"))
+    return " · ".join(parts)
+
+
+def with_header(note: str, form: dict, limit: int = 1000) -> str:
+    """The receipt note: the person's note first, then the header line. The line is never cut off by the length limit."""
+    line = header_line(form)[:limit]
+    if not line:
+        return note[:limit]
+    return (note[:max(0, limit - len(line) - 1)].rstrip() + "\n" + line).lstrip("\n")
 
 
 def _matching(order: dict, row: dict) -> dict | None:

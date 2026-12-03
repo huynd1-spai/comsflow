@@ -49,6 +49,10 @@ def clean_form(form: dict) -> dict:
         qty = r.get("qty")
         if qty is not None and not 0 <= qty <= eng.MAX_QTY:
             errors.append(f"Ô {n}: số lượng phải là số nguyên từ 0 đến 1.000.000.")
+    try:
+        form = {**form, **rules.clean_header(form)}
+    except rules.IncomingError as e:
+        errors.append(str(e))
     if errors:
         bad("Phiếu nhập chưa hợp lệ.", errors[:30])
     return form
@@ -75,7 +79,7 @@ def draft_detail(db: Session, d: IncomingDraft) -> dict:
     images = db.execute(select(InspectionImage.id, InspectionImage.name, InspectionImage.mime)
                         .where(InspectionImage.draft_id == d.id).order_by(InspectionImage.name, InspectionImage.id)).all()
     src = db.scalar(select(JsonSource).where(JsonSource.draft_id == d.id))
-    return {**draft_summary(d), "form": d.form, "result": d.result,
+    return {**draft_summary(d), "form": {**rules.HEADER_DEFAULTS, **d.form}, "result": d.result,
             "images": [{"id": str(i.id), "name": i.name, "mime": i.mime} for i in images],
             "json_source": None if src is None else {"document_id": src.document_id, "original_total": src.original_total,
                                                      "document": src.source.get("document"), "notes": src.source.get("notes")}}
@@ -89,7 +93,8 @@ def list_drafts(db: Session, ctx: Ctx) -> list[dict]:
 
 def new_draft(db: Session, ctx: Ctx, form: dict | None = None) -> IncomingDraft:
     d = IncomingDraft(id=uuid.uuid4(), workspace_id=ctx.workspace_id, user_id=ctx.user.id, user_name=user_name(ctx), version=1,
-                      state="draft", form=form or {"date": eng.vn_today().isoformat(), "note": "", "rows": []})
+                      state="draft",
+                      form=form or {"date": eng.vn_today().isoformat(), "note": "", "rows": [], **rules.HEADER_DEFAULTS})
     db.add(d)
     db.flush()
     return d
@@ -147,7 +152,7 @@ def preview_allocation(db: Session, ctx: Ctx, draft_id: uuid.UUID, version: int,
     orders = ords.order_rows(db, ctx.workspace_id, populate=True)
     plan = _allocate(form, orders)
     p = svc.create_preview(db, ctx, "incoming-allocation",
-                           {"draft_id": str(d.id), "version": d.version, "form_hash": svc.digest(form),
+                           {"draft_id": str(d.id), "version": d.version, "form_hash": svc.digest(rules.without_header(form)),
                             "snapshot": svc.digest(rules.allocation_snapshot(form, orders)), "plan": plan})
     return {"id": str(p.id), **plan}
 
@@ -187,7 +192,7 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
         preview = svc.load_preview(db, ctx, uuid.UUID(str(data["preview_id"])), "incoming-allocation")
         stale = "Bảng phân bổ đã hết hạn hoặc phiếu đã đổi. Bấm 'Tự động cộng dồn' lại."
         if (preview.status != "pending" or preview.body["draft_id"] != str(d.id) or preview.body["version"] != d.version
-                or preview.body["form_hash"] != svc.digest(form)):
+                or preview.body["form_hash"] != svc.digest(rules.without_header(form))):
             conflict(stale)
         svc.check_fresh(preview, stale)
         # lock every order that could matter, in a stable order, then compare the whole snapshot again
@@ -241,7 +246,7 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
                 if aliases.get(key, line.color) != line.color:
                     bad("Cùng mã và cách viết màu đang trỏ sang hai màu khác nhau.")
                 aliases[key] = line.color
-        note = f"Phiếu hàng về {str(d.id)[:8]}. {form.get('note') or ''}"[:1000]
+        note = rules.with_header(f"Phiếu hàng về {str(d.id)[:8]}. {form.get('note') or ''}", form)
         result, _ = ords.receive(db, ctx, o.id, f"incoming-{d.id}", versions[oid], day, note,
                                  [{"line_id": k, "qty": v} for k, v in quantities.items()], draft_id=d.id)
         results.append(result)
@@ -260,7 +265,8 @@ def confirm_draft(db: Session, ctx: Ctx, draft_id: uuid.UUID, data: dict) -> dic
         item = UnmatchedReceipt(id=uuid.uuid4(), workspace_id=ctx.workspace_id, draft_id=d.id, source_row_id=str(r["id"])[:60],
                                 received_date=day, supplier_name=supplier, product_code=eng.code_of(r["sku"]), color=r["color"].strip(),
                                 size=r["size"], qty=u["qty"], bag=(r.get("bag") or "")[:80], variant_id=r.get("variant_id"),
-                                reason=u["reason"][:450], note=form.get("note") or "", user_id=ctx.user.id, user_name=user_name(ctx))
+                                reason=u["reason"][:450], note=rules.with_header(form.get("note") or "", form, 2000),
+                                user_id=ctx.user.id, user_name=user_name(ctx))
         db.add(item)
         unmatched_rows.append(item)
         unmatched.append({"id": str(item.id), "sku": item.product_code, "color": item.color, "size": item.size, "qty": item.qty,

@@ -5,11 +5,12 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy.orm import Session
 
 from ..core.db import get_db
 from ..core.deps import Ctx
+from ..engines import production_incoming as rules
 from ..services import production as svc
 from ..services import production_incoming as incoming
 from ..services import production_media as media
@@ -44,7 +45,32 @@ class Form_(BaseModel):
     include_drafts: bool = False
     include_paused: bool = False
     split_by_standard: bool = False
+    # header of the paper slip: documents who counted what and when, never affects the allocation
+    slip_no: str = Field("", max_length=60)
+    inspectors: list[str] = Field(default_factory=list, max_length=10)
+    checked_at: str | None = None
     rows: list[Row] = Field(max_length=1000)
+
+    @field_validator("slip_no")
+    @classmethod
+    def _slip_no(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("inspectors")
+    @classmethod
+    def _inspectors(cls, v: list[str]) -> list[str]:
+        try:
+            return rules.clean_inspectors(v)
+        except rules.IncomingError as e:
+            raise ValueError(str(e)) from None
+
+    @field_validator("checked_at")
+    @classmethod
+    def _checked_at(cls, v: str | None) -> str | None:
+        try:
+            return rules.parse_checked_at(v)
+        except rules.IncomingError as e:
+            raise ValueError(str(e)) from None
 
 
 class SaveIn(BaseModel):

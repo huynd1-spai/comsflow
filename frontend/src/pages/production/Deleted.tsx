@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { OrderList } from '../../components/production-order-list'
+import { OrdersViews } from '../../components/production-orders-nav'
 import type { Order } from '../../components/production-model'
 import { ReadOnlyNotice } from '../../components/production-parts'
 import { ErrorBox, PageHeader, Spinner } from '../../components/ui'
@@ -14,6 +15,7 @@ export default function ProductionDeleted() {
     <>
       <PageHeader title="Lệnh đã xóa" subtitle="Dữ liệu, biên nhận và nhật ký được giữ nguyên; có thể khôi phục. Mã lệnh đã dùng không được cấp lại." />
       <div className="space-y-6">
+        <OrdersViews current="deleted" />
         <ReadOnlyNotice need="archive" />
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.isLoading && <Spinner />}
