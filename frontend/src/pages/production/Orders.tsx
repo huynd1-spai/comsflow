@@ -2,7 +2,7 @@
 // the share report (list + chart) and the progress board. History and deleted orders share the same view bar.
 import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { OrderFormModal } from '../../components/production-order-form'
 import { dropOrderDraft, readOrderDraft } from '../../components/production-order-draft'
@@ -28,8 +28,6 @@ export default function ProductionOrders({ startNew = false }: { startNew?: bool
   const [tab, setTab] = useKept<View>('ProductionOrders.tab', 'list', VIEWS.includes(link as View) ? (link as View) : null)
   // lines handed over by "Lên lệnh nhanh", or an order that was being typed before a trip to the product page
   const [quick, setQuick] = useState<QuickLine[] | null>(() => (location.state as { quick?: QuickLine[] } | null)?.quick ?? null)
-  const opened = useRef(false)
-  useEffect(() => { if (startNew && perms.order && !opened.current) { opened.current = true; setQuick((cur) => cur ?? []) } }, [startNew, perms.order])
   const [resume] = useState(() => (startNew && params.get('resume') === '1' ? readOrderDraft() : null))
   const setFlash = toastResult
   const openId = params.get('order')
@@ -45,8 +43,11 @@ export default function ProductionOrders({ startNew = false }: { startNew?: bool
     <>
       <PageHeader title={startNew ? 'Lên đơn sản xuất' : 'Quản lý đơn sản xuất'}
         subtitle={startNew ? 'Lệnh mới luôn là Nháp; chỉ "Xác nhận sản xuất" (mỗi dòng có mẫu chốt) mới đưa vào sản xuất.' : 'Danh sách lệnh, tỷ trọng mã chờ sản xuất, tiến độ, lịch sử giao nhận và lệnh đã xóa.'}
-        actions={perms.order ? <Button onClick={() => setQuick([])}><Plus className="h-4 w-4" />Tạo lệnh sản xuất</Button> : undefined} />
-      <div className="space-y-6">
+        actions={perms.order && !startNew ? <Button onClick={() => navigate('/production/orders/new')}><Plus className="h-4 w-4" />Tạo lệnh sản xuất</Button> : undefined} />
+      {startNew && (perms.order
+        ? <OrderFormModal page order={null} quick={quick ?? []} resume={resume} onClose={closeForm} onSaved={(o) => { closeForm(); setFlash(`Đã lưu lệnh ${o.code}.`) }} />
+        : <ReadOnlyNotice need="order" />)}
+      {!startNew && <div className="space-y-6">
         <ReadOnlyNotice need="order" />
         <OrdersViews current={tab} onSelect={setTab} />
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
@@ -61,8 +62,8 @@ export default function ProductionOrders({ startNew = false }: { startNew?: bool
         {q.data && tab === 'progress' && <ProgressBoard orders={q.data} onOpen={(id) => { setTab('list'); setOpen(id) }} />}
         {openId && tab !== 'list' && !q.isLoading && <Notice tone="info">Đang mở lệnh từ báo cáo. <Button size="sm" variant="secondary" onClick={() => setTab('list')}>Xem trong danh sách lệnh</Button></Notice>}
         <Notice tone="info">"Đã gửi xưởng" chỉ là thông tin nội bộ: ứng dụng không gửi email hay tin nhắn. Nhận hàng không tự cộng tồn kho; tồn chỉ tăng khi duyệt QC (nếu đã bật ở Sổ kho ERP). Xóa mềm khác với hủy phần còn chờ.</Notice>
-      </div>
-      {quick && perms.order && <OrderFormModal order={null} quick={quick} resume={resume} onClose={closeForm} onSaved={(o) => { closeForm(); setFlash(`Đã lưu lệnh ${o.code}.`) }} />}
+      </div>}
+      {!startNew && quick && perms.order && <OrderFormModal order={null} quick={quick} resume={resume} onClose={closeForm} onSaved={(o) => { closeForm(); setFlash(`Đã lưu lệnh ${o.code}.`) }} />}
     </>
   )
 }

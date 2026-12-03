@@ -1,16 +1,17 @@
 // "01 Quản lý sản xuất mẫu": the list is the way into each technical file.
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { SampleDetailModal } from '../../components/production-sample-detail'
+import { STANDARD_POINTS, SampleDetailModal } from '../../components/production-sample-detail'
 import { useAuthImage } from '../../components/production-parts'
 import { useCapabilities, useRefresh } from '../../components/production-quality-parts'
-import { SAMPLE_STATUSES, SAMPLE_TONE, type SampleDetail, type SampleList, type SampleListItem } from '../../components/production-quality-model'
+import { SAMPLE_STATUSES, SAMPLE_TONE, type Measurement, type SampleDetail, type SampleList, type SampleListItem } from '../../components/production-quality-model'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, CopyButton, Pagination } from '../../components/ui'
-import { get, post } from '../../lib/api'
+import { get, post, put } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
 import { useKept } from '../../lib/kept'
+import { SIZES } from '../../components/production-model'
 import { usePageSize } from '../../lib/prefs'
 
 export default function ProductionSamples() {
@@ -84,12 +85,35 @@ function NewSampleModal({ onClose, onSaved }: { onClose: () => void; onSaved: (s
   const refresh = useRefresh()
   const [f, setF] = useState({ name: '', temp_code: '', product_code: '', category: '', goods_type: '', season: '', workshop: '', owner_name: '', due_date: '' })
   const save = useMutation({
-    mutationFn: () => post<SampleDetail>('/production/samples', { ...f, goods_type: f.goods_type || null, due_date: f.due_date || null }),
+    mutationFn: async () => {
+      // after a failed specification save, a retry must not create the sample a second time
+      const created = made.current ?? await post<SampleDetail>('/production/samples', { ...f, goods_type: f.goods_type || null, due_date: f.due_date || null })
+      made.current = created
+      const rows = points.filter((p) => p.name.trim())
+      if (!rows.length) return created
+      // the specification goes into the first (draft) version right away, so the sample is born with its measurement table
+      const draft = created.versions.find((v) => v.state === 'draft') ?? created.versions[created.versions.length - 1]
+      const measurements: Measurement[] = rows.map((p, i) => ({
+        code: String.fromCharCode(65 + (i % 26)), name: p.name.trim(), method: p.method.trim(), unit: 'cm', mode: 'phẳng', colors: [], guide_file_id: null, required: true,
+        sizes: Object.fromEntries(sizes.filter((s) => p.values[s]?.trim()).map((s) => [s, { nominal: p.values[s].trim().replace(',', '.'), minus: p.tol.trim().replace(',', '.') || null, plus: p.tol.trim().replace(',', '.') || null }])),
+      }))
+      try {
+        await put(`/production/sample-versions/${draft.id}`, { version: draft.version, content: { sizes, measurements } })
+      } catch (e) {
+        throw new Error(`Đã tạo mẫu ${created.code} nhưng chưa lưu được thông số, hãy mở mẫu và nhập lại ở tab Thông số. ${e instanceof Error ? e.message : ''}`)
+      }
+      return created
+    },
     onSuccess: (s) => { refresh(); onSaved(s) },
   })
+  const made = useRef<SampleDetail | null>(null)
+  const [sizes, setSizes] = useState<string[]>(['S', 'M', 'L'])
+  const [points, setPoints] = useState<Point[]>(() => STANDARD_POINTS.slice(0, 3).map((p) => ({ name: p.name, method: p.method, tol: '1', values: {} })))
+  const setPoint = (i: number, patch: Partial<Point>) => setPoints((ps) => ps.map((p, n) => (n === i ? { ...p, ...patch } : p)))
+  const unused = STANDARD_POINTS.filter((p) => !points.some((x) => x.name === p.name))
   const text = (k: keyof typeof f, label: string, hint?: string) => <Field label={label} hint={hint}><input value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>
   return (
-    <Modal open title="Mẫu mới (ý tưởng)" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button disabled={!f.name.trim()} loading={save.isPending} onClick={() => save.mutate()}>Lưu ý tưởng</Button></>}>
+    <Modal open wide title="Mẫu mới (ý tưởng)" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button disabled={!f.name.trim()} loading={save.isPending} onClick={() => save.mutate()}>Lưu ý tưởng</Button></>}>
       <div className="space-y-3">
         <div className="grid gap-4 sm:grid-cols-2">
           {text('name', 'Tên mẫu (bắt buộc)')}{text('temp_code', 'Mã tạm')}{text('product_code', 'Mã sản phẩm', 'Có thể bổ sung sau; bắt buộc khi chốt.')}{text('category', 'Nhóm hàng')}
@@ -97,8 +121,34 @@ function NewSampleModal({ onClose, onSaved }: { onClose: () => void; onSaved: (s
           {text('season', 'Mùa / bộ sưu tập')}{text('workshop', 'Xưởng làm mẫu')}{text('owner_name', 'Người phụ trách', 'Để trống: là bạn.')}
           <Field label="Hạn hoàn tất"><input type="date" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} /></Field>
         </div>
+        <section className="space-y-2 rounded-lg border border-ink-100 p-3">
+          <h4 className="font-semibold">Thông số kích thước (cm)</h4>
+          <p className="text-[13px] text-ink-500">Nhập số đo chuẩn theo từng size và dung sai ± cho mỗi điểm đo. Để trống nếu chưa có, bổ sung sau ở tab Thông số. Cần Dài áo, Rộng ngực, Dài tay trước khi gửi nghiệm thu. Ảnh minh họa cách đo thêm ở tab Ảnh & tài liệu sau khi lưu.</p>
+          <div className="flex flex-wrap gap-4 text-sm"><span className="font-medium">Size:</span>{SIZES.map((s) => <label key={s} className="flex items-center gap-1"><input type="checkbox" checked={sizes.includes(s)} onChange={(e) => setSizes(e.target.checked ? SIZES.filter((x) => x === s || sizes.includes(x)) : sizes.filter((x) => x !== s))} />{s}</label>)}</div>
+          <div className="scroll-thin overflow-x-auto">
+            <table className="w-full min-w-[520px] border-collapse text-sm">
+              <thead><tr className="text-left text-[13px] text-ink-500"><th className="py-1 pr-2 font-medium">Điểm đo</th>{sizes.map((s) => <th key={s} className="px-1 py-1 font-medium">{s}</th>)}<th className="px-1 py-1 font-medium">Dung sai ±</th><th /></tr></thead>
+              <tbody>
+                {points.map((p, i) => (
+                  <tr key={i} className="align-top">
+                    <td className="py-1 pr-2"><input aria-label={`Tên điểm đo ${i + 1}`} value={p.name} maxLength={80} onChange={(e) => setPoint(i, { name: e.target.value })} /></td>
+                    {sizes.map((s) => <td key={s} className="px-1 py-1"><input aria-label={`${p.name || 'Điểm đo'} size ${s}`} inputMode="decimal" className="num !w-20 text-right" value={p.values[s] ?? ''} onChange={(e) => setPoint(i, { values: { ...p.values, [s]: e.target.value } })} /></td>)}
+                    <td className="px-1 py-1"><input aria-label={`Dung sai ${p.name || 'điểm đo'}`} inputMode="decimal" className="num !w-20 text-right" value={p.tol} onChange={(e) => setPoint(i, { tol: e.target.value })} /></td>
+                    <td className="py-1"><Button type="button" size="sm" variant="ghost" aria-label={`Bỏ điểm đo ${p.name}`} onClick={() => setPoints((ps) => ps.filter((_, n) => n !== i))}><Trash2 className="h-4 w-4 text-rose-600" /></Button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {unused.map((u) => <Button key={u.name} type="button" size="sm" variant="secondary" onClick={() => setPoints((ps) => [...ps, { name: u.name, method: u.method, tol: '1', values: {} }])}><Plus className="h-4 w-4" />{u.name}</Button>)}
+            <Button type="button" size="sm" variant="ghost" onClick={() => setPoints((ps) => [...ps, { name: '', method: '', tol: '1', values: {} }])}><Plus className="h-4 w-4" />Điểm đo khác</Button>
+          </div>
+        </section>
         <ErrorBox error={save.error} />
       </div>
     </Modal>
   )
 }
+
+interface Point { name: string; method: string; tol: string; values: Record<string, string> }

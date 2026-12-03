@@ -41,8 +41,9 @@ function initialGroups(order: Order | null, quick: QuickLine[]): Group[] {
   return [...groups.values()]
 }
 
-export function OrderFormModal({ order, quick = [], resume = null, onClose, onSaved }:
-  { order: Order | null; quick?: QuickLine[]; resume?: OrderDraft | null; onClose: () => void; onSaved: (o: Order, created: boolean) => void }) {
+/** `page` renders the same form inline on a normal page ("Lên đơn sản xuất"); without it the form is a dialog (editing from the list). */
+export function OrderFormModal({ order, quick = [], resume = null, page = false, onClose, onSaved }:
+  { order: Order | null; quick?: QuickLine[]; resume?: OrderDraft | null; page?: boolean; onClose: () => void; onSaved: (o: Order, created: boolean) => void }) {
   const qc = useQueryClient()
   const lk = useLookups()
   const table = useQuery({ queryKey: ['production', 'forecast'], queryFn: () => get<ForecastTable>('/production/forecast') })
@@ -154,9 +155,10 @@ export function OrderFormModal({ order, quick = [], resume = null, onClose, onSa
     if (!errs.length) save.mutate()
   }
 
-  return (
-    <Modal open wide title={order ? `Chỉnh sửa ${order.code}` : 'Lập lệnh sản xuất'} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh nháp'}</Button></>}>
+  const dialogTitle = order ? `Chỉnh sửa ${order.code}` : 'Lập lệnh sản xuất'
+  const footer = <><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh nháp'}</Button></>
+  const content = (
+    <>
       <form id="po-form" onSubmit={submit} className="space-y-4" noValidate>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
@@ -237,6 +239,16 @@ export function OrderFormModal({ order, quick = [], resume = null, onClose, onSa
         <ErrorBox error={save.error} />
       </form>
       {creatingSku && <AddSkuModal onClose={() => setCreatingSku(false)} onSaved={skuCreated} />}
+    </>
+  )
+  return page ? (
+    <section className="rounded-xl border border-ink-100 bg-white shadow-sm">
+      <div className="p-5">{content}</div>
+      <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-ink-100 bg-white/95 p-3 backdrop-blur">{footer}</div>
+    </section>
+  ) : (
+    <Modal open wide title={dialogTitle} onClose={onClose} footer={footer}>
+      {content}
     </Modal>
   )
 }

@@ -57,7 +57,7 @@ export default function ProductionForecast() {
 
   function quickOrder(list: ForecastItem[]) {
     const quick: QuickLine[] = list.filter((s) => s.forecast.need > 0).map((s) => ({ variant_id: s.id, sku: s.product_code, color: s.color, size: s.size, qty: s.forecast.need, priority: s.priority, goods_type: s.goods_type }))
-    navigate('/production/orders', { state: { quick } })
+    navigate('/production/orders/new', { state: { quick } })
   }
   const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const done = (message: string) => { setDialog(null); setFlash(message) }

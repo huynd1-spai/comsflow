@@ -83,6 +83,17 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
     return { ...x, checklist: [...x.checklist.filter((a) => a.code !== code), { ...old, ...patch }] }
   })
   const names = new Map(criteria.data?.defect_codes.map((d) => [d.code, d.name]))
+  /** Each measured piece against the locked sample: every point inside lower–upper (or overridden by an approver) is a pass. */
+  const verdicts = Array.from({ length: pieces }, (_, i) => i + 1).map((n) => {
+    const cells = points.map((p) => ({ p, m: measure(n, p.code) })).map(({ p, m }) => ({ p, m, ok: inBounds(m?.value ?? '', p.sizes[batch.size].lower, p.sizes[batch.size].upper) }))
+    const filled = cells.filter((x) => x.ok !== null)
+    const off = cells.filter((x) => x.ok === false && !x.m?.override)
+    return { n, started: filled.length > 0, complete: filled.length === points.length, off: off.map((x) => x.p.name), pass: filled.length === points.length && off.length === 0 }
+  }).filter((v) => v.started)
+  const measuredOk = verdicts.filter((v) => v.complete && v.pass).length
+  const measuredBad = verdicts.filter((v) => v.complete && !v.pass).length
+  const incomplete = verdicts.filter((v) => !v.complete).length
+  const specCode = criteria.data?.defect_codes.find((d) => d.active && /thông số|so do|sai-ts/i.test(`${d.name} ${d.code}`))?.code ?? criteria.data?.defect_codes.find((d) => d.active)?.code ?? ''
 
   return (
     <div className="space-y-4 text-sm">
@@ -157,6 +168,11 @@ function Body({ batch, onDiscarded, onRefusal }: { batch: BatchDetail; onDiscard
           ))}
           {editable && <Button type="button" size="sm" variant="secondary" onClick={() => setPieces(pieces + 1)}><Plus className="h-3.5 w-3.5" />Đo thêm một sản phẩm</Button>}
         </section>
+      )}
+
+      {points.length > 0 && (
+        <MeasureSummary batch={batch} editable={editable} verdicts={verdicts} ok={measuredOk} bad={measuredBad} incomplete={incomplete} code={specCode} codeName={names.get(specCode) ?? specCode}
+          onApply={(lines) => setC((x) => ({ ...x, lines: x.lines.map((l) => lines.find((n) => n.source_id === l.source_id) ?? l) }))} />
       )}
 
       <section className="space-y-2">
@@ -240,5 +256,42 @@ function LotHelper({ batch, criteria, onApply }: { batch: BatchDetail; criteria?
       </>}
       <ErrorBox error={run.error} />
     </div>
+  )
+}
+
+interface Verdict { n: number; complete: boolean; pass: boolean; off: string[] }
+
+/** The measured pieces compared with the locked sample: how many pass, how many are out of tolerance and on which point. */
+function MeasureSummary({ batch, editable, verdicts, ok, bad, incomplete, code, codeName, onApply }:
+  { batch: BatchDetail; editable: boolean; verdicts: Verdict[]; ok: number; bad: number; incomplete: number; code: string; codeName: string; onApply: (lines: QcLine[]) => void }) {
+  const run = useMutation({
+    mutationFn: () => post<{ lines: QcLine[] }>('/production/qc-batches/allocate-preview', {
+      source_ids: batch.sources.map((s) => s.id),
+      totals: [...(ok ? [{ disposition: 'accept', qty: ok, defect_codes: [] }] : []), ...(bad ? [{ disposition: 'rework', qty: bad, defect_codes: code ? [code] : [] }] : [])],
+    }),
+    onSuccess: (r) => onApply(r.lines.map(({ source_id, checked_qty, dispositions }) => ({ source_id, checked_qty, dispositions }))),
+  })
+  const byPoint = new Map<string, number>()
+  verdicts.forEach((v) => v.off.forEach((n) => byPoint.set(n, (byPoint.get(n) ?? 0) + 1)))
+  const done = ok + bad
+  return (
+    <section className="space-y-2 rounded-lg border border-brand-200 bg-brand-50/40 p-3">
+      <h4 className="font-semibold">Đối chiếu với mẫu chuẩn {batch.standard.label}</h4>
+      {verdicts.length === 0 ? <p className="text-ink-500">Nhập số đo của từng sản phẩm ở phần “Đo thông số” bên trên. Hệ thống so từng số với khoảng chuẩn − dung sai của mẫu rồi tính ra bao nhiêu sản phẩm đạt, bao nhiêu lỗi.</p> : (
+        <>
+          <div className="flex flex-wrap gap-2"><Badge tone="gray" icon={false}>Đã đo đủ {fmtNum(done)} sản phẩm</Badge><Badge tone="green">Đạt {fmtNum(ok)}</Badge><Badge tone={bad ? 'red' : 'gray'}>Lỗi lệch số đo {fmtNum(bad)}</Badge>{incomplete > 0 && <Badge tone="amber">Chưa đủ số đo {fmtNum(incomplete)}</Badge>}</div>
+          {bad > 0 && <p className="text-[13px]">Lệch ở: {[...byPoint].map(([n, k]) => `${n} (${k})`).join(', ')}. Sản phẩm: {verdicts.filter((v) => v.complete && !v.pass).map((v) => `#${v.n}`).join(', ')}.</p>}
+          {incomplete > 0 && <p className="text-[13px] text-amber-800">Sản phẩm {verdicts.filter((v) => !v.complete).map((v) => `#${v.n}`).join(', ')} mới đo một phần nên chưa được tính.</p>}
+          {editable && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" disabled={!done} loading={run.isPending} onClick={() => run.mutate()}>Dùng kết quả này làm số thực kiểm: {fmtNum(done)} (đạt {fmtNum(ok)}, lỗi {fmtNum(bad)})</Button>
+              {bad > 0 && <span className="text-xs text-ink-500">Lỗi được ghi là “Cần sửa” với mã “{codeName}”; đổi sang “Loại” hoặc thêm lỗi ngoại quan ở phần phân loại bên trên.</span>}
+            </div>
+          )}
+          <p className="text-xs text-ink-500">Chỉ tính các sản phẩm đã đo thật; hệ thống không suy ra cả lô từ vài sản phẩm. Muốn kiểm hết lô, đo đủ từng sản phẩm hoặc nhập tay số thực kiểm ở trên.</p>
+          <ErrorBox error={run.error} />
+        </>
+      )}
+    </section>
   )
 }

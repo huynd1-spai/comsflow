@@ -4,6 +4,7 @@ import { ClipboardCheck, FlaskConical, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { QcBatchModal } from '../../components/production-qc-batch'
+import { ReceiptDialog, ReceiptsTab } from '../../components/production-qc-receipts'
 import { PickFiles, Tabs, sendForm, useCapabilities, useRefresh } from '../../components/production-quality-parts'
 import { BATCH_STATE, SOURCE_STATE, type BatchDetail, type BatchSummary, type Source, type SourceList } from '../../components/production-quality-model'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Copyable, toast } from '../../components/ui'
@@ -11,14 +12,15 @@ import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 import { useKept } from '../../lib/kept'
 
-type Tab = 'pending' | 'blocked' | 'legacy' | 'done' | 'lots'
+type Tab = 'receipts' | 'pending' | 'blocked' | 'legacy' | 'done' | 'lots'
 const sourceKey = (s: Source) => s.id ?? (s.receipt_line_id !== null ? `line-${s.receipt_line_id}` : `unmatched-${s.unmatched_id}`)
 
 export default function ProductionQc() {
   const can = useCapabilities()
   const refresh = useRefresh()
   const [params, setParams] = useSearchParams()
-  const tab = (params.get('tab') as Tab) || 'pending'
+  const tab = (params.get('tab') as Tab) || 'receipts'
+  const slipId = params.get('slip')
   const lotId = params.get('lot')
   const go = (patch: Record<string, string>) => setParams({ tab, ...patch }, { replace: true })
   const [supplier, setSupplier] = useKept('ProductionQc.supplier', '')
@@ -45,7 +47,7 @@ export default function ProductionQc() {
         actions={can('settings') ? <Button variant="secondary" loading={demo.isPending} onClick={() => demo.mutate()}><FlaskConical className="h-4 w-4" />Tạo dữ liệu mẫu để thử QC</Button> : undefined} />
       <div className="space-y-6">
         <Tabs value={tab} onChange={(t) => { setPicked([]); setParams({ tab: t }, { replace: true }) }}
-          tabs={[['pending', `Chờ QC (${fmtNum(units.pending ?? 0)})`], ['blocked', `Chưa có mẫu chuẩn (${fmtNum(units.blocked ?? 0)})`], ['legacy', `Hàng cũ chưa đánh giá (${fmtNum(units.legacy ?? 0)})`], ['done', 'Nguồn đã kiểm'], ['lots', 'Lô QC']]} />
+          tabs={[['receipts', 'Phiếu nhận hàng'], ['pending', `Chờ QC (${fmtNum(units.pending ?? 0)})`], ['blocked', `Chưa có mẫu chuẩn (${fmtNum(units.blocked ?? 0)})`], ['legacy', `Hàng cũ chưa đánh giá (${fmtNum(units.legacy ?? 0)})`], ['done', 'Nguồn đã kiểm'], ['lots', 'Lô QC']]} />
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Nhà xưởng" className="min-w-[12rem]"><select value={supplier} onChange={(e) => { setSupplier(e.target.value); setPicked([]) }}><option value="">Tất cả</option>{all.data?.suppliers.map((s) => <option key={s}>{s}</option>)}</select></Field>
           {tab === 'pending' && can('qc_record') && <Button disabled={!chosen.length} loading={create.isPending} onClick={() => create.mutate()}><ClipboardCheck className="h-4 w-4" />Tạo lô QC ({chosen.length} nguồn)</Button>}
@@ -55,14 +57,15 @@ export default function ProductionQc() {
         {tab === 'blocked' && <Notice tone="warning"><b>“Treo” nghĩa là gì?</b> QC cần một <b>mẫu chuẩn</b> để so: các số đo và checklist của mẫu đã chốt cho mã hàng đó. Hàng này đã về nhưng mã chưa có mẫu nào được chốt, nên chưa thể kiểm và hệ thống giữ lại, không tự tính là đạt. Cách gỡ (người có quyền duyệt): chọn một bản mẫu đã chốt dùng cho đúng lô này, hoặc lập chuẩn ngoại lệ có tiêu chí và bằng chứng, bằng nút “Duyệt chuẩn” bên trên. Cách lâu dài: chốt mẫu của mã đó ở Hồ sơ mẫu.</Notice>}
         {tab === 'legacy' && <Notice tone="info">LEGACY_UNASSESSED: nhận trước khi có QC theo chuẩn. Không phải đạt, không phải lỗi, không nằm trong tỷ lệ nào. Biên nhận và ảnh cũ giữ nguyên.</Notice>}
         {(all.isLoading || lots.isLoading) && <Spinner />}
-        {tab !== 'lots' && all.data && (
+        {tab === 'receipts' && all.data && <ReceiptsTab sources={all.data.items} supplier={supplier} onOpenReceipt={(id) => setParams({ tab, slip: id }, { replace: true })} />}
+        {tab !== 'lots' && tab !== 'receipts' && all.data && (
           <Card padded={false}>
             {!rows.length ? <div className="p-4"><Empty>Không có nguồn hàng ở mục này.</Empty></div> : (
               <Table head={[...(selectable ? [{ label: ' ' }] : []), { label: 'Nguồn nhận' }, { label: 'SKU' }, { label: 'Xưởng' }, { label: 'Chuẩn' }, { label: 'Nhận', right: true }, { label: 'Chờ kiểm', right: true }, { label: 'Đạt', right: true }, { label: 'Sửa', right: true }, { label: 'Tái QC', right: true }, { label: 'Loại', right: true }]}>
                 {rows.map((s) => (
                   <tr key={sourceKey(s)}>
                     {selectable && <Td><input type="checkbox" aria-label={`Chọn nguồn ${s.receipt_number || 'chưa đối chiếu'} ${s.sku} ${s.size}`} checked={picked.includes(sourceKey(s))} onChange={(e) => setPicked(e.target.checked ? [...picked, sourceKey(s)] : picked.filter((x) => x !== sourceKey(s)))} /></Td>}
-                    <Td><b className="whitespace-nowrap">{s.receipt_number || 'Chưa đối chiếu lệnh'}</b><div className="text-xs text-ink-500">{fmtDate(s.date)}{s.order_code && <> · <Link className="underline" to={`/production/orders?order=${s.order_id}`}>{s.order_code}</Link></>}{s.origin === 'replacement' && ' · giao bù'}</div></Td>
+                    <Td>{s.receipt_id ? <button type="button" className="whitespace-nowrap font-bold text-brand-700 underline" onClick={() => setParams({ tab, slip: s.receipt_id! }, { replace: true })}>{s.receipt_number}</button> : <b className="whitespace-nowrap">{s.receipt_number || 'Chưa đối chiếu lệnh'}</b>}<div className="text-xs text-ink-500">{fmtDate(s.date)}{s.order_code && <> · <Link className="underline" to={`/production/orders?order=${s.order_id}`}>{s.order_code}</Link></>}{s.origin === 'replacement' && ' · giao bù'}</div></Td>
                     <Td className="min-w-32">{s.sku} · {s.color} · {s.size}</Td><Td>{s.supplier || '—'}</Td>
                     <Td>{s.standard ? <Badge tone="green">{s.standard.label}</Badge> : <Badge tone={SOURCE_STATE[s.state].tone}>{SOURCE_STATE[s.state].label}</Badge>}</Td>
                     <Td right>{fmtNum(s.qty)}</Td><Td right>{s.state === 'legacy' ? '—' : fmtNum(s.pending_first)}</Td><Td right>{s.state === 'legacy' || s.pending_first === s.qty ? 'Chưa kiểm' : fmtNum(s.accepted)}</Td><Td right>{fmtNum(s.rework_open)}</Td><Td right>{fmtNum(s.reqc)}</Td><Td right>{fmtNum(s.rejected)}</Td>
@@ -82,6 +85,7 @@ export default function ProductionQc() {
           </Card>
         )}
       </div>
+      {slipId && all.data && <ReceiptDialog id={slipId} sources={all.data.items} onClose={() => setParams({ tab }, { replace: true })} onOpenLot={(lot) => setParams({ tab: 'lots', lot }, { replace: true })} />}
       {lotId && <QcBatchModal id={lotId} onClose={() => go({})} />}
       {baseline && <BaselineModal sources={chosen} onClose={() => setBaseline(false)} onDone={() => { setBaseline(false); setPicked([]); refresh() }} />}
     </>

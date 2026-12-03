@@ -14,7 +14,7 @@ type Tab = 'spec' | 'files' | 'review' | 'market' | 'history'
 
 const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().trim()
 /** The standard shirt points; the first three are required before a sample can go to acceptance (same rule as the server). */
-const STANDARD_POINTS: { name: string; method: string; spellings: string[] }[] = [
+export const STANDARD_POINTS: { name: string; method: string; spellings: string[] }[] = [
   { name: 'Dài áo', method: 'Trải phẳng, đo từ đỉnh vai đến gấu áo', spellings: ['dai ao'] },
   { name: 'Rộng ngực', method: 'Đo phẳng, ngang dưới nách 2,5 cm', spellings: ['ngang nguc', 'rong nguc', 'vong nguc'] },
   { name: 'Dài tay', method: 'Đo từ đỉnh vai (hoặc điểm nối tay) đến hết cửa tay', spellings: ['dai tay'] },
