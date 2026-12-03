@@ -143,3 +143,15 @@ def test_permissions_by_role():
 def test_text_keys_keep_vietnamese_accents_in_colour_identity():
     assert eng.color_key(" Đỏ Mận ") == "đỏ mận" != eng.color_key("Đỏ")
     assert eng.normalize_label("Xám (phối tay xanh-than)") == "xam phoi tay xanh than"
+
+
+def test_sample_needs_the_core_measurement_points_before_acceptance():
+    from app.engines import production_samples as rules
+    names = ["Dài áo", "Ngang ngực", "Dài tay"]
+    full = [{"name": n} for n in names]
+    assert rules.missing_core_points(full) == []
+    assert rules.missing_core_points([{"name": "RỘNG NGỰC (đo phẳng)"}, {"name": "dai ao"}, {"name": "Dài tay áo"}]) == []
+    assert rules.missing_core_points([{"name": "Dài áo"}]) == ["Rộng ngực (ngang ngực)", "Dài tay"]
+    gaps = rules.review_gaps({"measurements": [{"name": "Dài áo"}], "checklist": []}, [{"kind": "actual"}])
+    assert any(g["field"] == "measurements.core" and "Dài tay" in g["message"] for g in gaps)
+    assert not any(g["field"] == "measurements.core" for g in rules.review_gaps({"measurements": full, "checklist": []}, [{"kind": "actual"}]))

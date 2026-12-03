@@ -6,7 +6,7 @@ import { post } from '../lib/api'
 import { SIZES } from './production-model'
 import { Button, ErrorBox, Field, Modal, Notice } from './ui'
 
-export function AddSkuModal({ onClose, onSaved }: { onClose: () => void; onSaved: (m: string) => void }) {
+export function AddSkuModal({ onClose, onSaved }: { onClose: () => void; onSaved: (m: string, made?: { code: string; colors: string[] }) => void }) {
   const qc = useQueryClient()
   const [mode, setMode] = useState<'new' | 'append'>('new')
   const [code, setCode] = useState('')
@@ -17,7 +17,7 @@ export function AddSkuModal({ onClose, onSaved }: { onClose: () => void; onSaved
   const list = colors.split('\n').map((c) => c.trim()).filter(Boolean)
   const save = useMutation({
     mutationFn: () => post<{ created: number; skipped: number }>('/production/catalogue', { mode, product_code: code, name, colors: list, sizes, goods_type: mode === 'new' ? goods || null : null }),
-    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(`Đã tạo ${r.created} SKU${r.skipped ? `, giữ nguyên ${r.skipped} SKU đã có` : ''}.`) },
+    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(`Đã tạo ${r.created} SKU${r.skipped ? `, giữ nguyên ${r.skipped} SKU đã có` : ''}.`, { code: code.trim().toUpperCase(), colors: list }) },
   })
   return (
     <Modal open title="Thêm mã, màu và nhiều size" onClose={onClose}

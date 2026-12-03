@@ -12,6 +12,27 @@ import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, T
 const SIZES = ['S', 'M', 'L', 'XL']
 type Tab = 'spec' | 'files' | 'review' | 'market' | 'history'
 
+const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().trim()
+/** The standard shirt points; the first three are required before a sample can go to acceptance (same rule as the server). */
+const STANDARD_POINTS: { name: string; method: string; spellings: string[] }[] = [
+  { name: 'Dài áo', method: 'Trải phẳng, đo từ đỉnh vai đến gấu áo', spellings: ['dai ao'] },
+  { name: 'Rộng ngực', method: 'Đo phẳng, ngang dưới nách 2,5 cm', spellings: ['ngang nguc', 'rong nguc', 'vong nguc'] },
+  { name: 'Dài tay', method: 'Đo từ đỉnh vai (hoặc điểm nối tay) đến hết cửa tay', spellings: ['dai tay'] },
+  { name: 'Rộng vai', method: 'Đo phẳng, giữa hai điểm nối vai và tay', spellings: ['rong vai', 'ngang vai'] },
+  { name: 'Rộng gấu', method: 'Đo phẳng, ngang gấu áo', spellings: ['rong gau', 'ngang gau'] },
+]
+const hasPoint = (ms: Measurement[], spellings: string[]) => ms.some((m) => spellings.some((sp) => fold(m.name).includes(sp)))
+const missingStandardPoints = (ms: Measurement[]) => STANDARD_POINTS.filter((p) => !hasPoint(ms, p.spellings)).map((p) => p.name)
+function nextStandardPoints(ms: Measurement[]): Measurement[] {
+  const used = new Set(ms.map((m) => m.code.toUpperCase()))
+  let n = 0
+  return STANDARD_POINTS.filter((p) => !hasPoint(ms, p.spellings)).map((p) => {
+    while (used.has(String.fromCharCode(65 + (n % 26)))) n += 1
+    const code = String.fromCharCode(65 + (n % 26)); used.add(code)
+    return { code, name: p.name, method: p.method, unit: 'cm', mode: 'phẳng', colors: [], guide_file_id: null, required: true, sizes: {} }
+  })
+}
+
 export function SampleDetailModal({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['production', 'sample', id], queryFn: () => get<SampleDetail>(`/production/samples/${id}`) })
   const s = q.data
@@ -158,6 +179,10 @@ function SpecEditor({ sample, version }: { sample: SampleDetail; version: Sample
         </section>
         <section className="space-y-2">
           <h4 className="font-semibold">Bảng thông số: giá trị chuẩn và dung sai (−/+) từng size</h4>
+          <p className="text-ink-500">Bắt buộc có: <b>Dài áo</b>, <b>Rộng ngực (ngang ngực)</b>, <b>Dài tay</b> để gửi nghiệm thu. Mỗi điểm cần giá trị chuẩn và dung sai cho từng size đã chọn, cùng ảnh minh họa cách đo.</p>
+          {editable && missingStandardPoints(c.measurements).length > 0 && (
+            <div><Button type="button" size="sm" variant="secondary" onClick={() => set({ measurements: [...c.measurements, ...nextStandardPoints(c.measurements)] })}><Plus className="h-4 w-4" />Thêm bộ điểm đo chuẩn của áo ({missingStandardPoints(c.measurements).join(', ')})</Button></div>
+          )}
           {!c.measurements.length && <p className="text-ink-500">Chưa có điểm đo.</p>}
           {c.measurements.map((m, i) => (
             <div key={i} className="space-y-2 rounded-lg border border-ink-100 p-3">

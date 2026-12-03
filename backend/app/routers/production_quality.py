@@ -438,6 +438,29 @@ def case_list(request: Request, ctx: Ctx = Depends(read), db: Session = Depends(
             "options": {k: sorted({r[k] for r in everything if r[k]}) for k in ("supplier", "sku", "standard", "assignee", "severity")}}
 
 
+# ---------------------------------------------------------------- test data for QC
+
+@router.post("/qc-demo", status_code=201)
+def qc_demo(request: Request, ctx: Ctx = Depends(need("settings")), db: Session = Depends(get_db)):
+    """Adds a small labelled scenario (goods with a standard, goods without) by calling this API again as the same person."""
+    from fastapi.testclient import TestClient
+
+    from ..services.production_qc_demo import run
+
+    headers = {k: v for k, v in request.headers.items() if k.lower() in ("authorization", "x-workspace-id")}
+    client = TestClient(request.app, base_url="http://internal")  # no lifespan: the app is already running
+
+    def call(method: str, url: str, extra_headers: dict | None = None, **kw):
+        res = client.request(method, "/api/production" + url, headers={**headers, **(extra_headers or {})}, **kw)
+        if res.status_code >= 400:
+            raise RuntimeError(f"{method} {url}: {res.status_code} {res.text[:300]}")
+        return res.json() if res.content else None
+    try:
+        return run(call)
+    except RuntimeError as e:
+        raise HTTPException(409, f"Không tạo được dữ liệu thử: {e}")
+
+
 # ---------------------------------------------------------------- production settings
 
 class StockInIn(BaseModel):

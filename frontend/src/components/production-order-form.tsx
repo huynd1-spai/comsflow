@@ -3,15 +3,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { ApiError, get, post, put } from '../lib/api'
 import { fmtNum, fmtVnd } from '../lib/format'
 import {
   GOODS_TYPES, PRIORITIES, SIZES, STATUSES, type ForecastTable, type Order, type Priority, type QuickLine, type Size,
 } from './production-model'
-import { dropOrderDraft, keepOrderDraft, type OrderDraft } from './production-order-draft'
+import { dropOrderDraft, type OrderDraft } from './production-order-draft'
 import { ProductThumb, useLookups } from './production-parts'
-import { Button, ErrorBox, Field, Modal, Notice, problemOf } from './ui'
+import { AddSkuModal } from './production-add-sku'
+import { Button, ErrorBox, Field, Modal, Notice, problemOf, toast } from './ui'
 
 interface Cell { lineId: number | null; variantId: number | null; qty: string; received: number; ordered: number; cost: number | null }
 interface Group { key: string; sku: string; color: string; priority: Priority; goods: string; cells: Partial<Record<Size, Cell>> }
@@ -44,7 +44,6 @@ function initialGroups(order: Order | null, quick: QuickLine[]): Group[] {
 export function OrderFormModal({ order, quick = [], resume = null, onClose, onSaved }:
   { order: Order | null; quick?: QuickLine[]; resume?: OrderDraft | null; onClose: () => void; onSaved: (o: Order, created: boolean) => void }) {
   const qc = useQueryClient()
-  const navigate = useNavigate()
   const lk = useLookups()
   const table = useQuery({ queryKey: ['production', 'forecast'], queryFn: () => get<ForecastTable>('/production/forecast') })
   const catalogue = useMemo(() => table.data?.items ?? [], [table.data])
@@ -127,10 +126,12 @@ export function OrderFormModal({ order, quick = [], resume = null, onClose, onSa
     onError: (e) => { if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
 
-  /** Keep what has been typed, go to the product page, and come back to the same form. */
-  const addNewProduct = () => {
-    keepOrderDraft({ code, orderedAt, supplier, delivery, requestedBy, status, notes, groups })
-    navigate('/production/products?add=1&return=order')
+  /** The new product is created in a dialog on top of this form (nothing typed here is lost) and then fills the add panel. */
+  const [creatingSku, setCreatingSku] = useState(false)
+  const skuCreated = (_msg: string, made?: { code: string; colors: string[] }) => {
+    setCreatingSku(false)
+    if (made) { setAddCode(made.code); setAddColors(made.colors.join('\n')) }
+    toast.success('Đã tạo sản phẩm. Nhập số lượng theo size rồi bấm “Thêm các màu đã chọn”.')
   }
 
   function submit(ev: React.FormEvent) {
@@ -219,12 +220,10 @@ export function OrderFormModal({ order, quick = [], resume = null, onClose, onSa
             {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className="num !w-20 text-right" value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
             <Button type="button" variant="secondary" onClick={add}><Plus className="h-4 w-4" />Thêm các màu đã chọn</Button>
           </div>
-          {!order && (
-            <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-700">Mã chưa có trong danh mục?
-              <Button type="button" size="sm" variant="secondary" onClick={addNewProduct}><Plus className="h-4 w-4" />Thêm sản phẩm mới</Button>
-              <span className="text-ink-500">Bạn sang trang SKU & ảnh để tạo, rồi quay lại đúng lệnh này, phần đã nhập vẫn còn.</span></p>
-          )}
-          <p className="mt-1 text-xs text-ink-500">SKU mới gõ ngay ở đây chỉ được ghi vào danh mục khi lưu lệnh thành công; mặc định "Mở bán" và chưa nhập tồn.</p>
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-700">Mã chưa có trong danh mục?
+            <Button type="button" size="sm" variant="secondary" onClick={() => setCreatingSku(true)}><Plus className="h-4 w-4" />Thêm sản phẩm mới</Button>
+            <span className="text-ink-500">Tạo ngay tại đây, không phải chuyển trang; phần đã nhập vẫn còn.</span></p>
+          <p className="mt-1 text-xs text-ink-500">Cũng có thể gõ thẳng mã mới vào ô “Mã sản phẩm”: mã chỉ được ghi vào danh mục khi lưu lệnh thành công (mặc định “Mở bán”, chưa nhập tồn).</p>
         </fieldset>
 
         <Field label="Ghi chú gửi xưởng"><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={3000} /></Field>
@@ -237,6 +236,7 @@ export function OrderFormModal({ order, quick = [], resume = null, onClose, onSa
         {errors.length > 0 && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><ul className="list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
         <ErrorBox error={save.error} />
       </form>
+      {creatingSku && <AddSkuModal onClose={() => setCreatingSku(false)} onSaved={skuCreated} />}
     </Modal>
   )
 }

@@ -57,7 +57,7 @@ export interface Source {
 }
 export interface SourceList { items: Source[]; total: number; units_by_state: Record<string, number>; suppliers: string[] }
 export const SOURCE_STATE: Record<string, { label: string; tone: Tone }> = {
-  pending: { label: 'Chờ QC', tone: 'brand' }, blocked: { label: 'Treo: chưa có chuẩn', tone: 'amber' },
+  pending: { label: 'Chờ QC', tone: 'brand' }, blocked: { label: 'Chưa có mẫu chuẩn (treo)', tone: 'amber' },
   legacy: { label: 'Hàng cũ chưa đánh giá', tone: 'gray' }, done: { label: 'Đã kiểm xong', tone: 'green' },
 }
 

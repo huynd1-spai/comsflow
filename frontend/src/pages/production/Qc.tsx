@@ -1,12 +1,12 @@
 // "03 Quản lý chất lượng": physical sources (waiting, blocked, legacy) and inspection lots.
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ClipboardCheck, ShieldCheck } from 'lucide-react'
+import { ClipboardCheck, FlaskConical, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { QcBatchModal } from '../../components/production-qc-batch'
 import { PickFiles, Tabs, sendForm, useCapabilities, useRefresh } from '../../components/production-quality-parts'
 import { BATCH_STATE, SOURCE_STATE, type BatchDetail, type BatchSummary, type Source, type SourceList } from '../../components/production-quality-model'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Copyable } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Copyable, toast } from '../../components/ui'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 import { useKept } from '../../lib/kept'
@@ -32,22 +32,27 @@ export default function ProductionQc() {
     mutationFn: () => post<BatchDetail>('/production/qc-batches', { source_ids: chosen.map((s) => s.id) }),
     onSuccess: (b) => { setPicked([]); refresh(); setParams({ tab: 'lots', lot: b.id }, { replace: true }) },
   })
+  const demo = useMutation({
+    mutationFn: () => post<{ with_standard: { product: string; order: string; units: number }; without_standard: { product: string; order: string; units: number } }>('/production/qc-demo'),
+    onSuccess: (r) => { refresh(); toast.success(`Đã tạo dữ liệu thử: ${r.with_standard.product} (${r.with_standard.units} sản phẩm, có mẫu chuẩn, nằm ở “Chờ QC”) và ${r.without_standard.product} (${r.without_standard.units} sản phẩm, chưa có mẫu chuẩn).`) },
+  })
   const units = all.data?.units_by_state ?? {}
   const selectable = (tab === 'pending' && can('qc_record')) || ((tab === 'blocked' || tab === 'legacy') && can('qc_approve'))
 
   return (
     <>
-      <PageHeader title="Kiểm soát chất lượng" subtitle="Hàng đã nhận chờ kiểm theo đúng mẫu chốt của từng nguồn. Chỉ số lượng đạt đã được duyệt mới tính là hàng đạt." />
+      <PageHeader title="Kiểm soát chất lượng" subtitle="Hàng đã nhận chờ kiểm theo đúng mẫu chốt của từng nguồn. Chỉ số lượng đạt đã được duyệt mới tính là hàng đạt."
+        actions={can('settings') ? <Button variant="secondary" loading={demo.isPending} onClick={() => demo.mutate()}><FlaskConical className="h-4 w-4" />Tạo dữ liệu mẫu để thử QC</Button> : undefined} />
       <div className="space-y-6">
         <Tabs value={tab} onChange={(t) => { setPicked([]); setParams({ tab: t }, { replace: true }) }}
-          tabs={[['pending', `Chờ QC (${fmtNum(units.pending ?? 0)})`], ['blocked', `Treo, chưa có chuẩn (${fmtNum(units.blocked ?? 0)})`], ['legacy', `Hàng cũ chưa đánh giá (${fmtNum(units.legacy ?? 0)})`], ['done', 'Nguồn đã kiểm'], ['lots', 'Lô QC']]} />
+          tabs={[['pending', `Chờ QC (${fmtNum(units.pending ?? 0)})`], ['blocked', `Chưa có mẫu chuẩn (${fmtNum(units.blocked ?? 0)})`], ['legacy', `Hàng cũ chưa đánh giá (${fmtNum(units.legacy ?? 0)})`], ['done', 'Nguồn đã kiểm'], ['lots', 'Lô QC']]} />
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Nhà xưởng" className="min-w-[12rem]"><select value={supplier} onChange={(e) => { setSupplier(e.target.value); setPicked([]) }}><option value="">Tất cả</option>{all.data?.suppliers.map((s) => <option key={s}>{s}</option>)}</select></Field>
           {tab === 'pending' && can('qc_record') && <Button disabled={!chosen.length} loading={create.isPending} onClick={() => create.mutate()}><ClipboardCheck className="h-4 w-4" />Tạo lô QC ({chosen.length} nguồn)</Button>}
           {(tab === 'blocked' || tab === 'legacy') && can('qc_approve') && <Button disabled={!chosen.length} onClick={() => setBaseline(true)}><ShieldCheck className="h-4 w-4" />Duyệt chuẩn cho {chosen.length} nguồn</Button>}
         </div>
-        <ErrorBox error={all.error ?? lots.error ?? create.error} />
-        {tab === 'blocked' && <Notice tone="warning">Hàng đã được nhận thực tế nhưng chưa có chuẩn: QC treo. Chỉ người có quyền duyệt mới chọn mẫu chốt cho đúng lô hoặc lập chuẩn ngoại lệ kèm bằng chứng.</Notice>}
+        <ErrorBox error={all.error ?? lots.error ?? create.error ?? demo.error} />
+        {tab === 'blocked' && <Notice tone="warning"><b>“Treo” nghĩa là gì?</b> QC cần một <b>mẫu chuẩn</b> để so: các số đo và checklist của mẫu đã chốt cho mã hàng đó. Hàng này đã về nhưng mã chưa có mẫu nào được chốt, nên chưa thể kiểm và hệ thống giữ lại, không tự tính là đạt. Cách gỡ (người có quyền duyệt): chọn một bản mẫu đã chốt dùng cho đúng lô này, hoặc lập chuẩn ngoại lệ có tiêu chí và bằng chứng, bằng nút “Duyệt chuẩn” bên trên. Cách lâu dài: chốt mẫu của mã đó ở Hồ sơ mẫu.</Notice>}
         {tab === 'legacy' && <Notice tone="info">LEGACY_UNASSESSED: nhận trước khi có QC theo chuẩn. Không phải đạt, không phải lỗi, không nằm trong tỷ lệ nào. Biên nhận và ảnh cũ giữ nguyên.</Notice>}
         {(all.isLoading || lots.isLoading) && <Spinner />}
         {tab !== 'lots' && all.data && (

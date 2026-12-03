@@ -508,3 +508,22 @@ def test_json_slips_get_default_header_fields(client, auth, world):
     ok(client.put(f"{P}/incoming/{d['id']}", headers=auth, json={"version": d["version"], "form": form}))
     saved = ok(client.get(f"{P}/incoming/{d['id']}", headers=auth))["form"]
     assert (saved["slip_no"], saved["inspectors"], saved["checked_at"]) == ("", [], None)
+
+
+# ---------------------------------------------------------------- test data for the QC screen
+
+def test_qc_demo_adds_goods_with_and_without_a_standard(client, auth):
+    first = ok(client.post(f"{P}/qc-demo", headers=auth), 201)
+    again = ok(client.post(f"{P}/qc-demo", headers=auth), 201)
+    assert first["with_standard"]["product"] != first["without_standard"]["product"]
+    items = ok(client.get(f"{P}/sources", headers=auth, params={"state": "all"}))["items"]
+    mine = {s["sku"]: s for s in items if s["sku"] in (first["with_standard"]["product"], first["without_standard"]["product"])}
+    ready, parked = mine[first["with_standard"]["product"]], mine[first["without_standard"]["product"]]
+    assert ready["state"] == "pending" and ready["standard"]
+    assert parked["state"] == "blocked" and not parked["standard"]
+    assert again["with_standard"]["product"]
+
+
+def test_qc_demo_needs_the_settings_capability(client, auth, make_user):
+    other = make_user("viewer-qcdemo@example.com", "viewer")
+    ok(client.post(f"{P}/qc-demo", headers=other), 403)

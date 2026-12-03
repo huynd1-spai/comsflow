@@ -7,7 +7,7 @@ import json
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from .production import GOODS_TYPES, SIZES, color_key
+from .production import GOODS_TYPES, SIZES, color_key, searchable
 
 IDEA, MAKING, REVISING, REVIEW, LOCKED = "Ý tưởng", "Đang làm mẫu", "Chỉnh sửa mẫu", "Nghiệm thu mẫu", "Chốt sản xuất"
 SAMPLE_STATUSES = (IDEA, MAKING, REVISING, REVIEW, LOCKED)
@@ -107,6 +107,19 @@ def _missing(field: str, message: str) -> dict:
     return {"field": field, "message": message}
 
 
+# The measurement points every shirt sample must carry before it goes to acceptance: (label, accepted spellings, accent-less).
+CORE_POINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Dài áo", ("dai ao",)),
+    ("Rộng ngực (ngang ngực)", ("ngang nguc", "rong nguc", "vong nguc")),
+    ("Dài tay", ("dai tay",)),
+)
+
+
+def missing_core_points(measurements: list[dict]) -> list[str]:
+    names = [searchable(m.get("name")) for m in measurements]
+    return [label for label, spellings in CORE_POINTS if not any(sp in n for n in names for sp in spellings)]
+
+
 def review_gaps(content: dict, files: list[dict]) -> list[dict]:
     """What is still missing before a sample may go to acceptance (slide 16): the made sample, actual photos, the
     measurement table and a filled-in checklist."""
@@ -115,6 +128,10 @@ def review_gaps(content: dict, files: list[dict]) -> list[dict]:
         gaps.append(_missing("files.actual", "Chưa có ảnh thực tế của bản mẫu."))
     if not content.get("measurements"):
         gaps.append(_missing("measurements", "Chưa có bảng thông số."))
+    else:
+        lacking = missing_core_points(content["measurements"])
+        if lacking:
+            gaps.append(_missing("measurements.core", "Bảng thông số thiếu điểm đo bắt buộc: " + ", ".join(lacking) + "."))
     if not content.get("checklist"):
         gaps.append(_missing("checklist", "Chưa có checklist cần kiểm."))
     answered = {str(a.get("code", "")).upper() for a in content.get("sample_check") or []}
