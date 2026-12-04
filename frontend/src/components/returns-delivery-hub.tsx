@@ -1,7 +1,7 @@
 // "Giao hoàn & phát lại" (rules of the team's V25 app): where each return parcel is with the carrier, who to call,
 // when to follow up, and whether a cancelled / failed order was finally delivered to the customer.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Phone, Plus } from 'lucide-react'
+import { AlertTriangle, Building2, CheckCircle2, Clock, Phone, Plus, Truck } from 'lucide-react'
 import { useState } from 'react'
 import { get, post, put } from '../lib/api'
 import { fmtNum } from '../lib/format'
@@ -33,10 +33,13 @@ export function DeliveryHub() {
   const num = (k: string) => Number(overview.data?.[k] ?? 0)
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {[['Chờ nhận kiện', num('waiting_receipt')], ['Cần xác minh kho vận', num('delivery_issues')], ['Lệch trạng thái', num('mismatch')], ['Hẹn theo dõi hôm nay', num('followups_due_today')], ['Quá hẹn theo dõi', num('followups_overdue')], ['Chưa phân công', num('unassigned')]].map(([k, v]) => (
-          <div key={String(k)} className="rounded-xl border border-ink-100 bg-white p-3"><div className="text-xs text-ink-500">{k}</div><div className="num text-xl font-bold">{fmtNum(Number(v))}</div></div>
-        ))}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {[['Sàn báo trả · kho chưa nhận', d?.metrics.mismatch ?? 0, AlertTriangle, 'text-amber-600'], ['Cần theo dõi / đòi đơn', d?.metrics.followup ?? 0, Truck, 'text-brand-600'],
+          ['Đến hẹn liên hệ', num('followups_due_today') + num('followups_overdue'), Clock, 'text-sky-700'], ['Chưa rõ người / bưu cục', d?.metrics.unassigned ?? 0, Building2, 'text-ink-500'],
+          ['Phát lại hàng thành công', d?.metrics.redelivered ?? 0, CheckCircle2, 'text-emerald-600']].map(([k, v, Icon, tone]) => {
+          const I = Icon as typeof Truck
+          return <div key={String(k)} className="rounded-xl border border-ink-100 bg-white p-4"><div className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">{String(k)}</div><div className="mt-2 flex items-end justify-between"><span className="num text-3xl font-bold text-ink-900">{fmtNum(Number(v))}</span><I className={`h-5 w-5 ${tone as string}`} aria-hidden /></div></div>
+        })}
       </div>
       <Card>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

@@ -141,7 +141,8 @@ def test_a_file_with_any_bad_row_saves_nothing(client, auth):
     assert cases(client, auth) == []
     assert upload(client, auth, wh, [["a"], ["1"]], step="preview").status_code == 422
     assert upload(client, auth, wh, two_requests(), channel="shopee", step="preview").status_code == 422   # TikTok layout
-    assert upload(client, auth, wh, two_requests(), shop=" ", step="preview").status_code == 422
+    assert upload(client, auth, wh, two_requests(), shop=" ", step="preview").status_code == 200   # a blank shop is allowed (V25 has no shop)
+    assert upload(client, auth, wh, two_requests(), shop="x" * 121, step="preview").status_code == 422
     assert upload(client, auth, wh, two_requests(), mapping='{"nope": "x"}', step="preview").status_code == 422
 
 

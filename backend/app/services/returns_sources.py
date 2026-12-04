@@ -58,8 +58,8 @@ def check_context(db: Session, ws: uuid.UUID, kind: str, channel: str, shop: str
         errors.append("Chọn loại nguồn.")
     if channel not in CHANNELS:
         errors.append("Chọn sàn / kênh của file.")
-    if not shop.strip() or len(shop) > 120:
-        errors.append("Nhập tên shop (dùng đúng một tên cho mọi lần nhập của shop đó).")
+    if len(shop) > 120:  # a blank shop is allowed (one shop): V25 has no shop concept
+        errors.append("Tên shop tối đa 120 ký tự.")
     if warehouse_id is None:
         errors.append("Chọn kho nhận hoàn.")
     if errors:

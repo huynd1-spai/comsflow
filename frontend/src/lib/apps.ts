@@ -77,7 +77,7 @@ export const RELATED: Record<string, string[]> = {
   '/wms/handovers': ['/returns/receiving'],
   '/wms/data': ['/orders', '/master/partners', '/master/warehouses'],
   '/returns/receiving': ['/wms/staff'],
-  '/returns/aftercare': ['/production/stock'],
+  '/returns/cases': ['/production/stock'],
   '/returns/import': ['/orders/list'],
   '/returns/inspection': ['/production/stock'],
   '/returns/reconcile': ['/orders/list', '/wms/shipments'],

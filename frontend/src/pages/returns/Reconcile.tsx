@@ -1,9 +1,10 @@
+import { FlowHeader } from '../../components/returns-flow'
 import { ContactsPanel, DeliveryHub } from '../../components/returns-delivery-hub'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Link2, RefreshCw, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, toastResult, Pagination, Copyable } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PeriodPicker, Spinner, Stat, Table, Td, toastResult, Pagination, Copyable } from '../../components/ui'
 import { CaseTable, OfficeOnly, useReturnCarriers, useReturnMembers, useReturnWarehouses, useReturnsAccess } from '../../components/returns-parts'
 import {
   MATCH_NAME, SOURCE_NAME, channelLabel, downloadFile, fmtDateTime, type CaseBrief, type CasesPage, type Receipt,
@@ -14,7 +15,7 @@ import { fmtDate, fmtNum, fmtPct } from '../../lib/format'
 import { useKept } from '../../lib/kept'
 import { usePageSize } from '../../lib/prefs'
 
-const TABS = [['delivery', 'Giao hoàn & phát lại'], ['contacts', 'Danh bạ shipper'], ['check', 'Chưa nhận – cần kiểm tra'], ['ledger', 'Sổ nhận thực tế'], ['differences', 'Chênh lệch & đơn chưa có hồ sơ']] as const
+const TABS = [['delivery', 'Danh sách đơn'], ['contacts', 'Danh bạ giao hoàn'], ['check', 'Chưa nhận – cần kiểm tra'], ['ledger', 'Sổ nhận thực tế'], ['differences', 'Chênh lệch & đơn chưa có hồ sơ']] as const
 type Tab = (typeof TABS)[number][0]
 
 export default function ReturnsReconcile() {
@@ -22,7 +23,7 @@ export default function ReturnsReconcile() {
   const tab: Tab = TABS.find(([id]) => id === params.get('tab'))?.[0] ?? 'delivery'
   return (
     <>
-      <PageHeader title="Đối soát giao hoàn" subtitle="Đối chiếu theo từng hồ sơ và kiện: cái gì lẽ ra đã về mà chưa có bằng chứng, và cái gì đã về mà chưa có nguồn." />
+      <FlowHeader title="Đối soát giao hoàn, theo đúng đầu mối." subtitle="Đối chiếu theo từng hồ sơ và kiện: cái gì lẽ ra đã về mà chưa có bằng chứng, và cái gì đã về mà chưa có nguồn." />
       <OfficeOnly>
         <div role="tablist" className="mb-4 flex flex-wrap gap-1 border-b border-ink-100">
           {TABS.map(([id, name]) => (
@@ -96,7 +97,7 @@ function NeedsCheck() {
         ) : undefined}>
         <div className="p-4">
           <ErrorBox error={list.error ?? exportError} />
-          {list.isLoading ? <Spinner /> : <CaseTable rows={list.data?.items ?? []} onOpen={(id) => navigate(`/returns/aftercare?case=${id}`)} empty="Không có hồ sơ nào đang thiếu bằng chứng nhận." selection={canManage ? { picked: new Set(Object.keys(picked)), toggle } : undefined} />}
+          {list.isLoading ? <Spinner /> : <CaseTable rows={list.data?.items ?? []} onOpen={(id) => navigate(`/returns/cases?case=${id}`)} empty="Không có hồ sơ nào đang thiếu bằng chứng nhận." selection={canManage ? { picked: new Set(Object.keys(picked)), toggle } : undefined} />}
           {(list.data?.total ?? 0) > 200 && <p className="mt-2 text-xs text-ink-500">Hiển thị 200 hồ sơ đầu; file Excel gồm toàn bộ hồ sơ theo bộ lọc.</p>}
           <p className="mt-2 text-xs text-ink-500">File Excel mỗi hãng một trang, mã giữ dạng văn bản, không có thông tin khách hàng; 5 cột vàng cuối để hãng trả lời.</p>
         </div>
@@ -162,7 +163,7 @@ function Ledger() {
                 <Td className="text-xs">{r.sku_evidence.map((e) => `${e.sku} × ${e.quantity}`).join(', ') || '—'}</Td>
                 <Td>
                   {!r.active ? <Badge tone="gray">Đã hoàn tác</Badge> : <Badge tone={r.match_state === 'matched' ? 'green' : 'amber'}>{MATCH_NAME[r.match_state] ?? r.match_state}</Badge>}
-                  {r.case_id && <button type="button" className="ml-2 text-xs text-brand-700 underline" onClick={() => navigate(`/returns/aftercare?case=${r.case_id}`)}>{r.case_number}</button>}
+                  {r.case_id && <button type="button" className="ml-2 text-xs text-brand-700 underline" onClick={() => navigate(`/returns/cases?case=${r.case_id}`)}>{r.case_number}</button>}
                 </Td>
                 <Td>{canManage && r.active && r.match_state !== 'matched' && <Button size="sm" variant="secondary" onClick={() => setLinking(r)}><Link2 className="h-4 w-4" />Ghép tay</Button>}</Td>
               </tr>
@@ -243,7 +244,7 @@ function Differences() {
             <Stat label="Bản ghi nhận chờ đối chiếu" value={fmtNum(d.summary.waiting_receipts)} sub={`${fmtNum(d.summary.shared_codes)} mã dùng chung nhiều hồ sơ`} />
             <Stat label="Hồ sơ lệch số lượng" value={fmtNum(d.summary.mismatch_cases)} sub={`thiếu ${fmtNum(d.summary.short_units)} · dư ${fmtNum(d.summary.excess_units)} sản phẩm`} tone={d.summary.mismatch_cases ? 'bad' : 'neutral'} />
           </section>
-          <Card title={`Đã kiểm nhưng lệch số lượng (${fmtNum(d.mismatch.length)})`} padded={false}><CaseTable rows={d.mismatch} onOpen={(id) => navigate(`/returns/aftercare?case=${id}`)} empty="Không có hồ sơ lệch số lượng." /></Card>
+          <Card title={`Đã kiểm nhưng lệch số lượng (${fmtNum(d.mismatch.length)})`} padded={false}><CaseTable rows={d.mismatch} onOpen={(id) => navigate(`/returns/cases?case=${id}`)} empty="Không có hồ sơ lệch số lượng." /></Card>
           <div className="grid gap-4 lg:grid-cols-2">
             <Card title={`Đơn hoàn ở module Đơn hàng chưa có hồ sơ (${fmtNum(d.summary.orders_without_case)})`} padded={false}>
               <div className="p-4">{d.orders_without_case.length === 0 ? <Empty>Mọi đơn hoàn đều đã có hồ sơ.</Empty> : (

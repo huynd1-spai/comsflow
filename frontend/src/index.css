@@ -100,3 +100,30 @@ label.field > span { @apply mb-1.5 block text-[13px] font-medium text-ink-700; }
 .recharts-default-tooltip { border: 1px solid #e5e7eb !important; border-radius: 8px; box-shadow: var(--shadow-md); font-size: 12px; padding: 8px 12px !important; }
 .recharts-tooltip-label { color: #1f2937; font-weight: 600; }
 .recharts-tooltip-cursor { fill: #f6f7fb; }
+
+/*
+ * The returns workspace follows the team's V25 app: slate neutrals, a brighter orange for filled buttons, 10px cards and
+ * quieter 20px page titles. Everything stays scoped to .v25 (the returns shell), so the rest of the ERP is untouched.
+ */
+.v25 {
+  --color-brand-500: #f97316;
+  --color-brand-600: #ea580c;
+  --color-brand-700: #c2410c;
+  --color-brand-800: #9a3412;
+  --color-brand-50: #fff7ed;
+  --color-ink-900: #0f172a;
+  --color-ink-800: #0f172a;
+  --color-ink-700: #334155;
+  --color-ink-500: #64748b;
+  --color-ink-200: #cbd5e1;
+  --color-ink-100: #e2e8f0;
+  --color-ink-50: #f8fafc;
+  --color-muted: #f1f5f9;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --shadow-sm: none;
+  font-size: 14px;
+}
+.v25 h1 { font-size: 20px; line-height: 29px; font-weight: 600; letter-spacing: -0.03em; }
+.v25 button:not(:disabled), .v25 [role="tab"] { cursor: pointer; }

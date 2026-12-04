@@ -1,6 +1,7 @@
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import AppShell from './components/shell/AppShell'
+import ReturnsShell from './components/returns-shell'
 import { Spinner, Toaster, toast } from './components/ui'
 import AccountSettings from './pages/AccountSettings'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -50,6 +51,9 @@ import MarketingComparison from './pages/marketing/Comparison'
 import MarketingStaff from './pages/marketing/Staff'
 import MarketingProducts from './pages/marketing/Products'
 import ReturnsOverview from './pages/returns/Overview'
+import ReturnsHome from './pages/returns/Home'
+import ReturnsTickets from './pages/returns/Tickets'
+import ReturnsGuide from './pages/returns/Guide'
 import ReturnsImportData from './pages/returns/ImportData'
 import ReturnsReceiving from './pages/returns/Receiving'
 import ReturnsInspection from './pages/returns/Inspection'
@@ -163,17 +167,7 @@ function Gate() {
             <Route path="marketing/products" element={<MarketingProducts />} />
           </>
         ) : null}
-        {can?.modules?.returns?.read ? (
-          <>
-            <Route path="returns" element={<ReturnsOverview />} />
-            <Route path="returns/import" element={<ReturnsImportData />} />
-            <Route path="returns/receiving" element={<ReturnsReceiving />} />
-            <Route path="returns/inspection" element={<ReturnsInspection />} />
-            <Route path="returns/reconcile" element={<ReturnsReconcile />} />
-            <Route path="returns/aftercare" element={<ReturnsAftercare />} />
-            <Route path="returns/config" element={<ReturnsConfig />} />
-          </>
-        ) : null}
+
         {can?.modules?.production?.read ? (
           <>
             <Route path="production" element={<ProductionDashboard />} />
@@ -213,6 +207,20 @@ function Gate() {
         ) : null}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
+      {can?.modules?.returns?.read ? (
+        <Route element={<ReturnsShell />}>
+          <Route path="returns" element={<ReturnsHome />} />
+          <Route path="returns/reports" element={<ReturnsOverview />} />
+          <Route path="returns/guide" element={<ReturnsGuide />} />
+          <Route path="returns/cases" element={<ReturnsAftercare />} />
+          <Route path="returns/import" element={<ReturnsImportData />} />
+          <Route path="returns/receiving" element={<ReturnsReceiving />} />
+          <Route path="returns/inspection" element={<ReturnsInspection />} />
+          <Route path="returns/reconcile" element={<ReturnsReconcile />} />
+          <Route path="returns/aftercare" element={<ReturnsTickets />} />
+          <Route path="returns/config" element={<ReturnsConfig />} />
+        </Route>
+      ) : null}
     </Routes>
   )
 }

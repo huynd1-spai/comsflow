@@ -1,8 +1,9 @@
+import { FlowHeader } from '../../components/returns-flow'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ScanLine } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Button, Card, ErrorBox, Notice, PageHeader, Spinner } from '../../components/ui'
+import { Button, Card, ErrorBox, Notice, Spinner } from '../../components/ui'
 import { DispositionPanel, InspectionEditor } from '../../components/returns-inspect'
 import { EvidenceList } from '../../components/returns-evidence'
 import { CaseTable, InspectionBadge, ReadOnlyNotice, StateBadge, useReturnsAccess } from '../../components/returns-parts'
@@ -48,7 +49,7 @@ export default function ReturnsInspection() {
   if (caseId) {
     return (
       <>
-        <PageHeader title="Trạm kiểm đếm" subtitle="Đếm từng SKU và ghi tình trạng. Kiểm lại luôn được phép; mỗi lần kiểm đều được lưu." />
+        <FlowHeader title="Quét mã. Mở kiện. Kiểm từng áo." step="inspect" subtitle="Đếm từng SKU và ghi tình trạng. Kiểm lại luôn được phép; mỗi lần kiểm đều được lưu." />
         <Button variant="ghost" className="mb-3" onClick={() => open('')}><ArrowLeft className="h-4 w-4" />Danh sách chờ kiểm</Button>
         {!canWrite && <div className="mb-4"><ReadOnlyNotice /></div>}
         {detail.isLoading && <Spinner />}
@@ -56,7 +57,7 @@ export default function ReturnsInspection() {
         {c && (
           <div className="space-y-6">
             <Card title={<span>{c.number} <StateBadge c={c} /> <InspectionBadge c={c} /></span>}
-              actions={<Link className="text-sm font-medium text-brand-700 hover:underline" to={`/returns/aftercare?case=${c.id}`}>Xem toàn bộ hồ sơ →</Link>}>
+              actions={<Link className="text-sm font-medium text-brand-700 hover:underline" to={`/returns/cases?case=${c.id}`}>Xem toàn bộ hồ sơ →</Link>}>
               <p className="text-sm">{channelLabel(c.order_channel)} {c.shop} · đơn <b>{c.order_number || '—'}</b> · yêu cầu {c.external_id} · lý do: {c.reason_label || '—'}</p>
               <ul className="mt-1 text-sm text-ink-500">
                 {c.parcels.filter((p) => p.active).map((p) => <li key={p.id}><span className="font-mono">{p.tracking_code}</span> · {p.carrier_name || 'chưa rõ hãng'} · {p.received_at ? `nhận ${fmtDateTime(p.received_at)} bởi ${p.received_by_name}` : 'chưa nhận'}</li>)}
@@ -74,15 +75,15 @@ export default function ReturnsInspection() {
 
   return (
     <>
-      <PageHeader title="Trạm kiểm đếm" subtitle={isOffice ? 'Quét hoặc tìm kiện đã nhận để kiểm.' : 'Bạn thấy hồ sơ được phân công cho bạn hoặc kiện do bạn nhận.'} />
+      <FlowHeader title="Quét mã. Mở kiện. Kiểm từng áo." step="inspect" subtitle={isOffice ? 'Quét hoặc tìm kiện đã nhận để kiểm.' : 'Bạn thấy hồ sơ được phân công cho bạn hoặc kiện do bạn nhận.'} />
       <div className="space-y-6">
-        <Card>
+        <Card title="Trạm kiểm đếm · Quét thông tin kiện" description="Quét xong tự mở thông tin. Dữ liệu được làm mới trước khi sửa kết quả kiểm.">
           <div className="space-y-3">
             <MethodSwitch value={method} onChange={(v) => { setMethod(v); barcode.reset(); setCode('') }} />
             <form onSubmit={(e) => { e.preventDefault(); barcode.submit() }} className="flex flex-col gap-2 sm:flex-row">
               <input {...barcode.inputProps} key={method} ref={input} value={code} aria-label="Tìm hồ sơ" className="!py-3 !font-mono !text-lg"
                 placeholder="Mã vận đơn, mã đơn, mã yêu cầu hoặc mã sản phẩm…" />
-              <Button type="submit" disabled={!code.trim()}><ScanLine className="h-4 w-4" />Mở hồ sơ</Button>
+              <Button type="submit" disabled={!code.trim()}><ScanLine className="h-4 w-4" />Tra cứu</Button>
             </form>
             {lookupError && <Notice tone="warning">{lookupError}</Notice>}
           </div>

@@ -1,8 +1,9 @@
+import { FlowHeader } from '../../components/returns-flow'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileUp, Plus, Trash2, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, PeriodPicker, Spinner, Stat, Table, Td, Copyable } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PeriodPicker, Spinner, Stat, Table, Td, Copyable, buttonClass } from '../../components/ui'
 import { V25Import } from '../../components/returns-v25-import'
 import { OfficeOnly, ReadOnlyNotice, useReturnWarehouses, useReturnsAccess, useReturnsConfig } from '../../components/returns-parts'
 import { channelLabel, errText, fmtDateTime, labelOf, type ReturnCase } from '../../components/returns-model'
@@ -19,7 +20,7 @@ export default function ReturnsImportData() {
   const tab: Tab = TABS.find(([id]) => id === params.get('tab'))?.[0] ?? 'files'
   return (
     <>
-      <PageHeader title="Nhập dữ liệu hoàn / hủy" subtitle="File hoàn của sàn, file đơn giao thất bại, file kho đã nhận. Nhập lại file mới hơn sẽ cập nhật nguồn, không đụng tới việc kho đã làm." />
+      <FlowHeader title="Một nơi nhập, mọi đơn hàng." subtitle="File hoàn của sàn, file đơn giao thất bại, file kho đã nhận. Nhập lại file mới hơn sẽ cập nhật nguồn, không đụng tới việc kho đã làm." step="import" />
       <OfficeOnly>
         {!canManage && <div className="mb-4"><ReadOnlyNotice /></div>}
         <div role="tablist" className="mb-4 flex flex-wrap gap-1 border-b border-ink-100">
@@ -80,19 +81,31 @@ function SourceFile() {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [done, setDone] = useState<Result | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const ready = !!file && !!shop.trim() && !!warehouse
+  const warehouseId = warehouse || String(warehouses.data?.[0]?.id ?? '')
+  const ready = !!file && !!warehouseId
+  const [dragging, setDragging] = useState(false)
+  const pick = (f: File | null) => { setFile(f); setMapping({}); setPreview(null); setDone(null); read.reset(); commit.reset(); if (f) window.setTimeout(() => read.mutate({}), 0) }
   const form = (m: Record<string, string>, fingerprint?: string) => {
     const fd = new FormData()
     fd.append('file', file!)
     fd.append('kind', kind)
     fd.append('channel', channel)
     fd.append('shop', shop.trim())
-    fd.append('warehouse_id', warehouse)
+    fd.append('warehouse_id', warehouseId)
     if (Object.keys(m).length) fd.append('mapping', JSON.stringify(m))
     if (fingerprint) fd.append('fingerprint', fingerprint)
     return fd
   }
-  const read = useMutation({ mutationFn: (m: Record<string, string>) => upload<Preview>('/returns/import/preview', form(m)), onSuccess: (r) => { setPreview(r); setDone(null) } })
+  const read = useMutation({
+    mutationFn: async (m: Record<string, string>) => {
+      try { return await upload<Preview>('/returns/import/preview', form(m)) } catch (e) {
+        // the server names the channel it recognised: switch and read again instead of making the person choose first
+        if (channel !== 'shopee' && /Shopee/.test(errText(e))) { setChannel('shopee'); const fd = form(m); fd.set('channel', 'shopee'); return await upload<Preview>('/returns/import/preview', fd) }
+        if (channel !== 'tiktok' && /TikTok/.test(errText(e))) { setChannel('tiktok'); const fd = form(m); fd.set('channel', 'tiktok'); return await upload<Preview>('/returns/import/preview', fd) }
+        throw e
+      }
+    },
+    onSuccess: (r) => { setPreview(r); setDone(null) } })
   const commit = useMutation({
     mutationFn: () => upload<Result>('/returns/import/commit', form(mapping, preview!.fingerprint)),
     onSuccess: (r) => { setDone(r); setPreview(null); setFile(null); setMapping({}); if (input.current) input.current.value = ''; void qc.invalidateQueries({ queryKey: ['returns'] }) },
@@ -108,19 +121,34 @@ function SourceFile() {
 
   return (
     <div className="space-y-6">
-      <Card>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Loại file *"><select value={kind} onChange={(e) => { setKind(e.target.value); setMapping({}); stale() }}>{(cfg.data?.kinds ?? []).map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></Field>
-          <Field label="Sàn / kênh *"><select value={channel} onChange={(e) => { setChannel(e.target.value); stale() }}>{(cfg.data?.channels ?? ['tiktok', 'shopee']).map((c) => <option key={c} value={c}>{channelLabel(c)}</option>)}</select></Field>
-          <Field label="Gian hàng *" hint="Cùng một tên cho mỗi lần nhập."><input value={shop} maxLength={120} onChange={(e) => { setShop(e.target.value); stale() }} /></Field>
-          <Field label="Kho nhận hàng hoàn *"><select value={warehouse} onChange={(e) => { setWarehouse(e.target.value); stale() }}><option value="">— Chọn kho —</option>{(warehouses.data ?? []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field>
+      <Card title="Nhập dữ liệu TikTok / Shopee" description="Chọn file để tự đọc khoảng ngày. Kiểm tra và xác nhận trước khi ghi.">
+        <div className="space-y-4">
+          <div role="button" tabIndex={0} aria-label="Kéo thả hoặc chọn file CSV / Excel"
+            onClick={() => input.current?.click()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.current?.click() } }}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); pick(e.dataTransfer.files?.[0] ?? null) }}
+            className={`flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed px-6 py-10 text-center transition ${dragging ? 'border-brand-500 bg-brand-50' : 'border-ink-200 hover:border-brand-200'}`}>
+            <FileUp className="h-8 w-8 text-brand-600" aria-hidden />
+            <div className="text-base font-semibold text-ink-900">{file ? file.name : 'Kéo thả file CSV / Excel vào đây'}</div>
+            <div className="text-sm text-ink-500">{file ? 'Bấm để chọn file khác.' : 'Khoảng ngày được nhận diện từ nội dung file, không dựa vào tên file.'}</div>
+            <span className={buttonClass('secondary')}>Chọn file từ thiết bị</span>
+            <div className="text-xs text-ink-500">CSV UTF-8, XLSX hoặc XLS · tối đa 5 MB/file</div>
+            <input ref={input} type="file" accept=".xlsx,.xlsm,.csv" className="sr-only" tabIndex={-1} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+          </div>
+          <details className="rounded-lg border border-ink-100 p-3">
+            <summary className="cursor-pointer text-sm font-medium text-ink-700">Phân loại file và nơi nhận (thường tự nhận diện)</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Loại file"><select value={kind} onChange={(e) => { setKind(e.target.value); setMapping({}); stale() }}>{(cfg.data?.kinds ?? []).map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></Field>
+              <Field label="Sàn / kênh" hint="Tự đổi khi file là Shopee."><select value={channel} onChange={(e) => { setChannel(e.target.value); stale() }}>{(cfg.data?.channels ?? ['tiktok', 'shopee']).map((c) => <option key={c} value={c}>{channelLabel(c)}</option>)}</select></Field>
+              <Field label="Gian hàng" hint="Để trống nếu chỉ có một gian hàng."><input value={shop} maxLength={120} onChange={(e) => { setShop(e.target.value); stale() }} /></Field>
+              <Field label="Kho nhận hàng hoàn"><select value={warehouseId} onChange={(e) => { setWarehouse(e.target.value); stale() }}>{(warehouses.data ?? []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field>
+            </div>
+            <div className="mt-3 text-sm">{KIND_HELP[kind] ?? ''}</div>
+            <div className="mt-3"><Button variant="secondary" disabled={!ready} loading={read.isPending} onClick={() => read.mutate(mapping)}>Đọc lại với lựa chọn này</Button></div>
+          </details>
+          <ErrorBox error={read.error ?? commit.error} />
+          {read.isPending && <Spinner />}
         </div>
-        <p className="mt-2 text-sm text-ink-500">{KIND_HELP[kind]}</p>
-        <div className="mt-3 flex flex-wrap items-end gap-3">
-          <label className="field block min-w-[16rem] flex-1"><span>File .xlsx hoặc .csv</span><input ref={input} type="file" accept=".xlsx,.xlsm,.csv" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setMapping({}); stale() }} /></label>
-          <Button disabled={!ready} loading={read.isPending} onClick={() => read.mutate(mapping)}><FileUp className="h-4 w-4" />Đọc và đối chiếu</Button>
-        </div>
-        <div className="mt-3"><ErrorBox error={read.error ?? commit.error} /></div>
       </Card>
 
       {preview && s && (
@@ -289,7 +317,7 @@ function Manual() {
         ))}
         <Button size="sm" variant="secondary" onClick={() => setLines((all) => [...all, { product_code: '', variation: '', qty_expected: 1 }])}><Plus className="h-4 w-4" />Thêm dòng</Button>
         <ErrorBox error={save.error} />
-        {created && <Notice tone="success">Đã tạo hồ sơ <Link className="font-medium underline" to={`/returns/aftercare?case=${created.id}`}>{created.number}</Link>.</Notice>}
+        {created && <Notice tone="success">Đã tạo hồ sơ <Link className="font-medium underline" to={`/returns/cases?case=${created.id}`}>{created.number}</Link>.</Notice>}
         <div><Button loading={save.isPending} disabled={!form.tracking_code.trim() && !form.order_number.trim()} onClick={() => save.mutate()}>Tạo hồ sơ</Button></div>
       </div>
     </Card>
@@ -332,7 +360,7 @@ function History() {
           <ul className="max-h-[60vh] divide-y divide-ink-100 overflow-y-auto text-sm">
             {(changes.data ?? []).map((c) => (
               <li key={c.case_id} className="py-2">
-                <Link className="font-medium text-brand-700 hover:underline" to={`/returns/aftercare?case=${c.case_id}`}>{c.number}</Link> <span className="text-ink-500">{c.external_id}</span>
+                <Link className="font-medium text-brand-700 hover:underline" to={`/returns/cases?case=${c.case_id}`}>{c.number}</Link> <span className="text-ink-500">{c.external_id}</span>
                 {c.changes.length === 0 ? <span className="ml-2 text-ink-500">mới tạo hoặc không đổi</span> : c.changes.map((x, i) => <div key={i} className={x.financial ? 'text-rose-700' : 'text-ink-700'}>{changeText(x)}: {show(x.before)} → {show(x.after)}</div>)}
               </li>
             ))}

@@ -398,6 +398,12 @@ def _has_claim(*cond):
     return exists().where(ReturnClaim.case_id == ReturnCase.id, *cond)
 
 
+def _redelivered():
+    """Cancelled / failed orders confirmed as delivered to the customer again (V25 "phát lại hàng thành công")."""
+    from ..models_returns_v25 import ReturnCaseExtras
+    return exists().where(ReturnCaseExtras.case_id == ReturnCase.id, ReturnCaseExtras.redelivery_confirmed.is_(True))
+
+
 def state_condition(state: str):
     no_return = or_(ReturnCase.no_physical_return, ReturnCase.obligation == "not_required")
     if state.startswith("primary:"):
@@ -420,6 +426,7 @@ def state_condition(state: str):
         "waiting_inspection": lambda: and_(ReturnCase.has_receipt, or_(ReturnCase.inspection_status == "pending",
                                                                        ReturnCase.inspection_partial, ReturnCase.inspection_stale)),
         "inspected": lambda: and_(ReturnCase.inspection_status != "pending", ~ReturnCase.inspection_partial, ~ReturnCase.inspection_stale),
+        "redelivered": _redelivered,
     }
     if state in table:
         return table[state]()

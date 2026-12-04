@@ -514,7 +514,7 @@ def _options(source_mode: str, logistics_group: str, logistics_confirmed: bool, 
 
 
 @router.post("/import/preview")
-async def import_preview(file: UploadFile = File(...), kind: str = Form(...), channel: str = Form(...), shop: str = Form(...),
+async def import_preview(file: UploadFile = File(...), kind: str = Form(...), channel: str = Form(...), shop: str = Form(""),
                          warehouse_id: int = Form(...), mapping: str = Form(""), source_mode: str = Form("standard"),
                          logistics_group: str = Form("mixed"), logistics_confirmed: bool = Form(False), include_excluded: bool = Form(False),
                          ctx: Ctx = Depends(manage_ctx), db: Session = Depends(get_db)):
@@ -526,7 +526,7 @@ async def import_preview(file: UploadFile = File(...), kind: str = Form(...), ch
 
 
 @router.post("/import/commit")
-async def import_commit(file: UploadFile = File(...), kind: str = Form(...), channel: str = Form(...), shop: str = Form(...),
+async def import_commit(file: UploadFile = File(...), kind: str = Form(...), channel: str = Form(...), shop: str = Form(""),
                         warehouse_id: int = Form(...), mapping: str = Form(""), fingerprint: str = Form(""), source_mode: str = Form("standard"),
                         logistics_group: str = Form("mixed"), logistics_confirmed: bool = Form(False), include_excluded: bool = Form(False),
                         ctx: Ctx = Depends(manage_ctx), db: Session = Depends(get_db)):

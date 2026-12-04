@@ -15,6 +15,7 @@ from .routers import (auth, bi, cashbook, expenses, imports, inventory, marketin
                       reports, retail)
 from .routers import returns as returns_router
 from .routers import returns_v25 as returns_v25_router
+from .routers import returns_v25_aftercare as returns_v25_aftercare_router
 from .routers import returns_v25_ops as returns_v25_ops_router
 from .routers import wms
 
@@ -37,7 +38,7 @@ def create_app() -> FastAPI:
                        allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
     for r in (auth.router, master.router, retail.router, expenses.router, imports.router, pnl.router, reports.router, cashbook.router,
               masterdata.router, orders.router, inventory.router, wms.router, marketing.router, returns_router.router, returns_v25_router.router,
-              returns_v25_ops_router.router,
+              returns_v25_ops_router.router, returns_v25_aftercare_router.router,
               production.router, bi.router):
         app.include_router(r, prefix="/api")
 

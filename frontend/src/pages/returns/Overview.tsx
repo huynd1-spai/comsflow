@@ -1,8 +1,9 @@
+import { FlowHeader } from '../../components/returns-flow'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { V25Report } from '../../components/returns-v25-report'
-import { Card, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Card, ErrorBox, Notice, Spinner, Stat, Table, Td } from '../../components/ui'
 import { OfficeOnly } from '../../components/returns-parts'
 import { channelLabel, SIDE_NAME } from '../../components/returns-model'
 import { usePeriod } from '../../context/PeriodContext'
@@ -42,7 +43,7 @@ function OperationsBoard({ from, to }: { from: string; to: string }) {
       <h2 className="text-base font-semibold">Tình trạng hồ sơ phát sinh trong kỳ</h2>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {CARDS.map(([key, label, state, bad]) => (
-          <Link key={key} to={state ? `/returns/aftercare?state=${encodeURIComponent(state)}` : '/returns/aftercare'} className="block">
+          <Link key={key} to={state ? `/returns/cases?state=${encodeURIComponent(state)}` : '/returns/cases'} className="block">
             <Stat label={label} value={fmtNum(t[key] ?? 0)} tone={bad && t[key] ? 'bad' : 'neutral'} />
           </Link>
         ))}
@@ -83,7 +84,7 @@ const tone = (r: number | null): 'good' | 'bad' | 'neutral' => (r == null ? 'neu
 export default function ReturnsOverview() {
   return (
     <>
-      <PageHeader title="Báo cáo & tỷ lệ hoàn" subtitle="Tình trạng hồ sơ hoàn và tỷ lệ hoàn theo kỳ đang chọn." />
+      <FlowHeader title="Hiểu nguyên nhân. Giảm hoàn và hủy." subtitle="Tình trạng hồ sơ hoàn và tỷ lệ hoàn theo kỳ đang chọn." />
       <OfficeOnly><OverviewBody /></OfficeOnly>
     </>
   )

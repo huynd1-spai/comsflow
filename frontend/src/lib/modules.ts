@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, BarChart3, BellRing, Boxes, ClipboardCheck, ClipboardList, Database, FilePlus2, Gift, Handshake, LayoutDashboard, LineChart, Megaphone, PackageCheck, PackageOpen, PackageSearch, Plug, RefreshCw, Scale, ScanLine, ScrollText, Shirt, SlidersHorizontal, Target, TrendingUp, Truck, Upload, Users, Video, Wallet, Wrench, type LucideIcon,
+  ArrowLeftRight, BarChart3, BellRing, BookOpen, Boxes, ClipboardCheck, ClipboardList, Database, FilePlus2, Gift, Handshake, HeartHandshake, LayoutDashboard, LineChart, Megaphone, PackageCheck, PackageOpen, PackageSearch, Plug, RefreshCw, Scale, ScanLine, ScrollText, Shirt, SlidersHorizontal, Target, TrendingUp, Truck, Upload, Users, Video, Wallet, Wrench, type LucideIcon,
 } from 'lucide-react'
 
 /** ``group``: optional sidebar heading; consecutive items with the same group are listed under it. */
@@ -32,13 +32,16 @@ export const MODULE_NAV: Record<string, NavItem[]> = {
     { to: '/marketing/staff', label: 'Hiệu suất nhân viên booking', icon: ClipboardCheck, group: 'Chi phí & hiệu suất' },
   ],
   returns: [
-    { to: '/returns', label: 'Báo cáo & tỷ lệ hoàn', icon: LineChart, end: true },
-    { to: '/returns/import', label: 'Nhập dữ liệu hoàn / hủy', icon: Upload, group: 'Tiếp nhận' },
-    { to: '/returns/receiving', label: 'Nhận kiện chưa kiểm', icon: PackageOpen, group: 'Tiếp nhận' },
-    { to: '/returns/inspection', label: 'Trạm kiểm đếm', icon: ClipboardCheck, group: 'Tiếp nhận' },
-    { to: '/returns/reconcile', label: 'Đối soát giao hoàn', icon: Scale, group: 'Đối soát & hậu mãi' },
-    { to: '/returns/aftercare', label: 'Xử lý hậu mãi', icon: Wrench, group: 'Đối soát & hậu mãi' },
-    { to: '/returns/config', label: 'Cấu hình tình trạng', icon: SlidersHorizontal, group: 'Thiết lập' },
+    { to: '/returns', label: 'Tổng quan', icon: LayoutDashboard, end: true, group: 'Không gian làm việc' },
+    { to: '/returns/reports', label: 'Báo cáo & tỷ lệ hoàn', icon: LineChart, group: 'Không gian làm việc' },
+    { to: '/returns/receiving', label: 'Nhận kiện chưa kiểm', icon: PackageOpen, group: 'Không gian làm việc' },
+    { to: '/returns/inspection', label: 'Trạm kiểm đếm', icon: ClipboardCheck, group: 'Không gian làm việc' },
+    { to: '/returns/reconcile', label: 'Đối soát giao hoàn', icon: Scale, group: 'Không gian làm việc' },
+    { to: '/returns/import', label: 'Nhập dữ liệu', icon: Upload, group: 'Không gian làm việc' },
+    { to: '/returns/config', label: 'Cấu hình tình trạng', icon: SlidersHorizontal, group: 'Không gian làm việc' },
+    { to: '/returns/guide', label: 'Hướng dẫn sử dụng', icon: BookOpen, group: 'Không gian làm việc' },
+    { to: '/returns/aftercare', label: 'Xử lý hậu mãi', icon: HeartHandshake, group: 'Không gian làm việc' },
+    { to: '/returns/cases', label: 'Hồ sơ & khiếu nại', icon: Wrench, group: 'Mở rộng của ERP' },
   ],
   production: [
     { to: '/production', label: 'Tổng quan', icon: LayoutDashboard, end: true },

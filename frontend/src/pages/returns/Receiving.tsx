@@ -1,8 +1,9 @@
+import { FlowHeader } from '../../components/returns-flow'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw, ScanLine, Undo2, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Stat } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Stat } from '../../components/ui'
 import { CaseTable, ReadOnlyNotice, useReturnCarriers, useReturnWarehouses, useReturnsAccess } from '../../components/returns-parts'
 import { SessionPanel } from '../../components/returns-session'
 import {
@@ -106,25 +107,13 @@ export default function ReturnsReceiving() {
 
   return (
     <>
-      <PageHeader title="Nhận kiện chưa kiểm" subtitle="Quét mã vận đơn, mã đơn hoặc mã yêu cầu hoàn. Một lần quét nhận mọi kiện còn chờ của hồ sơ. Mã không có trong hệ thống sẽ báo lỗi và không ghi gì; nhận kiện chưa phải là đã kiểm hàng." />
+      <FlowHeader title="Quét nhận kiện. Sẵn sàng kiểm hàng." subtitle="Quét mã vận đơn, mã đơn hoặc mã yêu cầu hoàn. Một lần quét nhận mọi kiện còn chờ của hồ sơ. Mã không có trong hệ thống sẽ báo lỗi và không ghi gì; nhận kiện chưa phải là đã kiểm hàng." step="receive" />
       {!canWrite && <div className="mb-4"><ReadOnlyNotice /></div>}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           {canWrite && (
-            <Card>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="Kho nhận (tùy chọn)">
-                  <select value={warehouse} onChange={(e) => { setWarehouse(e.target.value); store('returns.warehouse', e.target.value); setSessionId(''); focus() }}>
-                    <option value="">— Không chọn —</option>{(warehouses.data ?? []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="Hãng đang giao (tùy chọn)">
-                  <select value={carrier} onChange={(e) => { setCarrier(e.target.value); focus() }}>
-                    <option value="">— Tự nhận diện —</option>{(carriers.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                  </select>
-                </Field>
-              </div>
-              <div className="mt-4 space-y-3">
+            <Card title="Tít nhận kiện · Chưa bóc, chưa kiểm" description="Quét xong tự ghi nhận nếu khớp rõ ràng. Chỉ báo thành công khi máy chủ đã lưu.">
+              <div className="space-y-3">
                 <MethodSwitch value={method} onChange={(v) => { setMethod(v); store('returns.method', v); barcode.reset(); setCode(''); focus() }} />
                 <form onSubmit={(e) => { e.preventDefault(); barcode.submit() }} className="flex flex-col gap-2 sm:flex-row">
                   <input {...barcode.inputProps} key={method} ref={input} value={code} aria-label="Mã vận đơn, mã đơn hoặc mã yêu cầu hoàn" autoFocus
@@ -172,10 +161,27 @@ export default function ReturnsReceiving() {
                   </Notice>
                 </div>
               )}
+              <details className="mt-4 rounded-lg border border-ink-100 p-3">
+                <summary className="cursor-pointer text-sm font-medium text-ink-700">Tùy chọn kho, hãng và phiên bàn giao</summary>
+                <div className="mt-3 space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Kho nhận (tùy chọn)">
+                  <select value={warehouse} onChange={(e) => { setWarehouse(e.target.value); store('returns.warehouse', e.target.value); setSessionId(''); focus() }}>
+                    <option value="">— Không chọn —</option>{(warehouses.data ?? []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Hãng đang giao (tùy chọn)">
+                  <select value={carrier} onChange={(e) => { setCarrier(e.target.value); focus() }}>
+                    <option value="">— Tự nhận diện —</option>{(carriers.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                </Field>
+              </div>
+                  <SessionPanel warehouse={warehouse} selected={sessionId} onSelect={setSessionId} canScan />
+                </div>
+              </details>
             </Card>
           )}
 
-          {canWrite && <SessionPanel warehouse={warehouse} selected={sessionId} onSelect={setSessionId} canScan />}
 
           <Card title={`Đã nhận, chưa kiểm xong (${fmtNum(pending.data?.total ?? 0)})`} padded={false}>
             {pending.isLoading ? <Spinner /> : pending.error ? <div className="p-4"><ErrorBox error={pending.error} /></div>
