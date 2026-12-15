@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from pathlib import Path
@@ -29,7 +30,25 @@ def init_db(engine=None) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    yield
+    task = asyncio.create_task(_workshop_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+async def _workshop_loop() -> None:
+    """Every 5 minutes: read the workshop stock sheet for workspaces whose 22:10 read is due (first check after one minute)."""
+    from .core.db import get_session_factory
+    from .services import production_workshop
+
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await asyncio.to_thread(production_workshop.run_due, get_session_factory())
+        except Exception:  # noqa: BLE001  a failed read is stored as a failed sync; the loop itself must keep running
+            pass
+        await asyncio.sleep(300)
 
 
 def create_app() -> FastAPI:

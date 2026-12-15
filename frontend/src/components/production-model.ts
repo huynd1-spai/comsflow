@@ -38,8 +38,23 @@ export interface PendingSource { order_id: string; code: string; qty: number; et
 export interface ForecastItem extends Variant {
   forecast: Forecast; priority: Priority; goods_type: string | null; photo_url: string | null; photo_source: string
   valid_pending: number; other_pending: number; pending_sources: PendingSource[]; earliest_eta: string | null; eta_warning: string
+  /** order lines / units sold over the last 7 complete days of the imported sales file */
+  sold_orders_7d: number; sold_qty_7d: number
+  /** workshop sheet: finished goods in the workshop warehouse / semi-finished goods at the sewing houses */
+  workshop_finished: number; workshop_semi: number; supply_total: number
 }
-export interface ForecastTable { policy: Policy; defaults: Omit<Policy, 'version'>; items: ForecastItem[]; today: string; source_note: string; five_day: { complete: boolean; days: string[]; missing: string[] } }
+export interface WorkshopUnmatched {
+  kind: 'finished' | 'semi'; code: string; garment: string; raw_code: string; raw_color: string; color_key: string; reason: string
+  suggestions: { color_key: string; color: string; score: number }[]; choices: { color_key: string; color: string }[]; sizes: Record<string, number>; qty: number
+}
+export interface WorkshopSummary {
+  config: { sheet_id: string; gid: string; connected: boolean; auto: boolean }
+  last_ok: { id: string; at: string; by: string; trigger: string; finished_total: number; semi_total: number; rows: number; issues: { row: number; kind: string; text: string }[] } | null
+  last_attempt: { at: string; status: 'ok' | 'failed'; error: string } | null
+  matched: { finished: number; semi: number }; unmatched: WorkshopUnmatched[]
+}
+export interface ForecastTable { policy: Policy; defaults: Omit<Policy, 'version'>; items: ForecastItem[]; today: string; source_note: string; five_day: { complete: boolean; days: string[]; missing: string[] }
+  sold_window: { start: string | null; end: string | null; days: number }; workshop: { synced_at: string | null; unmatched: number } }
 
 export interface Totals { placed: number; received: number; pending: number; excess: number; percent: number; delivery_status: string }
 export interface LineQuality { accepted: number; pending_qc: number; blocked: number; rework_open: number; rejected: number; legacy_unassessed: number; quality_short: number; accepted_excess: number; assessed: boolean }

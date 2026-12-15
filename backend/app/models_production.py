@@ -383,4 +383,4 @@ for _model in (OrderRevision, Receipt, ReceiptLine, ReceiptVoid, UnmatchedReceip
 
 
 # the second schema layer (samples, QC, defects) registers its tables together with these
-from . import models_production_quality  # noqa: E402,F401
+from . import models_production_quality, models_production_workshop  # noqa: E402,F401

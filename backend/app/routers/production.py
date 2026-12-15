@@ -22,7 +22,7 @@ from ..services import production_dashboard as dash
 from ..services import production_orders as ords
 from ..services import production_reports as rep
 from ..services import production_standards as standards
-from . import production_data, production_quality, production_receiving, production_samples
+from . import production_data, production_quality, production_receiving, production_samples, production_workshop
 from .production_deps import admin_only, can_archive, can_order, can_plan, can_receive, need, read, report_read
 
 router = APIRouter(prefix="/production", tags=["production"])
@@ -30,6 +30,7 @@ router.include_router(production_data.router)
 router.include_router(production_receiving.router)
 router.include_router(production_samples.router)
 router.include_router(production_quality.router)
+router.include_router(production_workshop.router)
 
 
 # ---------------------------------------------------------------- lookups & overview

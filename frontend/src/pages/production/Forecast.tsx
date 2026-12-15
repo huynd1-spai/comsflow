@@ -4,10 +4,11 @@ import { ClipboardPlus, Pencil, Plus, SlidersHorizontal, Trash2, Upload } from '
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PlannerImportModal, StockImportModal } from '../../components/production-supply'
+import { SupplyCompare } from '../../components/production-supply-compare'
 import { SIZES, STAGES, fmtDec, matches, type ForecastItem, type ForecastTable, type QuickLine, type Variant } from '../../components/production-model'
 import { ExportButtons, FlagBadge, ProductThumb, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
 import { AddSkuModal } from '../../components/production-add-sku'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, toastResult, ActionMenu } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Tabs, toastResult, ActionMenu } from '../../components/ui'
 import { del, get, post, put } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
 import { useKept } from '../../lib/kept'
@@ -19,6 +20,7 @@ export default function ProductionForecast() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
+  const [view, setView] = useKept<'compare' | 'setup'>('ProductionForecast.view', 'compare')
   const [query, setQuery] = useKept('ProductionForecast.query', '')
   const [stage, setStage] = useKept('ProductionForecast.stage', '')
   const [onlyNeed, setOnlyNeed] = useKept('ProductionForecast.onlyNeed', false)
@@ -72,6 +74,11 @@ export default function ProductionForecast() {
           {perms.plan && <Button onClick={() => setDialog('add')}><Plus className="h-4 w-4" />Thêm SKU / nhiều size</Button>}
         </>} />
       <div className="space-y-6">
+        <Tabs label="Cách xem" value={view} onChange={setView} tabs={[['compare', 'So sánh nguồn hàng'], ['setup', 'Thiết lập từng SKU']]} />
+        <ErrorBox error={q.error} onRetry={() => q.refetch()} />
+        {q.isLoading && <Spinner />}
+        {view === 'compare' && q.data && <SupplyCompare table={q.data} />}
+        {view === 'setup' && <>
         <ReadOnlyNotice need="plan" />
         {policy && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -80,9 +87,7 @@ export default function ProductionForecast() {
             <b>Chỉ tự tính khi TĂNG TRƯỞNG</b>
           </div>
         )}
-        <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         <ErrorBox error={patch.error} />
-        {q.isLoading && <Spinner />}
         {q.data && (
           <Card padded={false}>
             <div className="flex flex-wrap items-end gap-3 p-4 pb-2">
@@ -150,6 +155,7 @@ export default function ProductionForecast() {
             </div>
           </Card>
         )}
+        </>}
         <Notice tone="info">Hàng chờ hợp lệ được tính trực tiếp từ lệnh còn nợ và ngày hẹn (đợt giao, hoặc ngày hẹn của lệnh); lệnh quá hẹn hay chưa hẹn không được trừ. Nhận hàng từ xưởng không tự tăng tồn: hãy cập nhật tồn từ file kiểm kho. {q.data?.source_note}</Notice>
       </div>
 

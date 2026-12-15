@@ -85,3 +85,25 @@ def five_day_rates(db: Session, ws: uuid.UUID) -> dict[str, Any]:
                 .group_by(SalesLine.product_code, SalesLine.color, SalesLine.size)):
             rates[(code.upper(), eng.color_key(color), size)] += int(units) / 5
     return {"complete": not missing, "days": [d.isoformat() for d in days], "missing": missing, "rates": rates}
+
+
+def sales_window(db: Session, ws: uuid.UUID, days: int = 7) -> dict[str, Any]:
+    """Best-seller figures per SKU over the ``days`` complete days ending at the last full day of the imported file:
+    ``orders`` = order lines, ``qty`` = units. Only single-SKU lines count (combos have no size of their own)."""
+    last = db.scalar(select(func.max(SalesLine.sale_date)).where(SalesLine.workspace_id == ws, SalesLine.active.is_(True)))
+    if last is None:
+        return {"end": None, "start": None, "days": days, "by_sku": {}}
+    exports = db.scalars(select(SalesImport.exported_at).join(SalesLine, SalesLine.import_id == SalesImport.id)
+                         .where(SalesLine.workspace_id == ws, SalesLine.active.is_(True), SalesLine.sale_date == last).distinct())
+    end = date.fromisoformat(sales.last_full_day(last.isoformat(), exports))
+    start = end - timedelta(days=days - 1)
+    by_sku: dict[tuple, dict[str, int]] = {}
+    for code, color, size, n, units in db.execute(
+            select(SalesLine.product_code, SalesLine.color, SalesLine.size, func.count(), func.sum(SalesLine.qty))
+            .where(SalesLine.workspace_id == ws, SalesLine.active.is_(True), SalesLine.kind == "single",
+                   SalesLine.sale_date >= start, SalesLine.sale_date <= end)
+            .group_by(SalesLine.product_code, SalesLine.color, SalesLine.size)):
+        slot = by_sku.setdefault((code.upper(), eng.color_key(color), size), {"orders": 0, "qty": 0})
+        slot["orders"] += int(n)
+        slot["qty"] += int(units)
+    return {"end": end.isoformat(), "start": start.isoformat(), "days": days, "by_sku": by_sku}

@@ -388,12 +388,22 @@ def forecast_table(db: Session, ws: uuid.UUID) -> dict[str, Any]:
     variants = list_variants(db, ws)
     waiting = supply.waiting_goods(db, ws, today, today + timedelta(days=eng.effective_days(policy)))
     five = supply.five_day_rates(db, ws)
+    from . import production_workshop as workshop  # noqa: PLC0415  (reads the workshop sheet that staff refresh every evening)
+
+    shop = workshop.match(db, ws, variants)
+    sold = supply.sales_window(db, ws, 7)
     items = []
     for v in variants:
         url, source = photo_for(photos, v.product_code, v.color)
         mine = waiting.get(v.id, {"valid": 0, "other": 0, "earliest_eta": None, "sources": []})
         rate5 = five["rates"].get((v.product_code, v.color_key, v.size)) if five["complete"] else None
-        fc = eng.forecast({**forecast_input(v), "inbound": mine["valid"], "rate5": rate5}, policy_body(policy))
+        mine_shop = shop["by_variant"].get(v.id, {"finished": 0, "semi": 0})
+        # Finished goods in the workshop's warehouse are stock the company can ship. Goods still at the sewing houses normally belong to an
+        # open order that is already in the waiting goods, so the larger of the two counts, never the sum (no double counting).
+        waiting_total = max(mine["valid"], mine_shop["semi"])
+        stock_all = None if v.stock is None else v.stock + mine_shop["finished"]
+        fc = eng.forecast({**forecast_input(v), "stock": stock_all, "inbound": waiting_total, "rate5": rate5}, policy_body(policy))
+        sale7 = sold["by_sku"].get((v.product_code.upper(), v.color_key, v.size), {"orders": 0, "qty": 0})
         warning = ""
         if mine["earliest_eta"] and fc["cover"] is not None:
             wait = (date.fromisoformat(mine["earliest_eta"]) - today).days
@@ -403,9 +413,14 @@ def forecast_table(db: Session, ws: uuid.UUID) -> dict[str, Any]:
         items.append({**variant_dict(v), "forecast": fc, "priority": eng.suggested_priority(fc["flag"]),
                       "valid_pending": mine["valid"], "other_pending": mine["other"], "pending_sources": mine["sources"],
                       "earliest_eta": mine["earliest_eta"], "eta_warning": warning,
+                      "sold_orders_7d": sale7["orders"], "sold_qty_7d": sale7["qty"],
+                      "workshop_finished": mine_shop["finished"], "workshop_semi": mine_shop["semi"],
+                      "supply_total": (v.stock or 0) + mine_shop["finished"] + waiting_total,
                       "goods_type": default_goods_type(photos, v.product_code), "photo_url": url, "photo_source": source})
     return {"policy": policy, "defaults": {**eng.DEFAULT_POLICY, **eng.FORMULA_EXTRAS}, "items": items, "today": today.isoformat(),
-            "five_day": {k: five[k] for k in ("complete", "days", "missing")}, "source_note": SALES_SOURCE_NOTE}
+            "five_day": {k: five[k] for k in ("complete", "days", "missing")}, "source_note": SALES_SOURCE_NOTE,
+            "sold_window": {k: sold[k] for k in ("start", "end", "days")},
+            "workshop": {"synced_at": shop["sync"].at.isoformat() if shop["sync"] else None, "unmatched": len(shop["unmatched"])}}
 
 
 # ---------------------------------------------------------------- reconcile incoming quantities with the orders
