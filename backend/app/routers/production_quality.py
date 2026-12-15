@@ -435,7 +435,7 @@ def case_list(request: Request, ctx: Ctx = Depends(read), db: Session = Depends(
     rows = defects.case_list(db, ctx.workspace_id, f)
     everything = rows if not f else defects.case_list(db, ctx.workspace_id, {})
     return {"items": rows, "open_units": sum(r["open"] for r in rows),
-            "options": {k: sorted({r[k] for r in everything if r[k]}) for k in ("supplier", "sku", "standard", "assignee", "severity")}}
+            "options": {k: sorted({r[k] for r in everything if r[k]}) for k in ("supplier", "sku", "color", "size", "standard", "assignee", "severity")}}
 
 
 # ---------------------------------------------------------------- test data for QC

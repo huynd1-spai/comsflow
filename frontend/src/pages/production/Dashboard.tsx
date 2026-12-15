@@ -14,12 +14,13 @@ import { useKept } from '../../lib/kept'
 
 const GROUPS: [string, string[]][] = [
   ['Sản lượng', ['ordered', 'received_new', 'accepted', 'pending_delivery', 'quality_short', 'pending_qc', 'rework_open', 'rejected']],
-  ['Đúng tiến độ giao (trục ngày hẹn giao)', ['otd_qty', 'otd_batch', 'no_schedule']],
+  ['Hàng chờ kiểm / chờ sửa theo nơi hàng đang nằm', ['pending_first_qc', 'awaiting_reqc', 'at_workshop', 'rework_unsent']],
+  ['Đúng tiến độ giao (OTD theo lịch gốc; lịch mới nhất chỉ để tham khảo)', ['otd_qty', 'otd_batch', 'otd_latest_qty', 'otd_latest_batch', 'no_schedule']],
   ['Chất lượng & hàng lỗi', ['fpy', 'acc_over_received', 'defect_rate', 'defect_observations', 'open_defects', 'handling_days']],
-  ['Đối soát thêm', ['ordered_original', 'released', 'excess', 'accepted_excess', 'qc_blocked', 'legacy_unassessed']],
+  ['Đối soát thêm', ['ordered_original', 'released', 'excess', 'accepted_excess', 'qc_blocked', 'legacy_unassessed', 'shortage_unassessed']],
 ]
-const BAD = ['quality_short', 'rework_open', 'rejected', 'open_defects']
-const EMPTY = { basis: 'order', date_from: '', date_to: '', supplier: '', sku: '', color: '', size: '', status: '' }
+const BAD = ['quality_short', 'rework_open', 'rejected', 'open_defects', 'at_workshop', 'rework_unsent']
+const EMPTY = { basis: 'order', date_from: '', date_to: '', supplier: '', sku: '', color: '', size: '', status: '', order: '' }
 
 export const metricValue = (m: Metric): string => {
   if (m.value === null) return '—'
@@ -49,6 +50,7 @@ export default function ProductionDashboard() {
             <Field label="Màu"><select value={f.color} onChange={(e) => set('color', e.target.value)}><option value="">Tất cả màu</option>{d?.options.colors.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Size"><select value={f.size} onChange={(e) => set('size', e.target.value)}><option value="">Tất cả size</option>{['S', 'M', 'L', 'XL'].map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Giai đoạn lệnh"><select value={f.status} onChange={(e) => set('status', e.target.value)}><option value="">Tất cả</option>{d?.options.statuses.map((s) => <option key={s}>{s}</option>)}</select></Field>
+            <Field label="Lệnh sản xuất" hint="Lọc mọi chỉ số, bảng và file xuất theo một lệnh."><select value={f.order} onChange={(e) => set('order', e.target.value)}><option value="">Tất cả lệnh</option>{d?.options.orders?.map((o) => <option key={o.id} value={o.code}>{o.code} · {o.supplier}</option>)}</select></Field>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
             <span>{d && `Dữ liệu lúc ${fmtStamp(d.cutoff)} · trục ${d.basis_label.toLowerCase()}. ${d.note}`}</span>
@@ -141,7 +143,7 @@ function DrillModal({ metric, filters, onClose }: { metric: string; filters: Rec
                   <Td className="text-xs">{r.receipt_number}{r.qc_code && <div><Link className="underline" to={`/production/qc?tab=lots`}>{r.qc_code}</Link></div>}{r.case_code && <div><Link className="underline" to={`/production/defects?case=${r.case_id}`}>{r.case_code}</Link></div>}</Td>
                   <Td className="whitespace-nowrap">{fmtDate(r.date)}</Td>
                   <Td right>{fmtNum(r.qty)}</Td>{ratio && <Td right>{fmtNum(r.base)}</Td>}
-                  <Td className="min-w-40 text-xs text-ink-500">{r.note}</Td>
+                  <Td className="min-w-40 text-xs text-ink-500">{r.flag === 'legacy_unassessed' && <Badge tone="amber">Chưa đánh giá</Badge>} {r.note}</Td>
                 </tr>
               ))}
             </Table>

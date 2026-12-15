@@ -2,13 +2,15 @@ import clsx from 'clsx'
 import { AlertTriangle, CheckCircle2, Clock, Info, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-export type BadgeTone = 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'brand'
+export type BadgeTone = 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'brand' | 'purple'
 const TONES: Record<BadgeTone, [string, LucideIcon]> = {
   green: ['bg-success-bg text-success', CheckCircle2],
   amber: ['bg-warning-bg text-warning', AlertTriangle],
   red: ['bg-danger-bg text-danger', XCircle],
   blue: ['bg-info-bg text-info', Info],
   brand: ['bg-brand-50 text-brand-700', Clock],
+  // "chưa đối chiếu" / legacy chưa đánh giá: neither good nor bad, so it never borrows green or red
+  purple: ['border border-[#c4b5fd] bg-[#f5f3ff] text-[#6d28d9]', Info],
   gray: ['bg-muted text-ink-700', MinusCircle],
 }
 

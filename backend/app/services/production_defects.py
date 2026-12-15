@@ -389,6 +389,8 @@ def case_list(db: Session, ws: uuid.UUID, f: dict, ledger: dict | None = None) -
                 "resolved_at": c.resolved_at.isoformat() if c.resolved_at else None, "version": c.version}
         words = eng.searchable(f.get("q") or "")
         if ((f.get("supplier") and item["supplier"] != f["supplier"]) or (f.get("sku") and item["sku"] != eng.code_of(f["sku"]))
+                or (f.get("color") and eng.color_key(item["color"]) != eng.color_key(f["color"]))
+                or (f.get("size") and item["size"] != f["size"].strip().upper())
                 or (f.get("order") and f["order"].lower() not in item["order_code"].lower())
                 or (f.get("standard") and f["standard"] != item["standard"])
                 or (f.get("defect_code") and f["defect_code"] not in item["defect_codes"])

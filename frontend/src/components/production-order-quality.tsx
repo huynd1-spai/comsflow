@@ -7,7 +7,7 @@ import { get, post, put } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import type { Order } from './production-model'
 import { useCapabilities, useRefresh } from './production-quality-parts'
-import type { ClosingCheck, OrderStandards } from './production-quality-model'
+import type { ClosingCheck, OrderStandards, ScheduleHistoryLine } from './production-quality-model'
 import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, useConfirm } from './ui'
 
 export function StandardsSection({ order }: { order: Order }) {
@@ -111,6 +111,7 @@ export function ScheduleSection({ order }: { order: Order }) {
           {batches.map((b) => <tr key={b.id}><Td>{name(b.line_id)} · {b.kind === 'replacement' ? 'giao bù hàng loại' : `đợt ${b.batch_no}`}</Td><Td right>{fmtNum(b.qty)}</Td><Td className="whitespace-nowrap">{fmtDate(b.due_date)}</Td><Td right>{fmtNum(b.assigned)}</Td><Td right>{fmtNum(b.on_time)}</Td><Td><Badge tone={b.waiting === 0 ? 'green' : b.state.startsWith('Quá hạn') ? 'red' : 'amber'}>{b.waiting === 0 ? b.state : `${b.state} ${fmtNum(b.waiting)}`}</Badge></Td><Td className="text-xs text-ink-500">v{b.baseline} · {b.approved_by}{b.reason && ` · ${b.reason}`}</Td></tr>)}
         </Table>
       )}
+      {!editing && <ScheduleHistory history={order.schedule_history ?? []} name={name} />}
       {editing && (
         <div className="space-y-3 rounded-lg border border-ink-100 p-3">
           {order.lines.map((l) => {
@@ -138,6 +139,33 @@ export function ScheduleSection({ order }: { order: Order }) {
         </div>
       )}
     </section>
+  )
+}
+
+/** Re-promised dates stay visible: on-time is measured against version 1 (the baseline), so a later promise never hides lateness. */
+function ScheduleHistory({ history, name }: { history: ScheduleHistoryLine[]; name: (lineId: number) => string }) {
+  const changed = history.filter((h) => h.versions.length > 1)
+  if (!changed.length) return null
+  return (
+    <details className="rounded-lg border border-ink-100 p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Lịch sử đổi hẹn · {changed.length} dòng đã đổi (đúng hạn tính theo lịch gốc)</summary>
+      <div className="mt-2 space-y-3">
+        {changed.map((h) => (
+          <div key={h.line_id}>
+            <b>{name(h.line_id)}</b>{h.slip_days > 0 && <span className="ml-2"><Badge tone="amber" icon={false}>trễ so với hẹn gốc {h.slip_days} ngày</Badge></span>}
+            <ol className="mt-1 list-none space-y-1 pl-0">
+              {h.versions.map((v) => (
+                <li key={v.version} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <Badge tone={v.is_baseline ? 'brand' : v.is_current ? 'green' : 'gray'} icon={false}>{v.is_baseline ? 'Lịch gốc' : v.is_current ? 'Hiện hành' : `Bản ${v.version}`}</Badge>
+                  <span>{v.batches.map((b) => `${fmtNum(b.qty)} · ${fmtDate(b.due_date)}`).join('  |  ')}</span>
+                  <span className="text-xs text-ink-500">{fmtDate(v.at)} · {v.by || '—'}{v.reason ? ` · ${v.reason}` : ''}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }
 

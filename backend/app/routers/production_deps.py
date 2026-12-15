@@ -8,16 +8,26 @@ from __future__ import annotations
 from fastapi import Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from .. import models as m
 from ..core.config import get_settings
 from ..core.db import get_db
-from ..core.deps import Ctx, module_ctx
+from ..core.deps import Ctx, module_ctx, role_ctx
 from ..engines import production_caps as caps_rules
 from ..services import production_base as base
 
 _member = module_ctx("production")
+# Reports are for everyone in the workspace (BUILD_PLAN §4: "Xem báo cáo trong phạm vi" is open to every role): the module's
+# readers plus the read-only viewer. Every write still needs a capability, and a viewer has none.
+_report_member = role_ctx(*m.MODULE_ACCESS["production"]["read"], "viewer")
 
 
 def read(ctx: Ctx = Depends(_member), db: Session = Depends(get_db)) -> Ctx:
+    base.caps_of(db, ctx)
+    return ctx
+
+
+def report_read(ctx: Ctx = Depends(_report_member), db: Session = Depends(get_db)) -> Ctx:
+    """Dashboard / report reading: also open to the viewer role."""
     base.caps_of(db, ctx)
     return ctx
 

@@ -77,7 +77,7 @@ def list_sources(db: Session, ws: uuid.UUID, state: str = "pending", supplier: s
     managed = [{**ledgers.source_json(s), "state": "blocked" if s["standard"] is None else "pending" if s["pending_first"] or s["reqc"] else "done"}
                for s in ledger["sources"].values()]
     legacy = [{**ledgers.source_json({**x, "id": None, "origin": "legacy", "case_id": None, "standard": None}), "state": "legacy",
-               "pending_first": 0, "blocked": 0, "accepted": 0, "rework_open": 0, "reqc": 0, "rejected": 0, "checked_first": 0,
+               "pending_first": 0, "blocked": 0, "accepted": 0, "rework_open": 0, "held": 0, "workshop": 0, "reqc": 0, "rejected": 0, "checked_first": 0,
                "first_accepted": 0, "defective": 0} for x in ledger["legacy"]]
     rows = managed + legacy
     counts = {k: sum(r["qty"] for r in rows if r["state"] == k) for k in ("pending", "blocked", "legacy", "done")}

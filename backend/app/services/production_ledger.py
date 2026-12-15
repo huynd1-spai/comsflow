@@ -19,8 +19,9 @@ from ..models_production_quality import (Acceptance, Baseline, DefectAction, Def
                                          ReceiptMeta, SourceStandard)
 from . import production_samples as samples
 
-LINE_KEYS = ("accepted", "pending_first", "blocked", "reqc", "rework_open", "rejected", "legacy_unassessed", "checked_first",
-             "first_accepted", "defective")
+LINE_KEYS = ("accepted", "pending_first", "blocked", "reqc", "rework_open", "held", "workshop", "rejected", "legacy_unassessed",
+             "checked_first", "first_accepted", "defective")
+NO_CASES = {"rework_open": 0, "held": 0, "workshop": 0, "reqc": 0, "rejected": 0}
 
 
 # ---------------------------------------------------------------- order level facts
@@ -125,9 +126,11 @@ def load(db: Session, ws: uuid.UUID) -> dict[str, Any]:
         accepted[a.source_id] = accepted.get(a.source_id, 0) + a.qty
     by_source_case: dict[uuid.UUID, dict[str, int]] = {}
     for c in cases.values():
-        slot = by_source_case.setdefault(c["case"].source_id, {"rework_open": 0, "reqc": 0, "rejected": 0})
+        slot = by_source_case.setdefault(c["case"].source_id, dict(NO_CASES))
         b = c["buckets"]
         slot["rework_open"] += b["held"] + b["workshop"]
+        slot["held"] += b["held"]  # waiting for repair, not sent yet
+        slot["workshop"] += b["workshop"]  # sent for repair, not back yet
         slot["reqc"] += b["reqc"]
         slot["rejected"] += b["rejected_pending"] + b["rejected"]
 
@@ -138,7 +141,7 @@ def load(db: Session, ws: uuid.UUID) -> dict[str, Any]:
         if s.receipt_id in voided:
             continue
         f = first.get(s.id, {"checked": 0, "accept": 0, "rework": 0, "reject": 0})
-        k = by_source_case.get(s.id, {"rework_open": 0, "reqc": 0, "rejected": 0})
+        k = by_source_case.get(s.id, NO_CASES)
         standard = assigned.get(s.id)
         pending = s.qty - f["checked"]
         receipt = receipts.get(s.receipt_id) if s.receipt_id else None

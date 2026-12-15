@@ -549,15 +549,20 @@ def test_uat_11_legacy_receipts_and_photos_survive_and_are_never_passed(client, 
     assert (got["id"], got["code"], got["legacy"], got["confirmation"]) == (old["id"], "LSX-CU-77", True, None)
     assert [(r["id"], r["number"], r["total"], r["legacy"]) for r in got["receipts"]] == [(receipt["id"], "GR-CU-077", 60, True)]
     assert got["lines"][0]["received"] == 60
-    assert got["quality"] == {"accepted": 0, "pending_qc": 0, "blocked": 0, "rework_open": 0, "rejected": 0, "legacy_unassessed": 60,
-                              "quality_short": 40 + 60, "accepted_excess": 0, "assessed": False}
+    assert got["quality"] == {"accepted": 0, "pending_qc": 0, "pending_first_qc": 0, "awaiting_reqc": 0, "blocked": 0, "rework_open": 0,
+                              "at_workshop": 0, "rework_unsent": 0, "rejected": 0, "legacy_unassessed": 60, "quality_short": 40 + 60,
+                              "shortage_unassessed": 100, "accepted_excess": 0, "assessed": False, "unassessed_lines": 1}
+    assert got["lines"][0]["quality"]["unassessed"] is True and got["stage"] == "Chờ giao / giao dở"
     listed = h.sources(client, auth, "legacy")
     assert sorted((x["qty"], x["state"], x["standard"], x["id"]) for x in listed) == [(4, "legacy", None, None), (60, "legacy", None, None)]
     metrics, _ = h.dashboard(client, auth)
     assert metrics["legacy_unassessed"]["value"] == 60 and metrics["accepted"]["value"] is None
     assert metrics["fpy"]["value"] is None and metrics["defect_rate"]["value"] is None
     assert metrics["fpy"]["excluded"]["reasons"] == {"Hàng cũ chưa đánh giá (LEGACY_UNASSESSED)": 60}
-    assert metrics["quality_short"]["value"] == 0 and metrics["quality_short"]["excluded"]["count"] == 100  # not "failed" either
+    # the shortage is the same number as in the order detail (nothing is accepted yet); it is labelled "chưa đánh giá", not "failed"
+    assert (metrics["quality_short"]["value"], metrics["shortage_unassessed"]["value"], metrics["quality_short"]["excluded"]["count"]) == (100, 100, 0)
+    rows = ok(client.get(f"{P}/dashboard/rows", headers=auth, params={"metric": "quality_short"}))["rows"]
+    assert [(r["order_code"], r["qty"], r["flag"]) for r in rows] == [("LSX-CU-77", 100, "legacy_unassessed")]
     unmatched, _ = h.dashboard(client, auth, basis="receipt")
     assert unmatched["legacy_unassessed"]["value"] == 64
     photo = got["images"][0]
@@ -632,8 +637,15 @@ def test_uat_12_on_time_delivery_60_percent_and_forbidden_writes(client, auth, m
         for who in (accountant, viewer):
             r = getattr(client, method)(f"{P}{url}", headers=h.keyed(who), json=payload)
             assert r.status_code == 403, (method, url, r.status_code, r.text)
-    ok(client.get(f"{P}/dashboard", headers=viewer), 403)
-    ok(client.get(f"{P}/dashboard", headers=accountant))
+    # everyone in the workspace reads the reports (BUILD_PLAN §4), the viewer too; but nothing else of the module
+    for url, params in (("/dashboard", {}), ("/dashboard/rows", {"metric": "otd_qty"}), ("/dashboard/export", {"metric": "otd_qty"}),
+                        ("/lookups", {})):
+        for who in (viewer, accountant):
+            assert client.get(f"{P}{url}", headers=who, params=params).status_code == 200, (url, who)
+    assert ok(client.get(f"{P}/lookups", headers=viewer))["capabilities"] == []
+    assert ok(client.get(f"{P}/lookups", headers=viewer))["reports_only"] is True and ok(client.get(f"{P}/lookups", headers=accountant))["reports_only"] is False
+    for url in ("/orders", "/samples", "/defect-cases", "/sources", "/forecast", "/qc-batches"):
+        ok(client.get(f"{P}{url}", headers=viewer), 403)
     for method, url, payload in writes:
         if url.endswith("/receipts"):
             continue  # receiving is the warehouse's own job

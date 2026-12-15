@@ -23,8 +23,11 @@ from . import production_ledger as ledgers
 from . import production_samples as samples
 from .production import bad, conflict, user_name
 
-STAGES = ("Nháp", "Đã xác nhận", "Đang sản xuất", "Chờ giao / giao dở", "Đã giao đủ, chờ chốt", "Hoàn tất có duyệt", "Tạm dừng",
+STAGES = ("Nháp", "Chờ giao", "Chờ giao / giao dở", "Đã giao đủ, chờ chốt", "Hoàn tất có duyệt", "Tạm dừng",
           "Đã hủy phần còn lại", "Đã xóa")
+# Earlier label of an order that is confirmed / in production with nothing received yet. It is now "Chờ giao" (LOGIC §5);
+# the old wording stays in ``stage_detail`` and is still accepted by the dashboard stage filter.
+LEGACY_STAGES = ("Đã xác nhận", "Đang sản xuất")
 UNCONFIRMED = "Lệnh chưa được duyệt xác nhận sản xuất: mỗi dòng phải gắn mẫu chốt. Dùng thao tác 'Xác nhận sản xuất'."
 
 
@@ -60,7 +63,15 @@ def guard_status(db: Session, o: Order, new_status: str) -> None:
         conflict(f"{o.code}: lệnh đã xác nhận không quay về Nháp được; dùng Tạm dừng hoặc Hủy phần còn chờ.")
 
 
+def stage_detail_of(d: dict) -> str:
+    """The wording used before "Chờ giao" existed: Đã xác nhận / Đang sản xuất for an order with nothing received yet."""
+    return "Đang sản xuất" if d["status"] == "Đang sản xuất" else "Đã xác nhận"
+
+
 def stage_of(d: dict, confirmed: bool, closed: bool) -> str:
+    """Display stage (LOGIC §5). Mapping of the internal statuses: Nháp -> Nháp; Đã gửi xưởng / Đã xác nhận / Đang sản xuất with
+    nothing received -> Chờ giao; received and still owing -> Chờ giao / giao dở; nothing owed -> Đã giao đủ, chờ chốt; a closing
+    -> Hoàn tất có duyệt. Tạm dừng, Đã hủy phần còn lại and Đã xóa are unchanged. The internal status is never changed."""
     if d["deleted_at"]:
         return "Đã xóa"
     if closed:
@@ -73,7 +84,7 @@ def stage_of(d: dict, confirmed: bool, closed: bool) -> str:
         return "Nháp"
     if d["totals"]["received"]:
         return "Chờ giao / giao dở" if d["totals"]["pending"] else "Đã giao đủ, chờ chốt"
-    return "Đang sản xuất" if d["status"] == "Đang sản xuất" else "Đã xác nhận"
+    return "Chờ giao"
 
 
 # ---------------------------------------------------------------- eligible standards & bindings
@@ -231,6 +242,21 @@ def current_batches(db: Session, ws: uuid.UUID, order_id: uuid.UUID | None = Non
                   key=lambda b: (str(b.order_id), b.line_id, b.due_at, b.batch_no))
 
 
+def baseline_batches(db: Session, ws: uuid.UUID, order_id: uuid.UUID | None = None) -> list[DeliveryBatch]:
+    """The FIRST version of the schedule of every (order line, kind, case): the commitment the workshop first gave. Later
+    re-promises (new baselines) never replace it; on-time delivery is measured against it (LOGIC §2)."""
+    q = select(DeliveryBatch).where(DeliveryBatch.workspace_id == ws)
+    if order_id is not None:
+        q = q.where(DeliveryBatch.order_id == order_id)
+    rows = list(db.scalars(q))
+    first: dict[tuple, int] = {}
+    for b in rows:
+        key = (b.order_id, b.line_id, b.kind, b.case_id)
+        first[key] = min(first.get(key, b.baseline), b.baseline)
+    return sorted((b for b in rows if b.baseline == first[(b.order_id, b.line_id, b.kind, b.case_id)]),
+                  key=lambda b: (str(b.order_id), b.line_id, b.due_at, b.batch_no))
+
+
 def next_baseline(db: Session, order_id: uuid.UUID, line_id: int) -> int:
     used = db.scalars(select(DeliveryBatch.baseline).where(DeliveryBatch.order_id == order_id, DeliveryBatch.line_id == line_id))
     return max(used, default=0) + 1
@@ -283,10 +309,12 @@ def set_schedule(db: Session, ctx: Ctx, o: Order, plans: list[dict], reason: str
     base.record(db, ctx, "order", o.id, "schedule", reason, {"lines": changes})
 
 
-def batch_progress(db: Session, ws: uuid.UUID, order_id: uuid.UUID | None = None) -> list[dict]:
-    """Current delivery batches with the received quantity assigned to them (each unit to one batch only). A replacement
-    batch never promises more than its case still has approved (part of an approval may have been withdrawn)."""
-    batches = current_batches(db, ws, order_id)
+def batch_progress(db: Session, ws: uuid.UUID, order_id: uuid.UUID | None = None, version: str = "latest") -> list[dict]:
+    """Delivery batches with the received quantity assigned to them (each unit to one batch only). ``version``: "latest" = the
+    schedule now in force (what is still promised), "baseline" = the first schedule ever approved (what on-time delivery is
+    measured against). A replacement batch never promises more than its case still has approved (part of an approval may have
+    been withdrawn)."""
+    batches = baseline_batches(db, ws, order_id) if version == "baseline" else current_batches(db, ws, order_id)
     approved: dict[uuid.UUID, int] = {}
     for case_id, action, qty in db.execute(select(DefectAction.case_id, DefectAction.action, DefectAction.qty).where(
             DefectAction.workspace_id == ws, DefectAction.action.in_(("replacement_approve", "replacement_cancel")))):
@@ -317,6 +345,36 @@ def batch_progress(db: Session, ws: uuid.UUID, order_id: uuid.UUID | None = None
         rows = [r for r in rows if r["qty"] > 0]
         out.extend(qc.assign_receipts(rows, arrivals.get(key, [])))
     return sorted(out, key=lambda r: (str(r["order_id"]), r["line_id"], r["due_at"], r["batch_no"]))
+
+
+def schedule_history(db: Session, ws: uuid.UUID, order_id: uuid.UUID, lines: list[dict] | None = None) -> list[dict]:
+    """Every promised version of every line's delivery schedule (kind "original"): who changed the promise, when and why.
+    One entry per line that has a schedule; ``versions`` oldest first, the first is the baseline, the last the current promise."""
+    rows = list(db.scalars(select(DeliveryBatch).where(DeliveryBatch.workspace_id == ws, DeliveryBatch.order_id == order_id,
+                                                       DeliveryBatch.kind == "original")
+                           .order_by(DeliveryBatch.line_id, DeliveryBatch.baseline, DeliveryBatch.batch_no)))
+    info = {ln["id"]: ln for ln in lines or []}
+    per_line: dict[int, dict[int, list[DeliveryBatch]]] = {}
+    for b in rows:
+        per_line.setdefault(b.line_id, {}).setdefault(b.baseline, []).append(b)
+    out = []
+    for line_id, versions in per_line.items():
+        first, last = min(versions), max(versions)
+        items = []
+        for number, parts in sorted(versions.items()):
+            head = parts[0]
+            items.append({"version": number, "is_baseline": number == first, "is_current": number == last,
+                          "at": head.at.astimezone(eng.VN_TZ).isoformat(), "by": head.approved_name,
+                          "by_id": str(head.approved_by) if head.approved_by else None, "reason": head.reason,
+                          "total_qty": sum(p.qty for p in parts),
+                          "last_due_date": eng.vn_day(max(p.due_at for p in parts)).isoformat(),
+                          "batches": [{"batch_no": p.batch_no, "qty": p.qty, "due_at": p.due_at.astimezone(eng.VN_TZ).isoformat(),
+                                       "due_date": eng.vn_day(p.due_at).isoformat(), "owner": p.owner} for p in parts]})
+        ln = info.get(line_id) or {}
+        slip = (date.fromisoformat(items[-1]["last_due_date"]) - date.fromisoformat(items[0]["last_due_date"])).days
+        out.append({"line_id": line_id, "sku": ln.get("sku", ""), "color": ln.get("color", ""), "size": ln.get("size", ""),
+                    "changes": len(items) - 1, "slip_days": slip, "versions": items})
+    return out
 
 
 def batch_json(b: dict, now: datetime | None = None) -> dict:
@@ -602,7 +660,9 @@ def decorate(db: Session, ws: uuid.UUID, orders: list[dict]) -> list[dict]:
             d["totals"] = {**d["totals"], "pending": 0, "delivery_status": "Hoàn tất có duyệt"}
             d["overdue"] = False
         d["stage"] = stage_of(d, c is not None, done is not None)
-        sums = {k: 0 for k in ("accepted", "pending_qc", "blocked", "rework_open", "rejected", "legacy_unassessed", "quality_short",
+        d["stage_detail"] = stage_detail_of(d) if d["stage"] == "Chờ giao" else d["stage"]
+        sums = {k: 0 for k in ("accepted", "pending_qc", "pending_first_qc", "awaiting_reqc", "blocked", "rework_open", "at_workshop",
+                               "rework_unsent", "rejected", "legacy_unassessed", "quality_short", "shortage_unassessed",
                                "accepted_excess")}
         assessed = False
         for ln in d["lines"]:
@@ -615,11 +675,17 @@ def decorate(db: Session, ws: uuid.UUID, orders: list[dict]) -> list[dict]:
                                                      "sample_id": str(v["sample_id"]), "approved": bool(c and b.approval_ref)}
             q = ledgers.line_quality(ledger, oid, ln["id"])
             stopped = d["cancelled"] or done is not None
+            # a line of an old order that never entered QC: its shortage is counted in full (nothing is "accepted"), but it is
+            # labelled "chưa đánh giá" so nobody reads it as goods that failed QC
+            unassessed = d["legacy"] and not q["assessed"] and not q["blocked"] and not q["pending_qc"]
+            short = 0 if stopped else max(0, ln["qty"] - q["accepted"])
             ln["quality"] = {**{k: q[k] for k in ("accepted", "pending_qc", "blocked", "rework_open", "rejected", "legacy_unassessed")},
-                             "assessed": q["assessed"], "quality_short": 0 if stopped else max(0, ln["qty"] - q["accepted"]),
+                             "pending_first_qc": q["pending_first"], "awaiting_reqc": q["reqc"], "at_workshop": q["workshop"],
+                             "rework_unsent": q["held"], "assessed": q["assessed"], "quality_short": short,
+                             "unassessed": bool(unassessed), "shortage_unassessed": short if unassessed else 0,
                              "accepted_excess": max(0, q["accepted"] - ln["qty"])}
             for k in sums:
                 sums[k] += ln["quality"][k]
             assessed = assessed or q["assessed"]
-        d["quality"] = {**sums, "assessed": assessed}
+        d["quality"] = {**sums, "assessed": assessed, "unassessed_lines": sum(1 for ln in d["lines"] if ln["quality"]["unassessed"])}
     return orders

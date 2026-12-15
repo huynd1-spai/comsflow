@@ -25,7 +25,7 @@ from . import production_standards as standards
 from .production import bad
 
 BASES = {"order": "Ngày lập lệnh", "receipt": "Ngày nhận hàng", "qc": "Ngày duyệt QC"}
-FILTER_KEYS = ("basis", "date_from", "date_to", "supplier", "sku", "color", "size", "status")
+FILTER_KEYS = ("basis", "date_from", "date_to", "supplier", "sku", "color", "size", "status", "order")
 
 # key: (label, unit, explanation of basis and exclusions)
 METRICS: dict[str, tuple[str, str, str]] = {
@@ -35,10 +35,17 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "received_new": ("Thực nhận mới", "sp", "Hàng mới đã xác nhận nhận (gồm giao bù). Hàng sửa nhận lại không cộng thêm; phiếu đảo không tính."),
     "pending_delivery": ("Chờ giao mới", "sp", "Σ max(đặt − nhận mới, 0) theo từng dòng lệnh; bỏ phần đã hủy / đóng."),
     "accepted": ("Đạt QC", "sp", "Lượng đạt duy nhất đã duyệt; tái kiểm chỉ cộng phần đạt thêm."),
-    "quality_short": ("Còn thiếu đạt QC", "sp", "Σ max(đặt − đạt QC, 0) theo dòng. Loại phần đã hủy / đóng và lệnh cũ chưa từng đánh giá."),
-    "pending_qc": ("Chờ QC / tái QC", "sp", "Số dư tại thời điểm xem: chưa kiểm lần đầu (kể cả đang treo vì chưa có chuẩn) và chờ tái QC."),
-    "qc_blocked": ("QC treo vì chưa có chuẩn", "sp", "Một phần của Chờ QC: chưa có mẫu chốt hoặc chuẩn ngoại lệ được duyệt."),
-    "rework_open": ("Chờ sửa", "sp", "Số dư đang chờ sửa tại kho hoặc đang ở xưởng."),
+    "quality_short": ("Còn thiếu đạt QC", "sp", "Σ max(đặt − đạt QC, 0) theo dòng, đúng số của chi tiết lệnh. Loại phần đã hủy / đóng. Gồm cả dòng "
+                      "lệnh cũ chưa từng đưa vào QC (xem \"chưa đánh giá\")."),
+    "shortage_unassessed": ("Thiếu đạt QC · chưa đánh giá", "sp", "Một phần của Còn thiếu đạt QC: dòng lệnh cũ chưa từng đưa vào QC. "
+                            "Đã nằm trong con số thiếu đạt nhưng không có nghĩa là hàng lỗi."),
+    "pending_qc": ("Chờ QC / tái QC", "sp", "Số dư tại thời điểm xem = Chờ kiểm lần đầu + Đã về chờ tái QC (kể cả đang treo vì chưa có chuẩn)."),
+    "pending_first_qc": ("Chờ kiểm lần đầu", "sp", "Hàng đã nhận, chưa có lần QC đầu (kể cả đang treo vì chưa có chuẩn)."),
+    "awaiting_reqc": ("Đã về, chờ tái QC", "sp", "Hàng sửa xong đã nhận lại, chờ kiểm lại."),
+    "qc_blocked": ("QC treo vì chưa có chuẩn", "sp", "Một phần của Chờ kiểm lần đầu: chưa có mẫu chốt hoặc chuẩn ngoại lệ được duyệt."),
+    "rework_open": ("Chờ sửa", "sp", "Số dư chờ sửa = Đang ở xưởng + Chờ sửa chưa gửi."),
+    "at_workshop": ("Đang ở xưởng", "sp", "Đã gửi sửa, chưa nhận lại."),
+    "rework_unsent": ("Chờ sửa, chưa gửi", "sp", "Hàng cần sửa còn ở kho, chưa gửi xưởng."),
     "rejected": ("Loại / hoàn trả", "sp", "Số dư đã phân loại loại hoặc đã hoàn trả."),
     "legacy_unassessed": ("Hàng cũ chưa đánh giá", "sp", "Nhận trước khi có QC theo chuẩn. Không phải đạt, không phải lỗi; ngoài mọi tỷ lệ."),
     "excess": ("Giao dư", "sp", "Σ max(nhận − đặt, 0) theo dòng; không bù trừ giữa các dòng."),
@@ -49,14 +56,20 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "defect_observations": ("Lượt ghi nhận lỗi", "lượt", "Số lượng × số mã lỗi trên từng dòng phân loại; không phải số sản phẩm lỗi."),
     "open_defects": ("Hàng lỗi còn mở", "sp", "Số chưa giải quyết của các case (chờ sửa, ở xưởng, chờ tái QC, loại chờ quyết định)."),
     "handling_days": ("Thời gian xử lý lỗi TB", "ngày", "Từ mở case đến khi xử lý xong, trên các case đã xong. Case còn mở xem tuổi nợ."),
-    "otd_qty": ("OTD theo SL", "%", "SL nhận đúng hạn / SL các đợt giao đã đến hạn (trục ngày hẹn giao, tính đến thời điểm xem)."),
-    "otd_batch": ("OTD theo đợt", "%", "Số đợt đủ số lượng đúng hạn / số đợt đã đến hạn."),
+    "otd_qty": ("OTD theo SL", "%", "SL nhận đúng hạn / SL các đợt giao đã đến hạn, đo theo lịch GỐC (bản đầu tiên xưởng cam kết); "
+                "hẹn lại ngày sau không xóa việc trễ."),
+    "otd_batch": ("OTD theo đợt", "%", "Số đợt đủ số lượng đúng hạn / số đợt đã đến hạn, đo theo lịch GỐC."),
+    "otd_latest_qty": ("OTD theo SL (lịch mới nhất)", "%", "Như OTD theo SL nhưng đo theo lời hẹn mới nhất đã duyệt. Chỉ để tham khảo, "
+                       "không thay OTD theo lịch gốc."),
+    "otd_latest_batch": ("OTD theo đợt (lịch mới nhất)", "%", "Như OTD theo đợt nhưng đo theo lời hẹn mới nhất đã duyệt."),
     "no_schedule": ("Chưa đủ dữ liệu lịch giao", "sp", "Số đặt của dòng lệnh chưa có lịch giao theo đợt; không tính là trễ hay 0%."),
 }
-RATIOS = ("acc_over_received", "fpy", "defect_rate", "otd_qty", "otd_batch", "handling_days")
-NOT_APPLICABLE = {"receipt": ("ordered", "ordered_original", "released", "pending_delivery", "quality_short", "excess", "accepted_excess"),
-                  "qc": ("ordered", "ordered_original", "released", "received_new", "pending_delivery", "quality_short", "pending_qc",
-                         "qc_blocked", "rework_open", "rejected", "legacy_unassessed", "excess", "accepted_excess", "acc_over_received",
+RATIOS = ("acc_over_received", "fpy", "defect_rate", "otd_qty", "otd_batch", "otd_latest_qty", "otd_latest_batch", "handling_days")
+NOT_APPLICABLE = {"receipt": ("ordered", "ordered_original", "released", "pending_delivery", "quality_short", "shortage_unassessed", "excess",
+                              "accepted_excess"),
+                  "qc": ("ordered", "ordered_original", "released", "received_new", "pending_delivery", "quality_short",
+                         "shortage_unassessed", "pending_qc", "pending_first_qc", "awaiting_reqc", "qc_blocked", "rework_open", "at_workshop",
+                         "rework_unsent", "rejected", "legacy_unassessed", "excess", "accepted_excess", "acc_over_received",
                          "open_defects", "handling_days")}
 
 
@@ -98,13 +111,20 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
         return ((not f["sku"] or sku.upper() == f["sku"]) and (not f["color"] or eng.color_key(color) == eng.color_key(f["color"]))
                 and (not f["size"] or size == f["size"]))
 
+    def is_order(o: dict | None) -> bool:
+        """The ``order`` filter: an order code (any case) or its id."""
+        if not f["order"]:
+            return True
+        return o is not None and (o["code"].lower() == f["order"].lower() or o["id"] == f["order"].lower())
+
     def party_ok(supplier: str, order: dict | None) -> bool:
         return ((not f["supplier"] or supplier == f["supplier"])
-                and (not f["status"] or (order is not None and order["stage"] == f["status"])))
+                and (not f["status"] or (order is not None and f["status"] in (order["stage"], order.get("stage_detail"))))
+                and is_order(order))
 
     def row(qty: float, **kw: Any) -> dict:
         base_ = {"supplier": "", "order_id": None, "order_code": "", "sku": "", "color": "", "size": "", "receipt_number": "",
-                 "qc_code": "", "case_code": "", "date": "", "note": "", "qty": qty, "base": None}
+                 "qc_code": "", "case_code": "", "date": "", "note": "", "flag": "", "qty": qty, "base": None}
         return {**base_, **kw}
 
     def line_row(o: dict, ln: dict, qty: int, **kw: Any) -> dict:
@@ -146,12 +166,12 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
                         rows["released"].append(line_row(o, ln, short, note=o["stage"]))
                 elif short:
                     rows["pending_delivery"].append(line_row(o, ln, short))
-                if not stopped:
-                    never_assessed = o["legacy"] and not q["assessed"] and not q["blocked"] and not q["pending_qc"]
-                    if never_assessed:
-                        exclude("quality_short", ln["qty"], "Dòng lệnh cũ chưa từng đưa vào QC")
-                    elif q["quality_short"]:
-                        rows["quality_short"].append(line_row(o, ln, q["quality_short"]))
+                if not stopped and q["quality_short"]:
+                    # same number as the order detail; a line that never entered QC is kept in the total but flagged
+                    flagged = {"flag": "legacy_unassessed", "note": "Chưa đánh giá QC (hàng cũ) — không phải hàng lỗi"} if q["unassessed"] else {}
+                    rows["quality_short"].append(line_row(o, ln, q["quality_short"], **flagged))
+                    if q["unassessed"]:
+                        rows["shortage_unassessed"].append(line_row(o, ln, q["quality_short"], **flagged))
                 if ln["received"] > ln["qty"]:
                     rows["excess"].append(line_row(o, ln, ln["received"] - ln["qty"]))
                 if q["accepted_excess"]:
@@ -162,7 +182,7 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
         def keep(s: dict) -> bool:
             o = by_order.get(s["order_id"]) if s["order_id"] else None
             if not (party_ok(s["supplier"], o) and sku_ok(s["sku"], s["color"], s["size"])):
-                return False
+                return False  # (an order filter drops goods that are not on an order, as well)
             return basis == "qc" or in_range(s["date"].isoformat())
         physical, legacy = [s for s in physical if keep(s)], [x for x in legacy if keep(x)]
 
@@ -180,8 +200,10 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
     if basis != "qc":
         for s in physical:
             rows["received_new"].append(item_row(s, s["qty"], note="Giao bù" if s["origin"] == "replacement" else ""))
-            for metric, qty in (("accepted", s["accepted"]), ("pending_qc", s["pending_first"] + s["reqc"]), ("qc_blocked", s["blocked"]),
-                                ("rework_open", s["rework_open"]), ("rejected", s["rejected"])):
+            for metric, qty in (("accepted", s["accepted"]), ("pending_qc", s["pending_first"] + s["reqc"]),
+                                ("pending_first_qc", s["pending_first"]), ("awaiting_reqc", s["reqc"]), ("qc_blocked", s["blocked"]),
+                                ("rework_open", s["rework_open"]), ("at_workshop", s["workshop"]), ("rework_unsent", s["held"]),
+                                ("rejected", s["rejected"])):
                 if qty:
                     rows[metric].append(item_row(s, qty))
             rows["acc_over_received"].append(item_row(s, s["accepted"], base=s["qty"]))
@@ -237,35 +259,45 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
             rows["handling_days"].append(row(days, **info, base=1))
 
     # ------------------------------------------------ on-time delivery: its own cohort (batches due in the period)
-    progress = standards.batch_progress(db, ws)
-    scheduled_lines = {(b["order_id"], b["line_id"]) for b in progress if b["kind"] == "original"}
-    due: list[dict] = []
-    for b in progress:
-        o = by_order.get(b["order_id"])
-        if o is None or b["kind"] != "original":
-            continue
-        ln = next((x for x in o["lines"] if x["id"] == b["line_id"]), None)
-        if ln is None or not (sku_ok(ln["sku"], ln["color"], ln["size"]) and party_ok(o["supplier"], o)):
-            continue
-        if not in_range(eng.vn_day(b["due_at"]).isoformat()):
-            continue
-        if o["deleted_at"] or o["cancelled"]:
-            exclude("otd_qty", b["qty"], "Lệnh đã xóa / hủy phần còn lại")
-            continue
-        qty = b["qty"]
-        if o["closure"] is not None and b["due_at"] > datetime.fromisoformat(o["closure"]["at"]):
-            qty = b["assigned"]  # the unmet part was released by the approved closing before it fell due
-        if not qty:
-            continue
-        if b["due_at"] > cutoff:
-            exclude("otd_qty", qty, "Đợt chưa đến hạn")
-            continue
-        due.append({**b, "qty": qty})
-        info = {"supplier": o["supplier"], "order_id": o["id"], "order_code": o["code"], "sku": ln["sku"], "color": ln["color"],
-                "size": ln["size"], "date": eng.vn_day(b["due_at"]).isoformat(),
-                "note": f"Đợt {b['batch_no']} (lịch bản {b['baseline']}): hẹn {b['qty']}, đúng hạn {b['on_time']}, đã nhận {b['assigned']}"}
-        rows["otd_qty"].append(row(min(b["on_time"], qty), **info, base=qty))
-        rows["otd_batch"].append(row(1 if b["on_time"] >= qty else 0, **info, base=1))
+    # The headline OTD is measured against the BASELINE (first approved schedule): re-promising a later date does not erase
+    # lateness. The same figures against the latest promise are kept beside it as a secondary view.
+    progress_latest = standards.batch_progress(db, ws)
+    progress_baseline = standards.batch_progress(db, ws, version="baseline")
+    scheduled_lines = {(b["order_id"], b["line_id"]) for b in progress_latest if b["kind"] == "original"}
+    due: list[dict] = []  # batches of the latest promise that are due and not yet complete (alert)
+
+    def on_time_rows(progress: list[dict], key_qty: str, key_batch: str, version: str) -> list[dict]:
+        hits = []
+        for b in progress:
+            o = by_order.get(b["order_id"])
+            if o is None or b["kind"] != "original":
+                continue
+            ln = next((x for x in o["lines"] if x["id"] == b["line_id"]), None)
+            if ln is None or not (sku_ok(ln["sku"], ln["color"], ln["size"]) and party_ok(o["supplier"], o)):
+                continue
+            if not in_range(eng.vn_day(b["due_at"]).isoformat()):
+                continue
+            if o["deleted_at"] or o["cancelled"]:
+                exclude(key_qty, b["qty"], "Lệnh đã xóa / hủy phần còn lại")
+                continue
+            qty = b["qty"]
+            if o["closure"] is not None and b["due_at"] > datetime.fromisoformat(o["closure"]["at"]):
+                qty = b["assigned"]  # the unmet part was released by the approved closing before it fell due
+            if not qty:
+                continue
+            if b["due_at"] > cutoff:
+                exclude(key_qty, qty, "Đợt chưa đến hạn")
+                continue
+            hits.append({**b, "qty": qty})
+            info = {"supplier": o["supplier"], "order_id": o["id"], "order_code": o["code"], "sku": ln["sku"], "color": ln["color"],
+                    "size": ln["size"], "date": eng.vn_day(b["due_at"]).isoformat(),
+                    "note": f"Đợt {b['batch_no']} ({version} {b['baseline']}): hẹn {b['qty']}, đúng hạn {b['on_time']}, đã nhận {b['assigned']}"}
+            rows[key_qty].append(row(min(b["on_time"], qty), **info, base=qty))
+            rows[key_batch].append(row(1 if b["on_time"] >= qty else 0, **info, base=1))
+        return hits
+
+    on_time_rows(progress_baseline, "otd_qty", "otd_batch", "lịch gốc, bản")
+    due = on_time_rows(progress_latest, "otd_latest_qty", "otd_latest_batch", "lời hẹn mới nhất, bản")
     for oid, line_id in sorted(cohort_lines, key=str):
         if (oid, line_id) not in scheduled_lines:
             o = by_order[oid]
@@ -292,7 +324,8 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
             value, note = None, "Chưa kiểm: chưa có kết quả QC được duyệt trong phạm vi."
         metrics.append({"key": key, "label": label, "unit": unit, "value": None if value is None else round(value, 2),
                         "numerator": numerator, "denominator": denominator, "basis": text, "note": note,
-                        "date_axis": "Ngày hẹn giao" if key.startswith("otd") else BASES[basis],
+                        "date_axis": ("Ngày hẹn giao (lịch mới nhất)" if "latest" in key else "Ngày hẹn giao") if key.startswith("otd")
+                        else BASES[basis],
                         "excluded": excluded.get(key, {"count": 0, "reasons": {}}), "rows": len(data)})
 
     # ------------------------------------------------ breakdowns, workshop ranking, alerts, samples (kept apart)
@@ -301,19 +334,22 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
         for code in r["codes"]:
             codes[code] = codes.get(code, 0) + r["units"]
     suppliers = []
+    case_filter = {"sku": f["sku"], "color": f["color"], "size": f["size"]}
+    order_ids = {o["id"] for o in orders if is_order(o)}
+    case_in_order = lambda c: not f["order"] or c["order_id"] in order_ids  # noqa: E731
     names = sorted({r["supplier"] for k in ("received_new", "fpy", "otd_qty", "open_defects") for r in rows[k] if r["supplier"]})
     for name in names:
         part = lambda key, field="qty": sum(r[field] for r in rows[key] if r["supplier"] == name)  # noqa: E731
-        rework_ages = [c["age_days"] for c in defects.case_list(db, ws, {"supplier": name, "status": "unresolved"}, ledger)
-                       if c["held"] or c["workshop"] or c["reqc"]]
+        rework_ages = [c["age_days"] for c in defects.case_list(db, ws, {**case_filter, "supplier": name, "status": "unresolved"}, ledger)
+                       if (c["held"] or c["workshop"] or c["reqc"]) and case_in_order(c)]
         due_base, checked = part("otd_qty", "base"), part("fpy", "base")
         suppliers.append({"supplier": name, "otd_pct": round(part("otd_qty") / due_base * 100, 1) if due_base else None,
                           "otd_due_qty": due_base, "fpy_pct": round(part("fpy") / checked * 100, 1) if checked else None,
                           "checked": checked, "open_defects": part("open_defects"),
                           "oldest_rework_days": max(rework_ages) if rework_ages else None})
-    case_rows = defects.case_list(db, ws, {"supplier": f["supplier"], "sku": f["sku"]}, ledger)
+    case_rows = [c for c in defects.case_list(db, ws, {**case_filter, "supplier": f["supplier"]}, ledger) if case_in_order(c)]
     overdue_batches = [b for b in due if b["assigned"] < b["qty"]]
-    unbound = sum(1 for o in orders if o["legacy"] and not o["deleted_at"] and not o["cancelled"] and o["status"] != "Nháp"
+    unbound = sum(1 for o in orders if is_order(o) and o["legacy"] and not o["deleted_at"] and not o["cancelled"] and o["status"] != "Nháp"
                   and any(not ln["standard"] for ln in o["lines"]) and o["totals"]["pending"])
     alerts = []
 
@@ -337,6 +373,9 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
             "options": {"suppliers": sorted({o["supplier"] for o in all_orders}),
                         "skus": sorted({ln["sku"] for o in all_orders for ln in o["lines"]}),
                         "colors": sorted({ln["color"] for o in all_orders for ln in o["lines"]}),
+                        "sizes": sorted({ln["size"] for o in all_orders for ln in o["lines"]}, key=lambda z: (eng.SIZES.index(z) if z in eng.SIZES else 99, z)),
+                        "orders": [{"id": o["id"], "code": o["code"], "supplier": o["supplier"], "stage": o["stage"]}
+                                   for o in sorted(all_orders, key=lambda x: x["code"], reverse=True)],
                         "statuses": list(standards.STAGES[:-1])},
             "note": "Số dư (chờ QC, chờ sửa, hàng lỗi mở…) là số tại thời điểm xem; chưa có chiếu lịch sử theo ngày quá khứ."}
 

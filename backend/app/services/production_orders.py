@@ -134,6 +134,9 @@ def order_detail(db: Session, o: Order) -> dict[str, Any]:
         r["backdated"] = bool(info and info.backdated)
         r["legacy"] = info is None
     d["schedule"] = [standards.batch_json(b) for b in standards.batch_progress(db, o.workspace_id, o.id)]
+    # on-time delivery is judged against the first promise; ``schedule`` above is the promise now in force
+    d["schedule_baseline"] = [standards.batch_json(b) for b in standards.batch_progress(db, o.workspace_id, o.id, "baseline")]
+    d["schedule_history"] = standards.schedule_history(db, o.workspace_id, o.id, d["lines"])
     d["events"] = base.events_of(db, o.workspace_id, "order", o.id)
     return d
 

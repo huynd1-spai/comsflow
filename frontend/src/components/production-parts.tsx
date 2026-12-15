@@ -4,7 +4,7 @@ import { Download, ImageOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, get, session } from '../lib/api'
-import { FLAG_TONE, PRIORITY_TONE, type Forecast, type Lookups, type Permissions } from './production-model'
+import { FLAG_TONE, type Forecast, type Lookups, type Permissions } from './production-model'
 import { Badge, Button, ErrorBox, Modal, Notice } from './ui'
 
 /** Suppliers, today (Vietnam time) and what the signed-in role may do. The server re-checks every write. */
@@ -34,8 +34,10 @@ export function ReadOnlyNotice({ need }: { need?: keyof Permissions }) {
 export function FlagBadge({ forecast }: { forecast: Pick<Forecast, 'flag' | 'flag_label'> }) {
   return <Badge tone={FLAG_TONE[forecast.flag] ?? 'gray'}>{forecast.flag_label}</Badge>
 }
+const PRIORITY_CLASS: Record<string, string> = { 'THƯỜNG': 'p-normal', 'ƯU TIÊN': 'p-high', 'CẤP BÁCH': 'p-urgent' }
+/** Same look in lists, selects' legend, detail and print: a labelled, bordered badge (colour is never the only signal). */
 export function PriorityBadge({ value }: { value: string }) {
-  return <Badge tone={PRIORITY_TONE[value] ?? 'gray'}>{value}</Badge>
+  return <span className={`badge-priority ${PRIORITY_CLASS[value] ?? 'p-normal'}`}>{value}</span>
 }
 export function DeliveryBadge({ status, cancelled }: { status: string; cancelled?: boolean }) {
   const tone = cancelled ? 'gray' : status === 'Đã giao đủ' || status === 'Hoàn tất có duyệt' ? 'green' : status === 'Đã giao vượt' ? 'blue' : status === 'Đã giao một phần' ? 'brand' : 'amber'

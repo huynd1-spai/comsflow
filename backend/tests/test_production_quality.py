@@ -570,7 +570,9 @@ def test_every_dashboard_figure_matches_its_drilldown_and_export_under_the_same_
     o, other = mixed_data(client, auth, world, db_session)
     filter_sets = [{}, {"supplier": "Xưởng A"}, {"supplier": "Xưởng B"}, {"sku": CODE, "color": COLOR, "size": "M"}, {"size": "L"},
                    {"basis": "receipt"}, {"basis": "receipt", "date_from": today(), "date_to": today()}, {"basis": "qc", "date_from": today()},
-                   {"date_from": "2026-11-15", "date_to": "2026-11-30"}, {"status": "Chờ giao / giao dở"}]
+                   {"date_from": "2026-11-15", "date_to": "2026-11-30"}, {"status": "Chờ giao / giao dở"}, {"status": "Chờ giao"},
+                   {"order": o["code"]}, {"order": other["id"]}, {"order": o["code"].lower(), "supplier": "Xưởng A"},
+                   {"basis": "receipt", "order": o["code"]}, {"basis": "qc", "order": o["code"], "date_from": today()}]
     for params in filter_sets:
         metrics, _ = h.dashboard(client, auth, **params)
         for key, m in metrics.items():

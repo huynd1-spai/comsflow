@@ -55,8 +55,8 @@ Ngày nghiệp vụ theo giờ Việt Nam (UTC+7).
 - Lệnh mới **luôn là Nháp**. Chỉ **Xác nhận sản xuất** (quyền duyệt lệnh) đưa lệnh ra khỏi Nháp, khi mọi dòng gắn được một phiên bản đã chốt đúng mã–màu–size. Dòng chưa chọn tay lấy bản **đang hiệu lực lúc duyệt**; nếu hai mẫu cùng phù hợp thì bắt chọn. Sửa, đổi hàng loạt hay tạo thẳng không vượt được cổng.
 - Chuẩn gắn trên **từng dòng**, không tự đổi theo bản mới. Đổi chuẩn lệnh đã xác nhận: quyền duyệt + lý do, chỉ áp cho lần nhận sau.
 - Sau xác nhận: đổi SKU/số đặt, hủy/khôi phục phần chờ, lịch giao, chốt, xóa cần quyền duyệt lệnh; không quay về Nháp. Quy tắc cũ vẫn giữ (dòng đã nhận khóa SKU, không giảm dưới số đã nhận; mã lệnh giữ chỗ vĩnh viễn; version; nhật ký trước/sau).
-- **Trạng thái nội bộ cũ giữ nguyên tên**; giai đoạn hiển thị được suy ra: Nháp → *Nháp*; Đã gửi xưởng / Đã xác nhận → *Đã xác nhận*; Đang sản xuất → *Đang sản xuất*; đã nhận và còn chờ → *Chờ giao / giao dở*; hết chờ giao chưa chốt → *Đã giao đủ, chờ chốt*; có bản chốt → *Hoàn tất có duyệt*; Tạm dừng, Đã hủy phần còn lại, Đã xóa.
-- **Lịch giao theo đợt:** tổng các đợt ≤ số đặt; ngày không giờ = hết ngày VN; thời điểm có giờ bắt buộc có múi giờ. Mỗi lần đổi tạo bản lịch mới (giữ bản cũ), sau xác nhận cần lý do. Mỗi lượng nhận được gán cho **một** đợt (đợt hẹn sớm trước). Đợt giao bù gắn với case.
+- **Trạng thái nội bộ cũ giữ nguyên tên**; giai đoạn hiển thị (`stage`) được suy ra theo LOGIC §5: Nháp → *Nháp*; Đã gửi xưởng / Đã xác nhận / Đang sản xuất **mà chưa nhận gì** → *Chờ giao* (cách gọi cũ *Đã xác nhận* / *Đang sản xuất* vẫn nằm ở trường `stage_detail` và bộ lọc giai đoạn của Tổng quan vẫn nhận); đã nhận và còn chờ → *Chờ giao / giao dở* (giữ nhãn cũ); hết chờ giao chưa chốt → *Đã giao đủ, chờ chốt*; có bản chốt → *Hoàn tất có duyệt*; Tạm dừng, Đã hủy phần còn lại, Đã xóa.
+- **Lịch giao theo đợt:** tổng các đợt ≤ số đặt; ngày không giờ = hết ngày VN; thời điểm có giờ bắt buộc có múi giờ. Mỗi lần đổi tạo bản lịch mới (giữ bản cũ; bản đầu tiên là **baseline**), sau xác nhận cần lý do; mỗi đợt có `owner` (chủ việc). Chi tiết lệnh trả `schedule` (lời hẹn hiện hành), `schedule_baseline` (lịch gốc kèm số đúng hạn) và `schedule_history` (từng dòng: các phiên bản hẹn, ai đổi, lúc nào, lý do, số ngày trượt so với gốc). Mỗi lượng nhận được gán cho **một** đợt (đợt hẹn sớm trước). Đợt giao bù gắn với case.
 - **Chốt hoàn tất:** chặn khi còn hàng lỗi chưa quyết định (kể cả giao bù chưa giao), hàng có chuẩn chưa kiểm, hoặc lô QC chưa duyệt. Thiếu, dư, hàng chưa đánh giá phải được đánh dấu duyệt từng loại + lý do. Biên bản chốt lưu số dư; phần chưa giao là cam kết đã đóng (không còn trong đề xuất gối, đối soát). Mở lại cần lý do, giữ cả hai bản ghi.
 
 ### 3.3 Công thức đề xuất gối (slide 22) [Đã test]
@@ -94,9 +94,11 @@ Quyền duyệt QC. Chọn **phiên bản đã chốt cho đúng lô**, hoặc *
 
 ### 3.8 KPI Tổng quan (slide 8–11) [Đã test]
 - Ba **trục ngày không trộn**: ngày lập lệnh (cohort lệnh + số dư hiện tại), ngày nhận (hàng về trong kỳ, gồm chưa đối chiếu), ngày duyệt QC (kết quả duyệt trong kỳ). Chỉ số không áp dụng hiện "—" kèm lý do. Chưa có dữ liệu hiện "—", không ghi 0 giả.
-- Cohort lệnh: bỏ lệnh đã xóa và nháp chưa duyệt (có ghi số loại trừ). Chờ giao, thiếu đạt, giao dư, đạt dư tính **theo từng dòng**. "Còn thiếu đạt QC" loại phần đã hủy/đóng và dòng lệnh cũ chưa từng vào QC.
+- Cohort lệnh: bỏ lệnh đã xóa và nháp chưa duyệt (có ghi số loại trừ). Chờ giao, thiếu đạt, giao dư, đạt dư tính **theo từng dòng**. "Còn thiếu đạt QC" = Σ max(đặt − đạt QC, 0) theo dòng, **đúng con số trong chi tiết lệnh**; loại phần đã hủy/đóng. Dòng lệnh cũ chưa từng vào QC **được tính đủ** (không có gì được coi là đạt) nhưng mang cờ `legacy_unassessed` / nhãn "chưa đánh giá" và có chỉ số con `shortage_unassessed` (chi tiết lệnh: `quality.shortage_unassessed`, từng dòng `quality.unassessed`) để không bị đọc thành hàng lỗi.
+- **Chờ kiểm / chờ sửa tách theo nơi hàng đang nằm:** `pending_qc` = `pending_first_qc` (chờ kiểm lần đầu) + `awaiting_reqc` (đã về, chờ tái QC); `rework_open` = `at_workshop` (đã gửi sửa, chưa về) + `rework_unsent` (cần sửa, chưa gửi). Mỗi khóa có drill-down và file xuất riêng; chi tiết lệnh có cùng bốn trường trong `quality`.
+- **Bộ lọc `order`** (mã lệnh, không phân biệt hoa thường, hoặc id) áp cho mọi chỉ số, biểu đồ, bảng xếp hạng, cảnh báo, drill-down và file xuất; hàng không thuộc lệnh nào (chưa đối chiếu) rơi ra khi đã chọn lệnh.
 - FPY = đạt lần đầu / thực kiểm lần đầu; tỷ lệ lỗi = sản phẩm lỗi duy nhất / thực kiểm lần đầu; "lượt ghi nhận lỗi" tính riêng.
-- **OTD** dùng cohort riêng: đợt giao có ngày hẹn trong kỳ và đã đến hạn; theo bản lịch mới nhất đã duyệt; dòng chưa có lịch là "chưa đủ dữ liệu". Ví dụ slide 10: hẹn 100, 60 đúng ngày, 40 trễ → OTD SL 60%, OTD đợt 0%.
+- **OTD** dùng cohort riêng: đợt giao có ngày hẹn trong kỳ và đã đến hạn; đo theo **lịch gốc (baseline = bản đầu tiên xưởng cam kết)** nên hẹn lại ngày sau không xóa việc trễ (`otd_qty`, `otd_batch`). Số đo theo lời hẹn mới nhất chỉ là số phụ (`otd_latest_qty`, `otd_latest_batch`); dòng chưa có lịch là "chưa đủ dữ liệu". Ví dụ slide 10: hẹn 100, 60 đúng ngày, 40 trễ → OTD SL 60%, OTD đợt 0%.
 - Mỗi giá trị được tính từ chính danh sách dòng mà drill-down và file xuất trả về, nên tổng khớp nhau trên toàn bộ dữ liệu (test đối chiếu mọi chỉ số với nhiều bộ lọc). Một lần trả lời đọc trong một snapshot `REPEATABLE READ`; mở drill-down là một lần đọc mới.
 
 ---
@@ -122,12 +124,12 @@ Dự án chưa có migration (`create_all` chỉ tạo bảng còn thiếu). **�
 
 | Nhóm | Endpoint | Quyền ghi |
 |---|---|---|
-| Tổng quan | `GET /dashboard`, `/dashboard/rows?metric=`, `/dashboard/export?metric=&format=` | — |
+| Tổng quan | `GET /dashboard`, `/dashboard/rows?metric=`, `/dashboard/export?metric=&format=` (bộ lọc: basis, date_from, date_to, supplier, sku, color, size, status, **order**) | đọc: mọi vai trò kể cả viewer |
 | Mẫu | `GET, POST /samples` · `GET, PUT /samples/{id}` · `POST /samples/{id}/status, /versions, /market-notes` · `PUT /sample-versions/{id}` · `POST, DELETE …/files` · `GET …/evidence` · `POST …/reject` · `POST …/approve`⚷ · `GET /files/{id}/data` | sample_edit, sample_approve |
 | Lệnh | `GET /orders/{id}/standards, /closing-check` · `GET /standards` · `PUT /orders/{id}/bindings, /schedule` · `POST /orders/{id}/confirm, /close, /reopen-closure` (cùng các route lệnh cũ) | order_edit, order_approve |
 | Hàng về | `POST /incoming`, `/incoming/{id}/allocate, /confirm` · `POST /orders/{id}/receipts`⚷ | receive (+ receive_exception) |
 | QC | `GET /sources, /qc-batches, /qc-batches/{id}` · `POST /baselines` · `POST /qc-batches, …/allocate-preview, …/files` · `PUT /qc-batches/{id}` · `POST …/submit⚷, …/approve⚷, …/send-back, …/discard` · `GET, PUT /qc-criteria` | qc_record, qc_approve, settings |
-| Hàng lỗi | `GET /defect-cases, /defect-cases/{id}` · `POST …/actions⚷, …/files, …/replacement/preview, …/replacement/confirm⚷` · `GET /export/defects` | defect_handle, defect_approve, receive |
+| Hàng lỗi | `GET /defect-cases` (lọc supplier, sku, **color, size**, order, standard, defect_code, severity, assignee, status, overdue, min_age, q; `options` có thêm `color`, `size`) `, /defect-cases/{id}` · `POST …/actions⚷, …/files, …/replacement/preview, …/replacement/confirm⚷` · `GET /export/defects` | defect_handle, defect_approve, receive |
 | Thiết lập | `GET /permissions` · `PUT /permissions/{user}` · `GET, POST /workshops` · `PUT /policy` · `GET /legacy-lookup, /legacy-lookup/slips/{id}` | owner/admin, settings, plan |
 
 ⚷ = bắt buộc `Idempotency-Key` (cùng khóa + cùng nội dung → trả kết quả cũ; khác → 409). Bản ghi sửa được có `version` (lệch → 409). Lỗi: 401, 403 thiếu quyền, 404 không có (kể cả của workspace khác), 409, 413, 422. API dùng Bearer token nên không có CSRF cookie. Các API cũ của JSON/ma trận bao và đối soát "đang về" vẫn còn nhưng không còn trên giao diện.
@@ -136,7 +138,7 @@ Dự án chưa có migration (`create_all` chỉ tạo bảng còn thiếu). **�
 
 ## 6. Phân quyền (slide 37) [Đã test]
 
-Mỗi người có **nhiều quyền**; máy chủ kiểm ở mỗi thao tác. Không đổi mô hình vai trò trong `models.py`; quyền **xem** vẫn theo `MODULE_ACCESS` (viewer không vào được). Chỉ Owner/Admin sửa quyền, kèm lý do, lưu trước–sau. Owner luôn đủ quyền; quyền `admin` chỉ đi với vai trò owner/admin.
+Mỗi người có **nhiều quyền**; máy chủ kiểm ở mỗi thao tác. Không đổi mô hình vai trò trong `models.py`; quyền **xem** vẫn theo `MODULE_ACCESS` (viewer không vào được các màn nghiệp vụ). **Ngoại lệ theo BUILD_PLAN §4 ("Xem báo cáo trong phạm vi" mở cho mọi vai trò): viewer đọc được `GET /dashboard`, `/dashboard/rows`, `/dashboard/export` và `/lookups`** (trả `reports_only: true`, không có quyền ghi nào); mọi ghi và mọi API khác vẫn 403. Chỉ Owner/Admin sửa quyền, kèm lý do, lưu trước–sau. Owner luôn đủ quyền; quyền `admin` chỉ đi với vai trò owner/admin.
 
 | Quyền | owner/admin | manager | warehouse | accountant |
 |---|---|---|---|---|
@@ -162,13 +164,14 @@ Mỗi người có **nhiều quyền**; máy chủ kiểm ở mỗi thao tác. K
 
 ## 8. Kiểm thử
 
-120 test của phân hệ trên PostgreSQL thật (DB test riêng):
+149 test của phân hệ trên PostgreSQL thật (DB test riêng):
 
 | File | Số test | Nội dung |
 |---|---|---|
 | `test_production_uat.py` | 12 | **UAT-01 … UAT-12** (slide 44–45) bằng số của slide, có assertion dữ liệu |
 | `test_production_quality.py` | 26 | ví dụ slide 10, 22, 25, 27, 29, 31, 33, 35, 36; ca âm trong ghi chú slide 45; vòng nghiệm thu, chọn chuẩn, lịch giao, baseline, đảo phiếu, đối chiếu mọi KPI ↔ drill-down ↔ file xuất, tra cứu cũ |
-| `test_production_engine.py`, `test_production.py`, `_data.py`, `_incoming.py` | 82 | quy tắc trước đó; đã sửa theo cổng xác nhận (thêm 1 version và 1 dòng nhật ký), công thức mới (hàng chờ cần ETA) và dashboard mới |
+| `test_production_logic.py` | 7 | quyết định theo LOGIC.md: OTD theo lịch gốc + lịch sử đổi hẹn, thiếu đạt QC thống nhất (cờ chưa đánh giá), tách chờ kiểm/chờ sửa, lọc theo lệnh, lọc case theo màu/size, nhãn Chờ giao, U14 số âm / bằng 0 không ghi một phần |
+| `test_production_engine.py`, `test_production.py`, `_data.py`, `_incoming.py`, `_stock_handover.py` | 104 | quy tắc trước đó; đã sửa theo cổng xác nhận (thêm 1 version và 1 dòng nhật ký), công thức mới (hàng chờ cần ETA) và dashboard mới |
 
 - UAT-06 và ca "hai lô QC tranh cùng lượng" chạy **hai luồng thật**: một kết nối riêng giữ khóa dòng cho tới khi cả hai yêu cầu cùng chờ trong PostgreSQL rồi mới nhả.
 - UAT-12 đặt "hôm nay" = 12/12/2026 để dùng đúng ngày 10/12 và 11/12.
@@ -189,11 +192,11 @@ Quản lý duyệt, cho kiêm nhiệm có audit · QC ghi số thực kiểm, kh
 3. Chặn tự động khi SKU chờ ở nhiều chuẩn, kể cả khi FIFO chưa chạm lệnh thứ hai.
 4. Chuẩn của nguồn cố định lúc nhận. Hàng nhận khi lệnh còn Nháp vẫn treo sau khi lệnh được xác nhận (cần duyệt chuẩn).
 5. Mọi ngày nhận trước hôm nay là "ghi lùi" (cần quyền ngoại lệ).
-6. OTD theo bản lịch mới nhất; không gồm lệnh đã xóa/hủy và đợt giao bù; lệnh đã chốt bỏ phần chưa giao của đợt đến hạn sau lúc chốt.
+6. **OTD đo theo lịch gốc** (bản đầu tiên) — chủ sản phẩm đã chốt, LOGIC.md thắng; trước đây là bản mới nhất. Số theo lời hẹn mới nhất giữ làm số phụ `otd_latest_*`. Không gồm lệnh đã xóa/hủy và đợt giao bù; lệnh đã chốt bỏ phần chưa giao của đợt đến hạn sau lúc chốt.
 7. Dòng lệnh chưa có lịch dùng ngày hẹn chung **chỉ** cho công thức gối, không cho OTD.
 8. Giao bù kiểm theo chuẩn của lô gốc trong case.
 9. Phiếu đã có kết quả QC (hoặc đang trong lô chưa duyệt) và phiếu giao bù không đảo được.
-10. Dòng lệnh cũ đã có hàng đưa vào QC thì được tính đủ trong "còn thiếu đạt QC" (hàng cũ chưa đánh giá không được coi là đạt).
+10. Mọi dòng lệnh, kể cả lệnh cũ chưa từng vào QC, được tính đủ trong "còn thiếu đạt QC" (hàng cũ chưa đánh giá không được coi là đạt); phần của dòng chưa từng vào QC được gắn nhãn "chưa đánh giá" và tách thành chỉ số con `shortage_unassessed`, để Tổng quan và chi tiết lệnh luôn cùng một con số.
 11. Lệnh cũ giữ trạng thái nội bộ tự do và được sửa bằng quyền soạn lệnh; không được rời Nháp nếu chưa xác nhận.
 
 ### 9.3 Khác với slide

@@ -58,7 +58,7 @@ export interface Source {
 export interface SourceList { items: Source[]; total: number; units_by_state: Record<string, number>; suppliers: string[] }
 export const SOURCE_STATE: Record<string, { label: string; tone: Tone }> = {
   pending: { label: 'Chờ QC', tone: 'brand' }, blocked: { label: 'Chưa có mẫu chuẩn (treo)', tone: 'amber' },
-  legacy: { label: 'Hàng cũ chưa đánh giá', tone: 'gray' }, done: { label: 'Đã kiểm xong', tone: 'green' },
+  legacy: { label: 'Hàng cũ chưa đánh giá', tone: 'purple' }, done: { label: 'Đã kiểm xong', tone: 'green' },
 }
 
 export const DISPOSITION_LABEL: Record<string, string> = { accept: 'Đạt', rework: 'Cần sửa', reject: 'Loại / hỏng' }
@@ -119,9 +119,10 @@ export interface DashboardData {
   cutoff: string; basis: string; basis_label: string; metrics: Metric[]; defect_codes: { code: string; units: number }[]
   suppliers: { supplier: string; otd_pct: number | null; otd_due_qty: number; fpy_pct: number | null; checked: number; open_defects: number; oldest_rework_days: number | null }[]
   alerts: { code: string; severity: 'danger' | 'warning'; count: number; message: string; link: string }[]
-  samples: Record<string, number>; options: { suppliers: string[]; skus: string[]; colors: string[]; statuses: string[] }; note: string
+  samples: Record<string, number>; note: string
+  options: { suppliers: string[]; skus: string[]; colors: string[]; sizes?: string[]; statuses: string[]; orders?: { id: string; code: string; supplier: string; stage: string }[] }
 }
-export interface DrillRow { supplier: string; order_id: string | null; order_code: string; sku: string; color: string; size: string; receipt_number: string; qc_code: string; case_code: string; case_id?: string; date: string; note: string; qty: number; base: number | null }
+export interface DrillRow { supplier: string; order_id: string | null; order_code: string; sku: string; color: string; size: string; receipt_number: string; qc_code: string; case_code: string; case_id?: string; date: string; note: string; flag?: '' | 'legacy_unassessed'; qty: number; base: number | null }
 
 export interface ClosingCheck {
   totals: Record<string, number>; blockers: string[]; needs: { accept_shortage: boolean; accept_excess: boolean; accept_unassessed: boolean }
@@ -131,6 +132,12 @@ export interface OrderStandards {
   ready: boolean; version: number
   lines: { line_id: number; sku: string; color: string; size: string; qty: number; chosen: string | null; resolved: string | null; resolved_label: string; how: string; problem: string; options: { version_id: string; label: string; effective: boolean }[] }[]
 }
+/** One promised version of a line's delivery schedule (order detail `schedule_history`). version 1 is the baseline OTD is measured against. */
+export interface ScheduleVersion {
+  version: number; is_baseline: boolean; is_current: boolean; at: string; by: string; by_id: string | null; reason: string; total_qty: number; last_due_date: string
+  batches: { batch_no: number; qty: number; due_at: string; due_date: string; owner: string }[]
+}
+export interface ScheduleHistoryLine { line_id: number; sku: string; color: string; size: string; changes: number; slip_days: number; versions: ScheduleVersion[] }
 export interface Batch { id: string; line_id: number; kind: 'original' | 'replacement'; baseline: number; batch_no: number; qty: number; due_date: string; due_at: string; assigned: number; on_time: number; waiting: number; state: string; owner: string; reason: string; approved_by: string }
 
 export interface PermissionsPage {

@@ -2,6 +2,7 @@ import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import AppShell from './components/shell/AppShell'
 import ReturnsShell from './components/returns-shell'
+import ProductionShell from './components/production-shell'
 import { Spinner, Toaster, toast } from './components/ui'
 import AccountSettings from './pages/AccountSettings'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -168,33 +169,7 @@ function Gate() {
           </>
         ) : null}
 
-        {can?.modules?.production?.read ? (
-          <>
-            <Route path="production" element={<ProductionDashboard />} />
-            <Route path="production/forecast" element={<ProductionForecast />} />
-            <Route path="production/samples" element={<ProductionSamples />} />
-            <Route path="production/receiving" element={<ProductionReceiving />} />
-            <Route path="production/qc" element={<ProductionQc />} />
-            <Route path="production/defects" element={<ProductionDefects />} />
-            <Route path="production/formula" element={<ProductionFormula />} />
-            <Route path="production/qc-criteria" element={<ProductionQcCriteria />} />
-            <Route path="production/permissions" element={<ProductionPermissions />} />
-            <Route path="production/workshops" element={<ProductionWorkshops />} />
-            <Route path="production/legacy" element={<ProductionLegacy />} />
-            <Route path="production/orders" element={<ProductionOrders />} />
-            <Route path="production/orders/new" element={<ProductionOrders startNew />} />
-            <Route path="production/receipts" element={<Navigate to="/production/receiving" replace />} />
-            <Route path="production/auto" element={<Navigate to="/production/legacy" replace />} />
-            <Route path="production/history" element={<ProductionHistory />} />
-            <Route path="production/analysis" element={<ProductionAnalysis />} />
-            <Route path="production/stock" element={<ProductionStock />} />
-            <Route path="production/config" element={<ProductionConfig />} />
-            <Route path="production/overview" element={<Navigate to="/production" replace />} />
-            <Route path="production/archive" element={<ProductionArchive />} />
-            <Route path="production/deleted" element={<ProductionDeleted />} />
-            <Route path="production/products" element={<ProductionProducts />} />
-          </>
-        ) : null}
+
         {can?.modules?.bi?.read ? (
           <>
             <Route path="bi" element={<BiDashboard />} />
@@ -207,6 +182,33 @@ function Gate() {
         ) : null}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
+      {can?.modules?.production?.read ? (
+        <Route element={<ProductionShell />}>
+          <Route path="production" element={<ProductionDashboard />} />
+          <Route path="production/forecast" element={<ProductionForecast />} />
+          <Route path="production/samples" element={<ProductionSamples />} />
+          <Route path="production/receiving" element={<ProductionReceiving />} />
+          <Route path="production/qc" element={<ProductionQc />} />
+          <Route path="production/defects" element={<ProductionDefects />} />
+          <Route path="production/formula" element={<ProductionFormula />} />
+          <Route path="production/qc-criteria" element={<ProductionQcCriteria />} />
+          <Route path="production/permissions" element={<ProductionPermissions />} />
+          <Route path="production/workshops" element={<ProductionWorkshops />} />
+          <Route path="production/legacy" element={<ProductionLegacy />} />
+          <Route path="production/orders" element={<ProductionOrders />} />
+          <Route path="production/orders/new" element={<ProductionOrders startNew />} />
+          <Route path="production/receipts" element={<Navigate to="/production/receiving" replace />} />
+          <Route path="production/auto" element={<Navigate to="/production/legacy" replace />} />
+          <Route path="production/history" element={<ProductionHistory />} />
+          <Route path="production/analysis" element={<ProductionAnalysis />} />
+          <Route path="production/stock" element={<ProductionStock />} />
+          <Route path="production/config" element={<ProductionConfig />} />
+          <Route path="production/overview" element={<Navigate to="/production" replace />} />
+          <Route path="production/archive" element={<ProductionArchive />} />
+          <Route path="production/deleted" element={<ProductionDeleted />} />
+          <Route path="production/products" element={<ProductionProducts />} />
+        </Route>
+      ) : null}
       {can?.modules?.returns?.read ? (
         <Route element={<ReturnsShell />}>
           <Route path="returns" element={<ReturnsHome />} />

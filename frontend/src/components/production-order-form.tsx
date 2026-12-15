@@ -175,7 +175,8 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
         <div className="overflow-x-auto rounded-lg border border-ink-100">
           <table className="w-full min-w-[720px] text-sm">
             <thead><tr className="border-b border-ink-100 bg-ink-50 text-xs text-ink-500">
-              {['Ảnh', 'Mã SP', 'Màu', 'Loại hàng', ...SIZES, 'Tổng', 'Ưu tiên', ''].map((h, i) => <th key={i} className="px-2 py-2 text-left">{h}</th>)}
+              {['Ảnh', 'Mã SP', 'Màu', 'Loại hàng', ...SIZES, 'Tổng', 'Ưu tiên', ''].map((h, i) => (SIZES as readonly string[]).includes(h)
+                ? <th key={i} className={`size-${h} size-head px-1 py-2`}>{h}</th> : <th key={i} className="px-2 py-2 text-left">{h}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-ink-100">
               {groups.length === 0 && <tr><td colSpan={11} className="px-3 py-4 text-ink-500">Lệnh chưa có sản phẩm. Thêm mã / màu ở khung bên dưới.</td></tr>}
@@ -184,27 +185,27 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
                 return (
                   <tr key={g.key}>
                     <td className="px-2 py-1"><ProductThumb url={sample?.photo_url} source={sample?.photo_source} label={`${g.sku} ${g.color}`} /></td>
-                    <td className="px-2 py-1 font-semibold">{g.sku}</td>
-                    <td className="px-2 py-1">{g.color}</td>
+                    <td className="product-code px-2 py-1">{g.sku}</td>
+                    <td className="color-name px-2 py-1">{g.color}</td>
                     <td className="px-2 py-1"><select disabled={frozen} aria-label={`Loại hàng ${g.sku} ${g.color}`} className="!w-28" value={g.goods} onChange={(e) => patchGroup(g.key, { goods: e.target.value })}>
                       <option value="">Chưa chọn</option>{g.goods === '__mixed__' && <option value="__mixed__">Khác nhau theo size</option>}{GOODS_TYPES.map((t) => <option key={t}>{t}</option>)}</select></td>
                     {SIZES.map((s) => (
-                      <td key={s} className="px-1 py-1 align-top">
-                        <input disabled={frozen} inputMode="numeric" className="num !w-16 text-right" aria-invalid={problemOf(errors, `${g.sku} ${g.color} ${s}:`) ? true : undefined} title={problemOf(errors, `${g.sku} ${g.color} ${s}:`)} aria-label={`${g.sku} ${g.color} ${s}`} value={g.cells[s]?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
+                      <td key={s} className={`size-${s} px-1 py-1 align-top text-center`}>
+                        <input disabled={frozen} inputMode="numeric" className={`size-input${(Number(g.cells[s]?.qty) || 0) > 0 ? ' has-quantity' : ''}`} aria-invalid={problemOf(errors, `${g.sku} ${g.color} ${s}:`) ? true : undefined} title={problemOf(errors, `${g.sku} ${g.color} ${s}:`)} aria-label={`${g.sku} ${g.color} ${s}`} value={g.cells[s]?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
                         {problemOf(errors, `${g.sku} ${g.color} ${s}:`) && <div role="alert" className="mt-0.5 max-w-28 text-[11px] font-medium text-danger">{problemOf(errors, `${g.sku} ${g.color} ${s}:`)!.split(': ').slice(1).join(': ')}</div>}
                         {!!g.cells[s]?.received && <div className="text-[11px] text-ink-500">đã nhận {fmtNum(g.cells[s]!.received)}</div>}
                         {showCost && !!(Number(g.cells[s]?.qty) || 0) && <input disabled={frozen} inputMode="numeric" className="num mt-1 !w-16 text-right text-xs" placeholder="đơn giá" aria-label={`Đơn giá ${g.sku} ${g.color} ${s}`} value={g.cells[s]?.cost ?? ''}
                           onChange={(e) => patchGroup(g.key, { cells: { ...g.cells, [s]: { ...g.cells[s]!, cost: e.target.value.trim() === '' ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) } } })} />}
                       </td>
                     ))}
-                    <td className="num px-2 py-1 font-semibold">{fmtNum(SIZES.reduce((n, s) => n + (Number(g.cells[s]?.qty) || 0), 0))}</td>
+                    <td className="num px-2 py-1 text-[18px] font-extrabold">{fmtNum(SIZES.reduce((n, s) => n + (Number(g.cells[s]?.qty) || 0), 0))}</td>
                     <td className="px-2 py-1"><select disabled={frozen} aria-label={`Ưu tiên ${g.sku} ${g.color}`} className="!w-32" value={g.priority} onChange={(e) => patchGroup(g.key, { priority: e.target.value as Priority })}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></td>
                     <td className="px-2 py-1"><Button type="button" size="sm" variant="ghost" aria-label={`Bỏ dòng ${g.sku} ${g.color}`} disabled={frozen || SIZES.some((s) => (g.cells[s]?.received ?? 0) > 0)} onClick={() => setGroups((gs) => gs.filter((x) => x.key !== g.key))}><Trash2 className="h-4 w-4 text-rose-600" /></Button></td>
                   </tr>
                 )
               })}
             </tbody>
-            <tfoot><tr className="border-t border-ink-100 font-semibold"><td className="px-2 py-2" colSpan={4}>TỔNG CỘNG</td>{SIZES.map((s) => <td key={s} className="num px-2 py-2">{fmtNum(total(s))}</td>)}<td className="num px-2 py-2">{fmtNum(total())}</td><td colSpan={2} /></tr></tfoot>
+            <tfoot><tr className="border-t border-ink-100 font-semibold"><td className="px-2 py-2" colSpan={4}>TỔNG CỘNG</td>{SIZES.map((s) => <td key={s} className={`size-${s} size-cell num px-2 py-2 text-[16px]${total(s) > 0 ? ' has-quantity' : ''}`}>{fmtNum(total(s))}</td>)}<td className="num px-2 py-2">{fmtNum(total())}</td><td colSpan={2} /></tr></tfoot>
           </table>
         </div>
         {!!order && <p className="text-xs text-ink-500">Dòng đã có biên nhận giữ nguyên mã–màu–size; không giảm số đặt dưới số đã nhận và không xóa được.</p>}
@@ -219,7 +220,7 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
           </div>
           {knownColors.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{knownColors.map((c) => <Button key={c} type="button" size="sm" variant="ghost" onClick={() => setAddColors((v) => (v.split('\n').map((x) => x.trim()).includes(c) ? v : `${v.trim()}\n${c}`.trim()))}>+ {c}</Button>)}</div>}
           <div className="mt-2 flex flex-wrap items-end gap-2">
-            {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className="num !w-20 text-right" value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
+            {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className={`size-${s} size-input${Number(addQty[s]) > 0 ? ' has-quantity' : ''}`} value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
             <Button type="button" variant="secondary" onClick={add}><Plus className="h-4 w-4" />Thêm các màu đã chọn</Button>
           </div>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-700">Mã chưa có trong danh mục?

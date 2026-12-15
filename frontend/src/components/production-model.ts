@@ -2,7 +2,7 @@ import { fmtStamp } from '../lib/format'
 // Production module: API payload types, labels and small helpers.
 // Shapes mirror backend/app/services/production*.py and backend/app/routers/production*.py.
 
-export type Tone = 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'brand'
+export type Tone = 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'brand' | 'purple'
 
 export const SIZES = ['S', 'M', 'L', 'XL'] as const
 export type Size = (typeof SIZES)[number]
@@ -69,7 +69,7 @@ export interface Order {
   receipts?: Receipt[]; revisions?: Revision[]; images?: { id: string; name: string; receipt_id: string | null; draft_id: string | null }[]
   legacy: boolean; stage: string; confirmation: null | { by: string; at: string }
   closure: null | { by: string; at: string; reason: string; summary: { exception: boolean; totals: Record<string, number> } }
-  quality: LineQuality; schedule?: import('./production-quality-model').Batch[]
+  quality: LineQuality; schedule?: import('./production-quality-model').Batch[]; schedule_history?: import('./production-quality-model').ScheduleHistoryLine[]
 }
 export const REVISION_LABEL: Record<string, string> = {
   create: 'Tạo lệnh', edit: 'Sửa lệnh', bulk_status: 'Đổi trạng thái hàng loạt', cancel: 'Hủy phần còn chờ', reopen: 'Khôi phục phần chờ',

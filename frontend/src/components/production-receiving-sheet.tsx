@@ -69,7 +69,6 @@ export function ReceivingSheet({ lines, onChange, items, aliases, orders }:
   const patch = (id: string, p: Partial<SheetLine>) => onChange(lines.map((l) => (l.id === id ? { ...l, ...p } : l)))
   const colorsOf = (sku: string) => [...new Set(items.filter((v) => fold(v.product_code) === fold(sku)).map((v) => v.color))]
   const totals = SIZES.map((s) => lines.reduce((n, l) => n + (Number(l.qty[s]) || 0), 0))
-  const input = 'num !min-h-9 !px-2 !py-1 text-right'
 
   return (
     <div className="space-y-2">
@@ -85,7 +84,7 @@ export function ReceivingSheet({ lines, onChange, items, aliases, orders }:
               <th scope="col" className="w-20 border-b border-l border-ink-200 px-2 py-2 text-left font-semibold">Phân loại</th>
               <th scope="col" className="w-44 border-b border-l border-ink-200 px-2 py-2 text-left font-semibold">Màu</th>
               <th scope="col" className="w-14 border-b border-l border-ink-200 px-2 py-2 text-left font-semibold">ĐVT</th>
-              {SIZES.map((s) => <th key={s} scope="col" className="w-20 border-b border-l border-ink-200 px-2 py-2 text-right font-semibold">{s}</th>)}
+              {SIZES.map((s) => <th key={s} scope="col" className={`size-${s} size-head w-24 border-l border-ink-200 px-2 py-2`}>{s}</th>)}
               <th scope="col" className="w-20 border-b border-l border-ink-200 px-2 py-2 text-right font-semibold">Tổng số lượng</th>
               <th scope="col" className="border-b border-l border-ink-200 px-2 py-2 text-left font-semibold">Ghi chú</th>
               <th scope="col" className="w-44 border-b border-l border-ink-200 px-2 py-2 text-left font-semibold">Phân bổ cho lệnh</th>
@@ -112,7 +111,7 @@ export function ReceivingSheet({ lines, onChange, items, aliases, orders }:
                   </td>
                   <td className="border-b border-l border-ink-100 px-2 py-2 text-ink-700">cái</td>
                   {SIZES.map((s) => (
-                    <td key={s} className="border-b border-l border-ink-100 p-1"><input className={input} inputMode="numeric" aria-label={`Số lượng size ${s} ${label}`} value={l.qty[s]} onChange={(e) => patch(l.id, { qty: { ...l.qty, [s]: digits(e.target.value) } })} /></td>
+                    <td key={s} className={`size-${s} border-b border-l border-ink-100 p-1 text-center`}><input className={`size-input${Number(l.qty[s]) > 0 ? ' has-quantity' : ''}`} inputMode="numeric" aria-label={`Số lượng size ${s} ${label}`} value={l.qty[s]} onChange={(e) => patch(l.id, { qty: { ...l.qty, [s]: digits(e.target.value) } })} /></td>
                   ))}
                   <td className="num border-b border-l border-ink-100 px-2 py-2 text-right font-semibold">{count(l) || ''}</td>
                   <td className="border-b border-l border-ink-100 p-1"><input className="!min-h-9 !px-2 !py-1" aria-label={`Ghi chú ${label}`} value={l.note} maxLength={200} onChange={(e) => patch(l.id, { note: e.target.value })} /></td>

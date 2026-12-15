@@ -23,7 +23,7 @@ from ..services import production_orders as ords
 from ..services import production_reports as rep
 from ..services import production_standards as standards
 from . import production_data, production_quality, production_receiving, production_samples
-from .production_deps import admin_only, can_archive, can_order, can_plan, can_receive, need, read
+from .production_deps import admin_only, can_archive, can_order, can_plan, can_receive, need, read, report_read
 
 router = APIRouter(prefix="/production", tags=["production"])
 router.include_router(production_data.router)
@@ -35,8 +35,10 @@ router.include_router(production_quality.router)
 # ---------------------------------------------------------------- lookups & overview
 
 @router.get("/lookups")
-def lookups(ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+def lookups(ctx: Ctx = Depends(report_read), db: Session = Depends(get_db)):
+    # open to the viewer too: it carries no capability, only the lists the report filters need
     return {"permissions": caps_rules.legacy_permissions(ctx.caps), "capabilities": [c for c in caps_rules.ALL if c in ctx.caps],
+            "reports_only": ctx.role not in m.MODULE_ACCESS["production"]["read"],
             "capability_labels": caps_rules.CAPABILITIES, "role": ctx.role,
             "suppliers": [{"id": str(p.id), "code": p.code, "name": p.name} for p in svc.suppliers(db, ctx.workspace_id)
                           if p.status == "active"],
@@ -58,17 +60,17 @@ def _dashboard(db: Session, ctx: Ctx, request: Request) -> dict:
 
 
 @router.get("/dashboard")
-def dashboard(request: Request, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+def dashboard(request: Request, ctx: Ctx = Depends(report_read), db: Session = Depends(get_db)):
     return dash.view(_dashboard(db, ctx, request))
 
 
 @router.get("/dashboard/rows")
-def dashboard_rows(request: Request, metric: str, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+def dashboard_rows(request: Request, metric: str, ctx: Ctx = Depends(report_read), db: Session = Depends(get_db)):
     return dash.drill(_dashboard(db, ctx, request), metric)
 
 
 @router.get("/dashboard/export")
-def dashboard_export(request: Request, metric: str, format: str = "csv", ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
+def dashboard_export(request: Request, metric: str, format: str = "csv", ctx: Ctx = Depends(report_read), db: Session = Depends(get_db)):
     if format not in ("csv", "xlsx"):
         svc.bad("Chỉ xuất CSV hoặc XLSX.")
     rows = dash.export_table(_dashboard(db, ctx, request), metric)
