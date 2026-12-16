@@ -25,10 +25,11 @@ COLOR_MAP_KEY = "production.color_maps"
 
 # ---------------------------------------------------------------- file reading
 
-def _records(data: bytes, filename: str, header_ok) -> tuple[list[dict], list[str], str]:
-    """(records, headers, sheet name) of the first sheet with a header row accepted by ``header_ok``."""
+def _records(data: bytes, filename: str, header_ok, keep: list[str] | None = None) -> tuple[list[dict], list[str], str]:
+    """(records, headers, sheet name) of the first sheet with a header row accepted by ``header_ok``. With ``keep``, only
+    those columns are held in the records."""
     if len(data) > sales.MAX_FILE_BYTES:
-        bad("Tối đa 10 MB mỗi file; hãy chia nhỏ.", code=413)
+        bad(f"Tối đa {sales.MAX_FILE_BYTES // (1024 * 1024)} MB mỗi file; hãy chia nhỏ.", code=413)
     try:
         book = sheets.read_workbook(data, filename)
     except sheets.SheetError as e:
@@ -37,15 +38,20 @@ def _records(data: bytes, filename: str, header_ok) -> tuple[list[dict], list[st
         for i, row in enumerate(sheet["rows"][:30]):
             headers = [str(c).strip() if c is not None else "" for c in row]
             if header_ok(headers):
+                if keep is not None:
+                    wanted = [c for c, h in enumerate(headers) if h in keep]
+                    for j in range(i, len(sheet["rows"])):  # in place, so each wide row is freed as soon as it is narrowed
+                        r = sheet["rows"][j]
+                        sheet["rows"][j] = [r[c] if c < len(r) else None for c in wanted]
                 records = sheets.to_records(sheet["rows"], i)
                 if len(records) > sales.MAX_DATA_ROWS + 5:
-                    bad("Tối đa 100.000 dòng mỗi file.", code=413)
+                    bad(f"Tối đa {sales.MAX_DATA_ROWS:,} dòng mỗi file.".replace(",", "."), code=413)
                 return records, headers, sheet["name"]
     return [], [str(c or "").strip() for c in book[0]["rows"][0]], book[0]["name"]
 
 
 def _sales_records(data: bytes, filename: str) -> tuple[list[dict], str]:
-    records, headers, sheet = _records(data, filename, lambda h: all(c in h for c in sales.REQUIRED_COLUMNS))
+    records, headers, sheet = _records(data, filename, lambda h: all(c in h for c in sales.REQUIRED_COLUMNS), keep=sales.SALES_COLUMNS)
     missing = [c for c in sales.REQUIRED_COLUMNS if c not in headers]
     if missing:
         bad("Không nhận diện được cột đơn hàng: thiếu " + ", ".join(missing) + ". Hãy dùng file xuất đơn hàng theo SKU của TikTok Shop.")
@@ -411,6 +417,8 @@ def preview_planner(db: Session, ctx: Ctx, data: bytes, filename: str) -> dict:
     need = ["ma_sp", "mau", "size"]
     records, headers, _ = _records(data, filename, lambda h: all(c in [x.lower() for x in h] for c in need))
     if not all(c in [x.lower() for x in headers] for c in need):
+        if all(c in headers for c in sales.REQUIRED_COLUMNS):
+            bad("Đây là file xuất đơn hàng TikTok, không phải file kế hoạch. Hãy nhập ở trang Dữ liệu bán hàng.")
         bad("Không tìm thấy dòng tiêu đề. Cần các cột: " + ", ".join(sales.PLANNER_COLUMNS))
     existing = set(svc.variant_map(db, ctx.workspace_id))
     rows, errors, seen = [], [], set()

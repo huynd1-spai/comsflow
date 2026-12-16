@@ -325,3 +325,15 @@ def test_exports_neutralise_formulas_and_build_real_xlsx(client, auth):
         assert ok_response.status_code == 200, kind
     assert client.get(f"{P}/export/nope", headers=auth).status_code == 404
     assert client.get(f"{P}/export/orders", headers=auth, params={"format": "pdf"}).status_code == 422
+
+
+def test_order_export_over_10_mb_is_read_and_the_planner_box_points_to_the_right_page(client, auth):
+    head = "Order ID,Order Status,Created Time,Quantity,Variation,Product Name,Ghi chu\n"
+    row = '{n},Đã hoàn tất,01/12/2026 10:00:00,1,"Đen, M",Áo MIU01,' + "x" * 3000 + "\n"
+    data = (head + "".join(row.format(n=n) for n in range(4000))).encode("utf-8-sig")
+    assert len(data) > 10_000_000
+    files = {"file": ("don.csv", data, "text/csv")}
+    r = client.post("/api/production/sales/inspect", headers=auth, files=files)
+    assert r.status_code == 200 and r.json()["data_rows"] == 4000, r.text[:300]
+    r = client.post("/api/production/planner/preview", headers=auth, files=files)
+    assert r.status_code == 422 and "Dữ liệu bán hàng" in r.text, r.text[:300]

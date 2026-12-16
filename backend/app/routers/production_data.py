@@ -8,9 +8,11 @@ from datetime import date as date_cls, datetime
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..core.db import get_db
 from ..core.deps import Ctx
+from ..engines.production_sales import MAX_FILE_BYTES
 from ..services import production as svc
 from ..services import production_imports as imports
 from ..services import production_reports as rep
@@ -23,14 +25,16 @@ router = APIRouter()
 
 @router.post("/sales/inspect")
 async def sales_inspect(file: UploadFile = File(...), ctx: Ctx = Depends(can_plan)):
-    return imports.inspect_sales(await file_bytes(file), file.filename or "")
+    data = await file_bytes(file, MAX_FILE_BYTES)
+    return await run_in_threadpool(imports.inspect_sales, data, file.filename or "")  # a 100 MB file takes a while
 
 
 @router.post("/sales/preview")
 async def sales_preview(file: UploadFile = File(...), period_start: date_cls = Form(...), period_end: date_cls = Form(...),
                         exported_at: datetime = Form(...), mode: str = Form(...), ctx: Ctx = Depends(can_plan),
                         db: Session = Depends(get_db)):
-    res = imports.preview_sales(db, ctx, await file_bytes(file), file.filename or "", period_start, period_end, exported_at, mode)
+    data = await file_bytes(file, MAX_FILE_BYTES)
+    res = await run_in_threadpool(imports.preview_sales, db, ctx, data, file.filename or "", period_start, period_end, exported_at, mode)
     db.commit()
     return res
 
@@ -103,7 +107,7 @@ def _json_field(value: str | None, label: str, kind: type):
 async def stock_preview(file: UploadFile = File(...), blank_as_zero: bool = Form(True), create_missing: bool = Form(False),
                         ids: str | None = Form(None), mapping: str | None = Form(None), ctx: Ctx = Depends(can_plan),
                         db: Session = Depends(get_db)):
-    res = imports.preview_stock(db, ctx, await file_bytes(file), file.filename or "", blank_as_zero, create_missing,
+    res = imports.preview_stock(db, ctx, await file_bytes(file, MAX_FILE_BYTES), file.filename or "", blank_as_zero, create_missing,
                                 _json_field(ids, "Danh sách SKU", list), _json_field(mapping, "Ánh xạ cột", dict))
     db.commit()
     return res
@@ -118,7 +122,7 @@ def stock_confirm(preview_id: uuid.UUID, ctx: Ctx = Depends(can_plan), db: Sessi
 
 @router.post("/planner/preview")
 async def planner_preview(file: UploadFile = File(...), ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
-    res = imports.preview_planner(db, ctx, await file_bytes(file), file.filename or "")
+    res = imports.preview_planner(db, ctx, await file_bytes(file, MAX_FILE_BYTES), file.filename or "")
     db.commit()
     return res
 

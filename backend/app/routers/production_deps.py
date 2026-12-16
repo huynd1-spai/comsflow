@@ -48,9 +48,9 @@ can_receive = need("receive")
 admin_only = need("admin")
 
 
-async def file_bytes(file: UploadFile) -> bytes:
+async def file_bytes(file: UploadFile, limit: int | None = None) -> bytes:
     data = await file.read()
-    limit = get_settings().max_upload_bytes
+    limit = limit or get_settings().max_upload_bytes
     if len(data) > limit:
         raise HTTPException(413, f"File vượt giới hạn {limit // (1024 * 1024)} MiB.")
     return data

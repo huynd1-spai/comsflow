@@ -186,7 +186,7 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (m: str
     <Modal open wide title="Nhập file đơn hàng TikTok Shop" onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button disabled={!p || !!p.errors.length} loading={confirm.isPending} onClick={() => p && confirm.mutate(p.id)}>Xác nhận ghi báo cáo</Button></>}>
       <div className="space-y-3 text-sm">
-        <Notice tone="info">Dùng <b>file xuất đơn hàng theo SKU</b> (không phải file quyết toán), CSV hoặc XLSX tối đa 10 MB / 100.000 dòng. Thông tin người mua, địa chỉ, điện thoại không được lưu.</Notice>
+        <Notice tone="info">Dùng <b>file xuất đơn hàng theo SKU</b> (không phải file quyết toán), CSV hoặc XLSX tối đa 100 MB / 400.000 dòng. Thông tin người mua, địa chỉ, điện thoại không được lưu.</Notice>
         <Field label="File"><input type="file" accept=".csv,.xlsx" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); preview.reset(); inspect.reset(); if (f) inspect.mutate(f) }} /></Field>
         {inspect.isPending && <Spinner label="Đang nhận diện file…" />}
         <ErrorBox error={inspect.error} />

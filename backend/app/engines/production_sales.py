@@ -10,8 +10,11 @@ from .common import norm, to_iso_date
 from .production import RETIRED_SIZES, SIZES, STAGES, VN_TZ, code_of, color_key, nfc, searchable
 
 REQUIRED_COLUMNS = ["Order ID", "Order Status", "Created Time", "Quantity"]
-MAX_FILE_BYTES = 10_000_000
-MAX_DATA_ROWS = 100_000
+MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_DATA_ROWS = 400_000
+# The only columns the sales import reads; an order export has some 60, and keeping them all would cost gigabytes of memory.
+SALES_COLUMNS = REQUIRED_COLUMNS + ["Order Line ID", "SKU ID", "Seller SKU", "Product Name", "Variation", "Sku Quantity of return",
+                                    "Cancelation/Return Type"]
 FULL_DAY_CUTOFF = "23:55"
 UNKNOWN_CODE, UNKNOWN_SIZE, UNKNOWN_COLOR = "CHƯA RÕ MÃ", "CHƯA RÕ SIZE", "(Không rõ màu)"
 
