@@ -1,7 +1,7 @@
 // "So sánh nguồn hàng": for every SKU, what sells (orders and units over 7 days) next to what is in the ERP warehouse, in the workshop
 // (finished goods, and semi-finished goods at the sewing houses, from the sheet the workshop updates at 22:00) and already ordered.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, ClipboardPlus, Download, Link2, List, RefreshCw, Shuffle } from 'lucide-react'
+import { BarChart3, ChevronDown, ClipboardPlus, Download, Link2, List, RefreshCw, Shuffle, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Table, Td, toastResult } from './ui'
@@ -58,6 +58,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
   const [grouped, setGrouped] = useKept('SupplyCompare.grouped', false)
   const [onlySold, setOnlySold] = useKept('SupplyCompare.onlySold', false)
   const [onlyWorkshop, setOnlyWorkshop] = useKept('SupplyCompare.onlyWorkshop', false)
+  const [more, setMore] = useKept('SupplyCompare.more', false)
   const [view, setView] = useKept<'list' | 'chart'>('SupplyCompare.view', 'list')
   const [top, setTop] = useKept('SupplyCompare.top', 15)
   const [dialog, setDialog] = useState<'connect' | 'map' | null>(null)
@@ -89,6 +90,12 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
     }
     return list.sort((a, b) => cmp[sort](a, b) || a.code.localeCompare(b.code) || a.color.localeCompare(b.color))
   }, [items, table.sold_window.days, query, code, color, size, flag, sort, grouped, onlySold, onlyWorkshop])
+  const activeFilters: [string, string, () => void][] = [
+    ...(code ? [['code', `Mã ${code}`, () => { setCode(''); setColor('') }] as [string, string, () => void]] : []),
+    ...(color ? [['color', `Màu ${color}`, () => setColor('')] as [string, string, () => void]] : []),
+    ...(size ? [['size', `Size ${size}`, () => setSize('')] as [string, string, () => void]] : []),
+    ...(flag ? [['flag', FLAGS.find(([k]) => k === flag)?.[1] ?? flag, () => setFlag('')] as [string, string, () => void]] : []),
+  ]
   const sum = (f: (r: Row) => number) => rows.reduce((n, r) => n + f(r), 0)
   const ordering = rows.flatMap((r) => r.skus).filter((s) => s.forecast.need > 0)
 
@@ -150,13 +157,23 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
 
       <Card padded={false}>
         <div className="flex flex-wrap items-end gap-3 p-4 pb-3">
-          <Field label="Tìm mã, màu, size" className="min-w-[12rem] flex-1"><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
-          <Field label="Mã"><select value={code} onChange={(e) => { setCode(e.target.value); setColor('') }}><option value="">Tất cả</option>{codes.map((c) => <option key={c}>{c}</option>)}</select></Field>
-          <Field label="Màu"><select value={color} onChange={(e) => setColor(e.target.value)}><option value="">Tất cả</option>{colors.map((c) => <option key={c}>{c}</option>)}</select></Field>
-          <Field label="Size"><select value={size} onChange={(e) => setSize(e.target.value)}><option value="">Tất cả</option>{['S', 'M', 'L', 'XL'].map((c) => <option key={c}>{c}</option>)}</select></Field>
-          <Field label="Tình trạng"><select value={flag} onChange={(e) => setFlag(e.target.value)}><option value="">Tất cả</option>{FLAGS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
-          <Field label="Sắp xếp"><select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>{SORTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+          <Field label="Tìm mã, màu, size" className="min-w-[14rem] flex-1"><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Ví dụ MIU37 ghi tây" /></Field>
+          <Field label="Sắp xếp" className="w-full sm:w-72"><select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>{SORTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+          <Button variant="secondary" aria-expanded={more} onClick={() => setMore(!more)}>Bộ lọc{activeFilters.length > 0 && <span className="rounded-full bg-brand-100 px-1.5 text-xs font-bold text-brand-800">{activeFilters.length}</span>}<ChevronDown className={`h-4 w-4 transition ${more ? 'rotate-180' : ''}`} /></Button>
         </div>
+        {more && (
+          <div className="filter-grid px-4 pb-3">
+            <Field label="Mã"><select value={code} onChange={(e) => { setCode(e.target.value); setColor('') }}><option value="">Tất cả</option>{codes.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label="Màu"><select value={color} onChange={(e) => setColor(e.target.value)}><option value="">Tất cả</option>{colors.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label="Size"><select value={size} onChange={(e) => setSize(e.target.value)}><option value="">Tất cả</option>{['S', 'M', 'L', 'XL'].map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label="Tình trạng"><select value={flag} onChange={(e) => setFlag(e.target.value)}><option value="">Tất cả</option>{FLAGS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+          </div>
+        )}
+        {!more && activeFilters.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-3" aria-label="Bộ lọc đang bật">
+            {activeFilters.map(([k, text, clear]) => <span key={k} className="chip">{text}<button type="button" aria-label={`Bỏ lọc ${text}`} onClick={clear} className="grid h-5 w-5 place-items-center rounded-full hover:bg-brand-100"><X className="h-3 w-3" /></button></span>)}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-100 px-4 pb-3 text-sm">
           <label className="flex items-center gap-2"><input type="checkbox" checked={onlySold} onChange={(e) => setOnlySold(e.target.checked)} />Chỉ SKU có bán</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={onlyWorkshop} onChange={(e) => setOnlyWorkshop(e.target.checked)} />Chỉ SKU xưởng đang giữ hàng</label>
@@ -174,15 +191,19 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
           <SupplyChart rows={rows} effectiveDays={table.policy.target_days + table.policy.safe_days + (table.policy.include_lead ? table.policy.lead_days : 0)} top={top} onTop={setTop} />
         ) : (
           <Table paginate pageParam="cmp" unit="dòng" resetKey={`${query}|${code}|${color}|${size}|${flag}|${sort}|${grouped}|${onlySold}|${onlyWorkshop}`}
-            head={[{ label: 'Hạng', right: true }, { label: 'Ảnh' }, { label: grouped ? 'Mã · màu (size)' : 'Mã · màu · size' },
+            freezeFirst head={[{ label: grouped ? 'Hạng · mã · màu (size)' : 'Hạng · mã · màu · size' },
               { label: 'Số đơn bán 7 ngày', right: true }, { label: 'SL bán 7 ngày', right: true }, { label: 'TB bán / ngày', right: true },
               { label: 'Tồn kho ERP', right: true }, { label: 'Xưởng: thành phẩm', right: true }, { label: 'Xưởng: đang may', right: true }, { label: 'Hàng chờ theo lệnh', right: true },
               { label: 'Tổng nguồn hàng', right: true }, { label: 'Đủ bán (ngày)', right: true }, { label: 'Đề xuất đặt', right: true }, { label: 'Tình trạng' }]}>
             {rows.map((r, i) => (
               <tr key={r.key}>
-                <Td right><span className={i < 10 && r.qty > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}>{i + 1}</span></Td>
-                <Td><ProductThumb url={r.thumb.photo_url} source={r.thumb.photo_source} label={`${r.code} ${r.color}`} /></Td>
-                <Td><b>{r.code}</b> · {r.color}<div className="text-xs text-ink-500">{grouped ? `size ${r.size}` : `size ${r.size}`}</div></Td>
+                <Td className="min-w-64">
+                  <div className="flex items-center gap-3">
+                    <span className={`num w-6 shrink-0 text-right text-sm ${i < 10 && r.qty > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}`}>{i + 1}</span>
+                    <ProductThumb url={r.thumb.photo_url} source={r.thumb.photo_source} label={`${r.code} ${r.color}`} />
+                    <div className="min-w-0"><b>{r.code}</b> · {r.color}<div className="text-xs text-ink-500">size {r.size}</div></div>
+                  </div>
+                </Td>
                 <Td right><b>{fmtNum(r.orders)}</b></Td>
                 <Td right><b>{fmtNum(r.qty)}</b></Td>
                 <Td right>{fmtDec(r.perDay, 1)}</Td>
@@ -197,7 +218,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
               </tr>
             ))}
             <tr className="bg-subtle font-semibold">
-              <Td right>{''}</Td><Td>{''}</Td><Td>Tổng {fmtNum(rows.length)} dòng</Td>
+              <Td>Tổng {fmtNum(rows.length)} dòng</Td>
               <Td right>{fmtNum(sum((r) => r.orders))}</Td><Td right>{fmtNum(sum((r) => r.qty))}</Td><Td right>{fmtDec(sum((r) => r.perDay), 1)}</Td>
               <Td right>{fmtNum(sum((r) => r.stock ?? 0))}</Td><Td right>{fmtNum(sum((r) => r.finished))}</Td><Td right>{fmtNum(sum((r) => r.semi))}</Td><Td right>{fmtNum(sum((r) => r.pending))}</Td>
               <Td right>{fmtNum(sum((r) => r.supply))}</Td><Td right>{''}</Td><Td right>{fmtNum(sum((r) => r.need))}</Td><Td>{''}</Td>

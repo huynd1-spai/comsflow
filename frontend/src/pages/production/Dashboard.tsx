@@ -1,7 +1,7 @@
 // "00 Báo cáo tổng quan": the module's landing page. Every figure opens its source rows and exports them with the same
 // filters. Sample progress is shown apart from production-order progress.
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Download } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Download } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { OrderDetailModal } from '../../components/production-order-detail'
@@ -31,9 +31,11 @@ export const metricValue = (m: Metric): string => {
 export default function ProductionDashboard() {
   const [f, setF] = useKept('ProductionDashboard.f', EMPTY)
   const [open, setOpen] = useState<string | null>(null)
+  const [more, setMore] = useKept('ProductionDashboard.more', false)
   const q = useQuery({ queryKey: ['production', 'dashboard', f], queryFn: () => get<DashboardData>('/production/dashboard', f), placeholderData: keepPreviousData })
   const d = q.data
   const byKey = new Map(d?.metrics.map((m) => [m.key, m]))
+  const hidden = (['sku', 'color', 'size', 'status', 'order'] as const).filter((k) => f[k])
   const set = (k: keyof typeof EMPTY, v: string) => setF((x) => ({ ...x, [k]: v }))
 
   return (
@@ -41,17 +43,20 @@ export default function ProductionDashboard() {
       <PageHeader title="Tổng quan sản xuất" subtitle="Từ mẫu được duyệt đến hàng đạt: đặt, nhận, QC, hàng lỗi và đúng hạn. Bấm một chỉ số để xem dữ liệu nguồn." />
       <div className="space-y-6">
         <Card>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="filter-grid">
             <Field label="Trục ngày" hint="Ba trục không trộn nhau."><select value={f.basis} onChange={(e) => set('basis', e.target.value)}><option value="order">Ngày lập lệnh</option><option value="receipt">Ngày nhận hàng</option><option value="qc">Ngày duyệt QC</option></select></Field>
             <Field label="Từ ngày"><input type="date" value={f.date_from} onChange={(e) => set('date_from', e.target.value)} /></Field>
             <Field label="Đến ngày"><input type="date" value={f.date_to} onChange={(e) => set('date_to', e.target.value)} /></Field>
             <Field label="Nhà xưởng"><select value={f.supplier} onChange={(e) => set('supplier', e.target.value)}><option value="">Tất cả xưởng</option>{d?.options.suppliers.map((s) => <option key={s}>{s}</option>)}</select></Field>
+            <Button variant="secondary" aria-expanded={more} onClick={() => setMore(!more)}>Thêm bộ lọc{hidden.length > 0 && <span className="rounded-full bg-brand-100 px-1.5 text-xs font-bold text-brand-800">{hidden.length}</span>}<ChevronDown className={`h-4 w-4 transition ${more ? 'rotate-180' : ''}`} /></Button>
+          </div>
+          {more && <div className="filter-grid mt-3 border-t border-ink-100 pt-3">
             <Field label="Mã sản phẩm"><select value={f.sku} onChange={(e) => set('sku', e.target.value)}><option value="">Tất cả mã</option>{d?.options.skus.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Màu"><select value={f.color} onChange={(e) => set('color', e.target.value)}><option value="">Tất cả màu</option>{d?.options.colors.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Size"><select value={f.size} onChange={(e) => set('size', e.target.value)}><option value="">Tất cả size</option>{['S', 'M', 'L', 'XL'].map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Giai đoạn lệnh"><select value={f.status} onChange={(e) => set('status', e.target.value)}><option value="">Tất cả</option>{d?.options.statuses.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Lệnh sản xuất" hint="Lọc mọi chỉ số, bảng và file xuất theo một lệnh."><select value={f.order} onChange={(e) => set('order', e.target.value)}><option value="">Tất cả lệnh</option>{d?.options.orders?.map((o) => <option key={o.id} value={o.code}>{o.code} · {o.supplier}</option>)}</select></Field>
-          </div>
+          </div>}
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
             <span>{d && `Dữ liệu lúc ${fmtStamp(d.cutoff)} · trục ${d.basis_label.toLowerCase()}. ${d.note}`}</span>
             <Button size="sm" variant="ghost" onClick={() => setF(EMPTY)}>Xóa bộ lọc</Button>

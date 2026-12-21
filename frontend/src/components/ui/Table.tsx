@@ -66,8 +66,8 @@ function usePageParam(name: string, enabled: boolean): [number, (p: number) => v
  * `paginate` splits the rows into pages (a trailing total row stays on every page). Give each paginated table on a
  * page its own `pageParam`. Do not paginate tables whose rows hold unsaved inputs.
  */
-export function Table({ head, children, className, paginate, pageParam = 'page', unit, resetKey = '' }:
-  { head: Column[]; children: ReactNode; className?: string; paginate?: boolean; pageParam?: string; unit?: string; resetKey?: string }) {
+export function Table({ head, children, className, paginate, pageParam = 'page', unit, resetKey = '', freezeFirst }:
+  { head: Column[]; children: ReactNode; className?: string; paginate?: boolean; pageParam?: string; unit?: string; resetKey?: string; freezeFirst?: boolean }) {
   const [pageSize, setPageSize] = usePageSize()
   const [wanted, setPage] = usePageParam(pageParam, !!paginate)
   const rows = paginate ? Children.toArray(children) : []
@@ -95,7 +95,7 @@ export function Table({ head, children, className, paginate, pageParam = 'page',
   return (
     <div className="rounded-[inherit]">
       <div className={clsx('scroll-thin overflow-x-auto rounded-[inherit]', className)}>
-        <table className="w-full text-sm">
+        <table className={clsx('w-full text-sm', freezeFirst && 'freeze-first')}>
           <thead>
             <tr className="border-b border-ink-100 bg-subtle text-[13px] text-ink-500">
               {head.map((h, i) => <th key={h.label || i} scope="col" className={clsx('h-11 whitespace-nowrap px-3 py-2 font-semibold first:pl-5 last:pr-5', h.right ? 'text-right' : 'text-left', h.className)}>{h.label}</th>)}

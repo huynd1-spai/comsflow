@@ -23,6 +23,7 @@ export default function ProductionShell() {
   const here = NAV.find((n) => n.to === pathname || n.also?.includes(pathname)) ?? NAV.filter((n) => !n.end && pathname.startsWith(`${n.to}/`)).sort((a, b) => b.to.length - a.to.length)[0]
   useEffect(() => { document.title = [here?.label, 'Quản lý sản xuất', 'COMS-FLOW'].filter(Boolean).join(' · ') }, [here?.label])
   useEffect(() => { main.current?.scrollTo({ top: 0 }); setMenu(false) }, [pathname])
+  useEffect(() => { document.body.classList.add('prd-ui'); return () => document.body.classList.remove('prd-ui') }, []) // dialogs and tooltips render outside the shell
   useEffect(() => {
     if (!menu) return
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false) }
@@ -38,23 +39,23 @@ export default function ProductionShell() {
   }, [])
 
   const sidebar = (
-    <aside className="flex h-full w-[250px] shrink-0 flex-col bg-[#202124] px-4 pb-5 pt-7 text-white" aria-label="Điều hướng Quản lý sản xuất">
-      <Link to="/production" className="mx-2 mb-9 flex items-center gap-3 text-white" aria-label="COMS-FLOW, về báo cáo tổng quan">
+    <aside className="flex h-full w-[250px] shrink-0 flex-col bg-[#17181c] px-3.5 pb-5 pt-6 text-white" aria-label="Điều hướng Quản lý sản xuất">
+      <Link to="/production" className="mx-2 mb-7 flex items-center gap-3 text-white" aria-label="COMS-FLOW, về báo cáo tổng quan">
         <img src={mark} alt="" className="h-10 w-10 shrink-0 rounded-lg bg-white/95 object-contain p-1" />
         <span className="min-w-0 leading-tight"><b className="block text-[19px] font-extrabold tracking-wide">COMSFLOW</b><small className="block text-[9px] font-semibold uppercase tracking-[0.16em] text-[#a3a7b0]">Quản lý sản xuất</small></span>
       </Link>
       <nav aria-label="Điều hướng chính" className="scroll-thin min-h-0 flex-1 overflow-y-auto pr-1">
         {groups.map((g, gi) => (
           <div key={g.label || gi} className="mb-3">
-            {g.label && <div className="mx-3 mb-2 mt-3 text-[10px] font-bold uppercase tracking-[0.12em] text-[#9aa0aa]">{g.label}</div>}
+            {g.label && <div className="mx-3 mb-1.5 mt-3 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#7d828d]">{g.label}</div>}
             {g.items.map((n) => {
               const I = n.icon
               const on = here?.to === n.to
               return (
                 <Link key={n.to} to={n.to} aria-current={on ? 'page' : undefined}
-                  className={clsx('my-0.5 flex min-h-[44px] items-center gap-3 rounded-[7px] px-3.5 py-2.5 text-[13px] font-medium leading-snug transition',
-                    on ? 'bg-[#ee741f] font-semibold text-[#202124] shadow-[0_3px_15px_rgba(0,0,0,0.2)]' : 'text-[#c9ccd3] hover:bg-[#2e3035] hover:text-white')}>
-                  <I className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} aria-hidden /><span className="min-w-0 flex-1">{n.label}</span>
+                  className={clsx('relative my-0.5 flex min-h-[42px] items-center gap-3 rounded-[10px] px-3.5 py-2 text-[13.5px] font-medium leading-snug transition',
+                    on ? 'bg-[#ee741f]/[0.16] font-semibold text-white before:absolute before:-left-3.5 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r before:bg-[#ee741f]' : 'text-[#b4b8c1] hover:bg-white/[0.06] hover:text-white')}>
+                  <I className={clsx('h-[18px] w-[18px] shrink-0', on && 'text-[#ff9a4d]')} strokeWidth={1.75} aria-hidden /><span className="min-w-0 flex-1">{n.label}</span>
                 </Link>
               )
             })}
@@ -69,7 +70,7 @@ export default function ProductionShell() {
   )
 
   return (
-    <div className="prd flex h-full bg-[#f3f4f6] text-[#202124]">
+    <div className="prd flex h-full bg-[#f5f6f8] text-[#202124]">
       <a href="#content" className="sr-only z-[90] rounded-lg bg-white px-4 py-2 font-semibold text-brand-700 shadow-md focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Bỏ qua menu, tới nội dung</a>
       <div className="hidden lg:block">{sidebar}</div>
       {menu && (
@@ -79,7 +80,7 @@ export default function ProductionShell() {
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[72px] shrink-0 items-center gap-3 border-b border-[#e5e7eb] bg-white px-4 md:px-6 xl:px-8">
+        <header className="flex h-16 shrink-0 items-center gap-3 border-b border-[#e8e9ee] bg-white/95 backdrop-blur px-4 md:px-6 xl:px-8">
           <button type="button" aria-label="Mở menu" onClick={() => setMenu(true)} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-[#dedfe3] text-[#202124] lg:hidden"><Menu className="h-5 w-5" /></button>
           <nav aria-label="Vị trí hiện tại" className="min-w-0 flex-1"><ol className="flex min-w-0 items-center gap-3 text-[13px]">
             <li className="hidden text-[#667085] sm:block">Quản lý sản xuất</li><li className="hidden text-[#9aa0aa] sm:block" aria-hidden>/</li>
