@@ -1,13 +1,14 @@
 // "So sánh nguồn hàng": for every SKU, what sells (orders and units over 7 days) next to what is in the ERP warehouse, in the workshop
 // (finished goods, and semi-finished goods at the sewing houses, from the sheet the workshop updates at 22:00) and already ordered.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ClipboardPlus, Download, Link2, RefreshCw, Shuffle } from 'lucide-react'
+import { BarChart3, ClipboardPlus, Download, Link2, List, RefreshCw, Shuffle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Table, Td, toastResult } from './ui'
 import type { ForecastItem, ForecastTable, QuickLine, WorkshopSummary } from './production-model'
 import { fmtDec, matches } from './production-model'
 import { FlagBadge, ProductThumb, usePermissions } from './production-parts'
+import { SupplyChart } from './production-supply-chart'
 import { get, post, put } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import { useKept } from '../lib/kept'
@@ -17,9 +18,11 @@ const SORTS: [SortKey, string][] = [['qty', 'Bán chạy nhất (SL bán 7 ngày
 const FLAGS: [string, string][] = [['need', 'Cần đặt'], ['critical', 'Gấp (sắp hết)'], ['ok', 'Đủ hàng'], ['unknown', 'Thiếu dữ liệu']]
 
 /** One display row: a SKU (size) or, grouped, a code · colour with its sizes added up. */
-interface Row {
+export interface Row {
   key: string; code: string; color: string; size: string; thumb: ForecastItem; skus: ForecastItem[]
   orders: number; qty: number; perDay: number; stock: number | null; finished: number; semi: number; pending: number; supply: number
+  /** goods still to arrive, counted once: the larger of the orders' waiting goods and the semi-finished goods at the sewing houses */
+  incoming: number
   cover: number | null; need: number; engineRate: number
 }
 
@@ -34,7 +37,7 @@ function makeRow(key: string, skus: ForecastItem[], size: string, days: number):
     key, code: first.product_code, color: first.color, size, thumb: first, skus,
     orders: skus.reduce((n, s) => n + s.sold_orders_7d, 0), qty: skus.reduce((n, s) => n + s.sold_qty_7d, 0), perDay,
     stock, finished, semi: skus.reduce((n, s) => n + s.workshop_semi, 0), pending: skus.reduce((n, s) => n + s.valid_pending, 0),
-    supply: skus.reduce((n, s) => n + s.supply_total, 0),
+    supply: skus.reduce((n, s) => n + s.supply_total, 0), incoming: skus.reduce((n, s) => n + Math.max(s.valid_pending, s.workshop_semi), 0),
     cover: stock != null && perDay > 0 ? (stock + finished) / perDay : null, engineRate,
     need: skus.reduce((n, s) => n + s.forecast.need, 0),
   }
@@ -55,6 +58,8 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
   const [grouped, setGrouped] = useKept('SupplyCompare.grouped', false)
   const [onlySold, setOnlySold] = useKept('SupplyCompare.onlySold', false)
   const [onlyWorkshop, setOnlyWorkshop] = useKept('SupplyCompare.onlyWorkshop', false)
+  const [view, setView] = useKept<'list' | 'chart'>('SupplyCompare.view', 'list')
+  const [top, setTop] = useKept('SupplyCompare.top', 15)
   const [dialog, setDialog] = useState<'connect' | 'map' | null>(null)
 
   const shop = useQuery({ queryKey: ['production', 'workshop'], queryFn: () => get<WorkshopSummary>('/production/workshop-stock') })
@@ -156,12 +161,18 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
           <label className="flex items-center gap-2"><input type="checkbox" checked={onlySold} onChange={(e) => setOnlySold(e.target.checked)} />Chỉ SKU có bán</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={onlyWorkshop} onChange={(e) => setOnlyWorkshop(e.target.checked)} />Chỉ SKU xưởng đang giữ hàng</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />Gộp các size theo mã · màu</label>
-          <span className="ml-auto flex gap-2">
+          <span className="ml-auto flex flex-wrap gap-2">
+            <span className="inline-flex overflow-hidden rounded-lg border border-ink-200" role="group" aria-label="Cách xem">
+              <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')} className="flex items-center gap-1.5 px-3 py-1.5 text-sm aria-pressed:bg-brand-50 aria-pressed:font-semibold aria-pressed:text-brand-700"><List className="h-4 w-4" />Danh sách</button>
+              <button type="button" aria-pressed={view === 'chart'} onClick={() => setView('chart')} className="flex items-center gap-1.5 border-l border-ink-200 px-3 py-1.5 text-sm aria-pressed:bg-brand-50 aria-pressed:font-semibold aria-pressed:text-brand-700"><BarChart3 className="h-4 w-4" />Biểu đồ</button>
+            </span>
             <Button size="sm" variant="secondary" disabled={!rows.length} onClick={exportCsv}><Download className="h-4 w-4" />Xuất CSV</Button>
             {perms.order && <Button size="sm" disabled={!ordering.length} onClick={quickOrder}><ClipboardPlus className="h-4 w-4" />Lên lệnh nhanh ({ordering.length})</Button>}
           </span>
         </div>
-        {rows.length === 0 ? <div className="p-4"><Empty>Không có SKU phù hợp bộ lọc.</Empty></div> : (
+        {rows.length === 0 ? <div className="p-4"><Empty>Không có SKU phù hợp bộ lọc.</Empty></div> : view === 'chart' ? (
+          <SupplyChart rows={rows} effectiveDays={table.policy.target_days + table.policy.safe_days + (table.policy.include_lead ? table.policy.lead_days : 0)} top={top} onTop={setTop} />
+        ) : (
           <Table paginate pageParam="cmp" unit="dòng" resetKey={`${query}|${code}|${color}|${size}|${flag}|${sort}|${grouped}|${onlySold}|${onlyWorkshop}`}
             head={[{ label: 'Hạng', right: true }, { label: 'Ảnh' }, { label: grouped ? 'Mã · màu (size)' : 'Mã · màu · size' },
               { label: 'Số đơn bán 7 ngày', right: true }, { label: 'SL bán 7 ngày', right: true }, { label: 'TB bán / ngày', right: true },
