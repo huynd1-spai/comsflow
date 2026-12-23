@@ -27,9 +27,14 @@ def jsonable(value: Any) -> Any:
 
 # ---------------------------------------------------------------- capabilities
 
+def _granted(row: CapabilityGrant | None) -> list[str] | None:
+    """The personal list of a grant row; None (no row, or a row reset to default) means "follow the role"."""
+    return None if row is None or row.capabilities is None else list(row.capabilities)
+
+
 def caps_for(db: Session, ws: uuid.UUID, user_id: uuid.UUID, role: str) -> set[str]:
     row = db.get(CapabilityGrant, (ws, user_id), populate_existing=True)
-    return caps_rules.effective(role, None if row is None else list(row.capabilities))
+    return caps_rules.effective(role, _granted(row))
 
 
 def caps_of(db: Session, ctx: Ctx) -> set[str]:
@@ -37,6 +42,13 @@ def caps_of(db: Session, ctx: Ctx) -> set[str]:
     if have is None:
         have = ctx.caps = caps_for(db, ctx.workspace_id, ctx.user.id, ctx.role)  # type: ignore[attr-defined]
     return have
+
+
+def drop_grant(db: Session, ws: uuid.UUID, user_id: uuid.UUID) -> None:
+    """A personal capability list belongs to the role it was made for: forget it when the role changes or the member leaves."""
+    row = db.get(CapabilityGrant, (ws, user_id))
+    if row is not None:
+        db.delete(row)
 
 
 def has(db: Session, ctx: Ctx, cap: str) -> bool:
@@ -55,9 +67,9 @@ def member_capabilities(db: Session, ws: uuid.UUID) -> list[dict]:
                                    .where(m.Member.workspace_id == ws).order_by(m.User.email)):
         grant = grants.get(user.id)
         out.append({"user_id": str(user.id), "email": user.email, "name": user.full_name or user.email, "role": member.role,
-                    "can_read": member.role in m.MODULE_ACCESS["production"]["read"], "custom": grant is not None,
+                    "can_read": member.role in m.MODULE_ACCESS["production"]["read"], "custom": _granted(grant) is not None,
                     "version": grant.version if grant else 0,
-                    "capabilities": sorted(caps_rules.effective(member.role, list(grant.capabilities) if grant else None),
+                    "capabilities": sorted(caps_rules.effective(member.role, _granted(grant)),
                                            key=caps_rules.ALL.index),
                     "defaults": list(caps_rules.defaults_for(member.role))})
     return out
@@ -86,9 +98,9 @@ def set_grant(db: Session, ctx: Ctx, user_id: uuid.UUID, capabilities: list[str]
     row = db.get(CapabilityGrant, (ctx.workspace_id, user_id), populate_existing=True)
     if (row.version if row else 0) != version:
         conflict("Quyền của người này vừa được thay đổi. Hãy tải lại.")
-    before = sorted(caps_rules.effective(member.role, list(row.capabilities) if row else None))
-    # the row is kept when going back to defaults so the version keeps counting
-    value = list(caps_rules.defaults_for(member.role)) if capabilities is None else sorted(set(capabilities))
+    before = sorted(caps_rules.effective(member.role, _granted(row)))
+    # going back to defaults keeps the row (so the version keeps counting) with a JSON null: the role decides again
+    value = None if capabilities is None else sorted(set(capabilities))
     if row is None:
         db.add(CapabilityGrant(workspace_id=ctx.workspace_id, user_id=user_id, capabilities=value, version=1, updated_by=ctx.user.id))
     else:

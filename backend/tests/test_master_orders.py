@@ -216,3 +216,59 @@ def test_dashboard_counts_match_the_filtered_list(client, auth):
     assert counted["total_revenue"] == s["total_revenue"]
     day = client.get("/api/orders", params={"date_from": "2026-11-03", "date_to": "2026-11-03"}, headers=auth).json()
     assert day["total"] == sum(d["done"] + d["pending"] + d["closed"] for d in s["daily"] if d["date"] == "2026-11-03")
+
+
+def test_retail_detail_hides_cost_and_contact_without_finance_access(client, auth):
+    client.put("/api/costs/structures", headers=auth, json={"parent_code": "MIU25", "structure": MIU25})
+    client.post("/api/retail/orders", headers=auth, json={
+        "date": "2026-11-20", "status": "completed", "customer_name": "Lan", "phone": "0900000000", "address": "12 Thử Nghiệm",
+        "lines": [{"product_code": "MIU25", "variation": "Set bộ", "quantity": 1, "unit_price": 200000}]})
+    ref = client.get("/api/orders", params={"date_from": "2026-11-01", "date_to": "2026-11-30"}, headers=auth).json()["items"][0]["ref"]
+
+    full = client.get(f"/api/orders/detail/retail/{ref}", headers=auth).json()["order"]
+    assert full["phone"] == "0900000000" and full["lines"][0]["unit_cost"] and full["amounts"]["profit"] is not None
+
+    for role in ("manager", "accountant"):
+        h, _ = add_user(client, auth, f"{role}@x.vn", role)
+        seen = client.get(f"/api/orders/detail/retail/{ref}", headers=h).json()["order"]
+        assert seen["finance_hidden"] and seen["customer_name"] == "Lan" and seen["amounts"]["revenue"] == 200000
+        assert (seen["phone"], seen["address"]) == ("", "")
+        assert seen["lines"][0]["unit_cost"] is None and seen["amounts"]["lines"][0]["cogs"] is None
+        assert all(seen["amounts"][k] is None for k in ("cogs", "profit", "profit_before_allocation", "direct_other"))
+
+
+def test_personal_production_rights_end_with_the_role(client, auth):
+    h, uid = add_user(client, auth, "wh@x.vn", "warehouse")
+
+    def me():
+        return next(x for x in client.get("/api/production/permissions", headers=auth).json()["members"] if x["user_id"] == uid)
+
+    def grant(capabilities):
+        r = client.put(f"/api/production/permissions/{uid}", headers=auth,
+                       json={"version": me()["version"], "capabilities": capabilities, "reason": "thử quyền"})
+        assert r.status_code == 200, r.text
+
+    def role(value):
+        assert client.put(f"/api/master/members/{uid}", headers=auth, json={"role": value}).status_code == 200
+
+    grant(["receive", "qc_approve"])
+    role("warehouse")  # saving the same role keeps the personal list
+    assert me()["custom"] and me()["capabilities"] == ["receive", "qc_approve"]
+    role("viewer")
+    assert not me()["custom"] and me()["capabilities"] == []
+
+    role("warehouse")
+    grant(["qc_approve"])
+    grant(None)  # back to default: follows the role again, the version keeps counting
+    assert not me()["custom"] and me()["capabilities"] == ["receive", "defect_handle"] and me()["version"] == 2
+
+    grant(["order_approve"])
+    ws = auth["X-Workspace-Id"]
+    assert client.post(f"/api/auth/workspaces/{ws}/members", headers=auth, json={"email": "wh@x.vn", "role": "accountant"}).status_code == 201
+    assert not me()["custom"] and me()["capabilities"] == []
+
+    role("warehouse")
+    grant(["order_approve"])
+    assert client.delete(f"/api/master/members/{uid}", headers=auth).status_code == 204
+    assert client.post(f"/api/auth/workspaces/{ws}/members", headers=auth, json={"email": "wh@x.vn", "role": "warehouse"}).status_code == 201
+    assert not me()["custom"] and me()["capabilities"] == ["receive", "defect_handle"]

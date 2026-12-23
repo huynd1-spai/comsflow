@@ -65,7 +65,10 @@ def detail(channel: str, ref: str, ctx: Ctx = Depends(orders_read), db: Session 
         o = db.get(m.RetailOrder, oid)
         if not o or o.workspace_id != ws:
             raise HTTPException(404, "Không tìm thấy đơn.")
-        return {"channel": "retail", "ref": ref, "source": "native", "order": finance.order_dict(o)}
+        order = finance.order_dict(o)
+        if ctx.role not in m.FINANCE_ROLES:
+            order = finance.without_finance(order)
+        return {"channel": "retail", "ref": ref, "source": "native", "order": order}
     if channel in ("wholesale", "internal"):
         o = db.get(m.SalesOrder, oid)
         if not o or o.workspace_id != ws or o.order_type != channel:
