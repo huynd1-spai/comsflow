@@ -320,6 +320,9 @@ def test_exports_neutralise_formulas_and_build_real_xlsx(client, auth):
     book = load_workbook(io.BytesIO(client.get(f"{P}/export/orders", headers=auth, params={"format": "xlsx", "order_id": o["id"]}).content))
     head, first = [list(r) for r in book.active.iter_rows(values_only=True)][:2]
     assert head[6:11] == ["S", "M", "L", "XL", "Tổng"] and first[2] == "'=cmd()" and first[10] == 3
+    # the order list's supplier and status filters narrow the file the same way
+    for params, rows in (({"supplier": "=cmd()"}, True), ({"supplier": "khác"}, False), ({"status": "Nháp"}, True), ({"status": "Tạm dừng"}, False)):
+        assert (o["code"] in client.get(f"{P}/export/orders", headers=auth, params=params).text) is rows, params
     for kind in ("archived", "sales", "reconciliation", "production-report", "pending-production", "receiving"):
         ok_response = client.get(f"{P}/export/{kind}", headers=auth)
         assert ok_response.status_code == 200, kind

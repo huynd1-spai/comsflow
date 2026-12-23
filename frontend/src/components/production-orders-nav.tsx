@@ -1,8 +1,8 @@
 import { useNavigate } from 'react-router-dom'
-import { Tabs } from './ui'
+import { Segmented } from './ui'
 
 export type OrdersView = 'list' | 'share' | 'progress' | 'history' | 'deleted'
-const TABS: [OrdersView, string][] = [['list', 'Danh sách lệnh'], ['share', 'Tỷ trọng mã chờ sản xuất'], ['progress', 'Tiến độ sản xuất'], ['history', 'Lịch sử & giao nhận'], ['deleted', 'Lệnh đã xóa']]
+const TABS: [OrdersView, string][] = [['list', 'Danh sách'], ['share', 'Tỷ trọng mã chờ'], ['progress', 'Tiến độ'], ['history', 'Lịch sử & giao nhận'], ['deleted', 'Đã xóa']]
 
 /**
  * The views of "Quản lý đơn sản xuất". The first three live on /production/orders, the other two keep their own
@@ -16,5 +16,5 @@ export function OrdersViews({ current, onSelect }: { current: OrdersView; onSele
     else if (onSelect) onSelect(v)
     else navigate(`/production/orders?tab=${v}`)
   }
-  return <Tabs label="Các chế độ xem của quản lý đơn sản xuất" value={current} onChange={go} tabs={TABS} />
+  return <Segmented label="Các chế độ xem của lệnh sản xuất" value={current} onChange={go} options={TABS} />
 }

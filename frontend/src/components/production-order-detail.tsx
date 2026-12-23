@@ -9,7 +9,7 @@ import { Attachments, ImageViewer } from './production-images'
 import { ClosingSection, ScheduleSection, StandardsSection } from './production-order-quality'
 import { REVISION_LABEL, fmtDateTime, newId, type Order, type OrderStateSnapshot, type Receipt, type Revision } from './production-model'
 import { DeliveryBadge, ExportButtons, PriorityBadge, ProductThumb, Progress, today, usePermissions } from './production-parts'
-import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, toastResult } from './ui'
+import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, toastResult, Drawer } from './ui'
 
 export type OrderActionName = 'cancel' | 'reopen' | 'delete' | 'restore'
 const ACTION_TEXT: Record<OrderActionName, { title: string; body: string }> = {
@@ -64,7 +64,7 @@ export function OrderDetailModal({ id, onClose, onEdit }: { id: string; onClose:
   const archived = !!o?.deleted_at
   if (o && action) return <OrderActionModal order={o} action={action} onClose={() => setAction(null)} onDone={() => setAction(null)} />
   return (
-    <Modal open wide title={o ? `${archived ? 'Lệnh đã xóa · ' : ''}${o.code}` : 'Lệnh sản xuất'} onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
+    <Drawer open wide title={o ? `${archived ? 'Lệnh đã xóa · ' : ''}${o.code}` : 'Lệnh sản xuất'} onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {o && (
@@ -98,7 +98,7 @@ export function OrderDetailModal({ id, onClose, onEdit }: { id: string; onClose:
           <Revisions revisions={o.revisions ?? []} />
         </div>
       )}
-    </Modal>
+    </Drawer>
   )
 }
 

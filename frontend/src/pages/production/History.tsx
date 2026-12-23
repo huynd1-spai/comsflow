@@ -19,7 +19,7 @@ export default function ProductionHistory() {
   const [showCosts, setShowCosts] = useState(false)
   const [showReport, setShowReport] = useState(false)
   const openId = params.get('order')
-  const setOpen = (id: string | null) => setParams(id ? { order: id } : {}, { replace: true })
+  const setOpen = (id: string | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('order', id); else n.delete('order'); return n }, { replace: true })
   const orders = useQuery({ queryKey: ['production', 'orders'], queryFn: () => get<Order[]>('/production/orders') })
   const receipts = useQuery({ queryKey: ['production', 'receipts', from, to], queryFn: () => get<Receipt[]>('/production/receipts', { date_from: from, date_to: to }) })
   const activity = useQuery({ queryKey: ['production', 'activity', from, to], queryFn: () => get<Activity[]>('/production/activity', { date_from: from, date_to: to }) })

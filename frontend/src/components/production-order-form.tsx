@@ -4,14 +4,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ApiError, get, post, put } from '../lib/api'
-import { fmtNum, fmtVnd } from '../lib/format'
+import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
 import {
   GOODS_TYPES, PRIORITIES, SIZES, STATUSES, type ForecastTable, type Order, type Priority, type QuickLine, type Size,
 } from './production-model'
 import { dropOrderDraft, type OrderDraft } from './production-order-draft'
 import { ProductThumb, useLookups } from './production-parts'
 import { AddSkuModal } from './production-add-sku'
-import { Button, ErrorBox, Field, Modal, Notice, problemOf, toast } from './ui'
+import { Button, ErrorBox, Field, Modal, Notice, problemOf, Select, toast, toOptions } from './ui'
 
 interface Cell { lineId: number | null; variantId: number | null; qty: string; received: number; ordered: number; cost: number | null }
 interface Group { key: string; sku: string; color: string; priority: Priority; goods: string; cells: Partial<Record<Size, Cell>> }
@@ -64,6 +64,7 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
   const [addQty, setAddQty] = useState<Record<Size, string>>({ S: '', M: '', L: '', XL: '' })
   const [addPriority, setAddPriority] = useState<Priority>('THƯỜNG')
   const [errors, setErrors] = useState<string[]>([])
+  const [advanced, setAdvanced] = useState(false)
 
   const requester = requestedBy || (order ? '' : lk.data?.user_name ?? '')
   const frozen = !!order?.cancelled && !reopen
@@ -72,6 +73,24 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
   const codes = [...new Set(catalogue.map((v) => v.product_code))]
   const knownColors = [...new Set(catalogue.filter((v) => v.product_code === addCode.trim().toUpperCase()).map((v) => v.color))]
   const find = (sku: string, color: string, size: Size) => catalogue.find((v) => v.product_code === sku.toUpperCase() && v.color.toLowerCase() === color.toLowerCase() && v.size === size)
+
+  // products of the catalogue not yet in the order, for the one-step picker
+  const pickable = [...new Map(catalogue.map((v) => [groupKey(v.product_code, v.color), v])).entries()].filter(([k]) => !groups.some((g) => g.key === k))
+  const needOf = (sku: string, color: string) => SIZES.reduce((n, s) => n + (find(sku, color, s)?.forecast.need ?? 0), 0)
+  /** Adds one code · colour; a new order starts from the suggested quantities, which can be changed. */
+  function addExisting(key: string) {
+    const item = pickable.find(([k]) => k === key)?.[1]
+    if (!item) return
+    const cells: Group['cells'] = {}
+    let priority: Priority = 'THƯỜNG'
+    for (const size of SIZES) {
+      const v = find(item.product_code, item.color, size)
+      if (!v) continue
+      cells[size] = { ...blankCell(), variantId: v.id, qty: !order && v.forecast.need > 0 ? String(v.forecast.need) : '' }
+      priority = highest(priority, v.priority)
+    }
+    setGroups((gs) => [...gs, { key, sku: item.product_code, color: item.color, priority, goods: item.goods_type ?? '', cells }])
+  }
 
   const patchGroup = (key: string, p: Partial<Group>) => setGroups((gs) => gs.map((g) => (g.key === key ? { ...g, ...p } : g)))
   const setQty = (g: Group, size: Size, qty: string) => patchGroup(g.key, { cells: { ...g.cells, [size]: { ...(g.cells[size] ?? blankCell()), qty } } })
@@ -157,96 +176,137 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
 
   const dialogTitle = order ? `Chỉnh sửa ${order.code}` : 'Lập lệnh sản xuất'
   const footer = <><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh nháp'}</Button></>
+  const errorList = errors.length > 0 && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><ul className="list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>
+  const qtyClass = (filled: boolean) => `num !h-12 !px-1 text-center !text-lg font-bold ${filled ? '!border-brand-200 !bg-brand-50' : ''}`
+  const card = 'rounded-xl border border-ink-100 bg-white'
+  const heading = 'border-b border-ink-100 px-4 py-3 text-[15.5px] font-semibold sm:px-5'
   const content = (
     <>
       <form id="po-form" onSubmit={submit} className="space-y-4" noValidate>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
-          <Field error={problemOf(errors, 'ngày giờ lập lệnh')} label="Ngày giờ lập lệnh (giờ Việt Nam)"><input type="datetime-local" value={orderedAt} onChange={(e) => setOrderedAt(e.target.value)} /></Field>
-          <Field error={problemOf(errors, 'Nhập nhà xưởng')} label="Nhà xưởng" hint="Gõ tên mới sẽ tạo đối tác loại NCC khi lưu."><input list="po-suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={200} /></Field>
-          <Field label="Ngày yêu cầu giao"><input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
-          <Field error={problemOf(errors, 'người đặt lệnh')} label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
-          <Field label="Trạng thái nội bộ" hint={statusLocked ? 'Lưu nháp trước; sau đó dùng "Xác nhận sản xuất" (cần mẫu chốt cho từng dòng).' : undefined}>
-            <select value={status} disabled={statusLocked} onChange={(e) => setStatus(e.target.value)}>{STATUSES.filter((s) => !order?.confirmation || s !== 'Nháp').map((s) => <option key={s}>{s}</option>)}</select></Field>
-        </div>
-        <datalist id="po-suppliers">{lk.data?.suppliers.map((s) => <option key={s.id} value={s.name} />)}</datalist>
-        {order?.cancelled && <Notice tone="warning"><label className="flex items-center gap-2"><input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />Khôi phục phần chưa nhận trước khi sửa số lượng</label></Notice>}
-
-        <div className="overflow-x-auto rounded-lg border border-ink-100">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead><tr className="border-b border-ink-100 bg-ink-50 text-xs text-ink-500">
-              {['Ảnh', 'Mã SP', 'Màu', 'Loại hàng', ...SIZES, 'Tổng', 'Ưu tiên', ''].map((h, i) => (SIZES as readonly string[]).includes(h)
-                ? <th key={i} className={`size-${h} size-head px-1 py-2`}>{h}</th> : <th key={i} className="px-2 py-2 text-left">{h}</th>)}
-            </tr></thead>
-            <tbody className="divide-y divide-ink-100">
-              {groups.length === 0 && <tr><td colSpan={11} className="px-3 py-4 text-ink-500">Lệnh chưa có sản phẩm. Thêm mã / màu ở khung bên dưới.</td></tr>}
-              {groups.map((g) => {
-                const sample = catalogue.find((v) => v.product_code === g.sku && v.color.toLowerCase() === g.color.toLowerCase())
-                return (
-                  <tr key={g.key}>
-                    <td className="px-2 py-1"><ProductThumb url={sample?.photo_url} source={sample?.photo_source} label={`${g.sku} ${g.color}`} /></td>
-                    <td className="product-code px-2 py-1">{g.sku}</td>
-                    <td className="color-name px-2 py-1">{g.color}</td>
-                    <td className="px-2 py-1"><select disabled={frozen} aria-label={`Loại hàng ${g.sku} ${g.color}`} className="!w-28" value={g.goods} onChange={(e) => patchGroup(g.key, { goods: e.target.value })}>
-                      <option value="">Chưa chọn</option>{g.goods === '__mixed__' && <option value="__mixed__">Khác nhau theo size</option>}{GOODS_TYPES.map((t) => <option key={t}>{t}</option>)}</select></td>
-                    {SIZES.map((s) => (
-                      <td key={s} className={`size-${s} px-1 py-1 align-top text-center`}>
-                        <input disabled={frozen} inputMode="numeric" className={`size-input${(Number(g.cells[s]?.qty) || 0) > 0 ? ' has-quantity' : ''}`} aria-invalid={problemOf(errors, `${g.sku} ${g.color} ${s}:`) ? true : undefined} title={problemOf(errors, `${g.sku} ${g.color} ${s}:`)} aria-label={`${g.sku} ${g.color} ${s}`} value={g.cells[s]?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
-                        {problemOf(errors, `${g.sku} ${g.color} ${s}:`) && <div role="alert" className="mt-0.5 max-w-28 text-[11px] font-medium text-danger">{problemOf(errors, `${g.sku} ${g.color} ${s}:`)!.split(': ').slice(1).join(': ')}</div>}
-                        {!!g.cells[s]?.received && <div className="text-[11px] text-ink-500">đã nhận {fmtNum(g.cells[s]!.received)}</div>}
-                        {showCost && !!(Number(g.cells[s]?.qty) || 0) && <input disabled={frozen} inputMode="numeric" className="num mt-1 !w-16 text-right text-xs" placeholder="đơn giá" aria-label={`Đơn giá ${g.sku} ${g.color} ${s}`} value={g.cells[s]?.cost ?? ''}
-                          onChange={(e) => patchGroup(g.key, { cells: { ...g.cells, [s]: { ...g.cells[s]!, cost: e.target.value.trim() === '' ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) } } })} />}
-                      </td>
-                    ))}
-                    <td className="num px-2 py-1 text-[18px] font-extrabold">{fmtNum(SIZES.reduce((n, s) => n + (Number(g.cells[s]?.qty) || 0), 0))}</td>
-                    <td className="px-2 py-1"><select disabled={frozen} aria-label={`Ưu tiên ${g.sku} ${g.color}`} className="!w-32" value={g.priority} onChange={(e) => patchGroup(g.key, { priority: e.target.value as Priority })}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></td>
-                    <td className="px-2 py-1"><Button type="button" size="sm" variant="ghost" aria-label={`Bỏ dòng ${g.sku} ${g.color}`} disabled={frozen || SIZES.some((s) => (g.cells[s]?.received ?? 0) > 0)} onClick={() => setGroups((gs) => gs.filter((x) => x.key !== g.key))}><Trash2 className="h-4 w-4 text-rose-600" /></Button></td>
-                  </tr>
-                )
-              })}
-            </tbody>
-            <tfoot><tr className="border-t border-ink-100 font-semibold"><td className="px-2 py-2" colSpan={4}>TỔNG CỘNG</td>{SIZES.map((s) => <td key={s} className={`size-${s} size-cell num px-2 py-2 text-[16px]${total(s) > 0 ? ' has-quantity' : ''}`}>{fmtNum(total(s))}</td>)}<td className="num px-2 py-2">{fmtNum(total())}</td><td colSpan={2} /></tr></tfoot>
-          </table>
-        </div>
-        {!!order && <p className="text-xs text-ink-500">Dòng đã có biên nhận giữ nguyên mã–màu–size; không giảm số đặt dưới số đã nhận và không xóa được.</p>}
-
-        <fieldset disabled={frozen} className="rounded-lg border border-dashed border-ink-300 p-3">
-          <legend className="px-1 text-sm font-semibold">Thêm sản phẩm vào lệnh</legend>
-          <datalist id="po-codes">{codes.map((c) => <option key={c} value={c} />)}</datalist>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Mã sản phẩm (đã có hoặc mới)"><input list="po-codes" value={addCode} onChange={(e) => setAddCode(e.target.value)} placeholder="MIU66" maxLength={90} /></Field>
-            <Field label="Màu / phối màu — mỗi màu một dòng"><textarea rows={2} value={addColors} onChange={(e) => setAddColors(e.target.value)} /></Field>
-            <Field label="Ưu tiên"><select value={addPriority} onChange={(e) => setAddPriority(e.target.value as Priority)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></Field>
+        <section className={card} aria-label="Xưởng và thời hạn">
+          <h2 className={heading}>Xưởng và thời hạn</h2>
+          <div className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3">
+            <Field error={problemOf(errors, 'Nhập nhà xưởng')} label="Nhà xưởng" hint="Gõ tên mới sẽ tạo đối tác loại NCC khi lưu.">
+              <Select block search label="Nhà xưởng" placeholder="Chọn hoặc gõ tên xưởng" invalid={!!problemOf(errors, 'Nhập nhà xưởng')} value={supplier} onChange={(v) => setSupplier(v.slice(0, 200))}
+                create={(t) => `Dùng “${t}” (xưởng mới)`} options={toOptions(lk.data?.suppliers.map((x) => x.name))} />
+            </Field>
+            <Field label="Ngày yêu cầu giao"><input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
+            <Field error={problemOf(errors, 'người đặt lệnh')} label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
+            <Field error={problemOf(errors, 'ngày giờ lập lệnh')} label="Ngày giờ lập lệnh (giờ Việt Nam)"><input type="datetime-local" value={orderedAt} onChange={(e) => setOrderedAt(e.target.value)} /></Field>
+            <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
+            <Field label="Trạng thái nội bộ" hint={statusLocked ? 'Lưu nháp trước; sau đó dùng "Xác nhận sản xuất" (cần mẫu chốt cho từng dòng).' : undefined}>
+              <select value={status} disabled={statusLocked} onChange={(e) => setStatus(e.target.value)}>{STATUSES.filter((s) => !order?.confirmation || s !== 'Nháp').map((s) => <option key={s}>{s}</option>)}</select></Field>
           </div>
-          {knownColors.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{knownColors.map((c) => <Button key={c} type="button" size="sm" variant="ghost" onClick={() => setAddColors((v) => (v.split('\n').map((x) => x.trim()).includes(c) ? v : `${v.trim()}\n${c}`.trim()))}>+ {c}</Button>)}</div>}
-          <div className="mt-2 flex flex-wrap items-end gap-2">
-            {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className={`size-${s} size-input${Number(addQty[s]) > 0 ? ' has-quantity' : ''}`} value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
-            <Button type="button" variant="secondary" onClick={add}><Plus className="h-4 w-4" />Thêm các màu đã chọn</Button>
-          </div>
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-700">Mã chưa có trong danh mục?
-            <Button type="button" size="sm" variant="secondary" onClick={() => setCreatingSku(true)}><Plus className="h-4 w-4" />Thêm sản phẩm mới</Button>
-            <span className="text-ink-500">Tạo ngay tại đây, không phải chuyển trang; phần đã nhập vẫn còn.</span></p>
-          <p className="mt-1 text-xs text-ink-500">Cũng có thể gõ thẳng mã mới vào ô “Mã sản phẩm”: mã chỉ được ghi vào danh mục khi lưu lệnh thành công (mặc định “Mở bán”, chưa nhập tồn).</p>
-        </fieldset>
+          {order?.cancelled && <div className="px-4 pb-4 sm:px-5"><Notice tone="warning"><label className="flex items-center gap-2"><input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />Khôi phục phần chưa nhận trước khi sửa số lượng</label></Notice></div>}
+        </section>
 
-        <Field label="Ghi chú gửi xưởng"><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={3000} /></Field>
-        {order && <Field error={problemOf(errors, 'lý do chỉnh sửa')} label="Lý do chỉnh sửa (bắt buộc)"><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={450} /></Field>}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <label className="flex items-center gap-2 text-ink-500"><input type="checkbox" checked={showCost} onChange={(e) => setShowCost(e.target.checked)} />Nhập đơn giá (tùy chọn)</label>
-          {showCost && value > 0 && <span>Giá trị theo đơn giá đã nhập: <b className="num">{fmtVnd(value)}</b></span>}
-        </div>
-        <Notice tone="info">Lưu lệnh giữ đúng trạng thái đã chọn. Ứng dụng không gửi email hay tin nhắn cho xưởng.</Notice>
-        {errors.length > 0 && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><ul className="list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
-        <ErrorBox error={save.error} />
+        <section className={card} aria-label="Sản phẩm">
+          <h2 className={heading}>Sản phẩm</h2>
+          {groups.length === 0 && <p className="border-b border-ink-100 px-4 py-4 text-sm text-ink-500 sm:px-5">Lệnh chưa có sản phẩm. Chọn sản phẩm ở ô bên dưới, hoặc thêm mã mới.</p>}
+          <ul className="divide-y divide-ink-100">
+            {groups.map((g) => {
+              const sample = catalogue.find((v) => v.product_code === g.sku && v.color.toLowerCase() === g.color.toLowerCase())
+              return (
+                <li key={g.key} className="space-y-3 px-4 py-4 sm:px-5">
+                  <div className="flex items-center gap-3">
+                    <ProductThumb url={sample?.photo_url} source={sample?.photo_source} label={`${g.sku} ${g.color}`} />
+                    <div className="mr-auto min-w-0 flex-1"><b className="block text-[15px]">{g.sku} · {g.color}</b><span className="block max-w-64 truncate text-[13px] text-ink-500">{sample?.name ?? 'Mã mới, ghi vào danh mục khi lưu lệnh'}</span></div>
+                    <b className="shrink-0 whitespace-nowrap text-base">{fmtNum(SIZES.reduce((n, s) => n + (Number(g.cells[s]?.qty) || 0), 0))} sp</b>
+                    <Button type="button" size="sm" variant="ghost" aria-label={`Bỏ dòng ${g.sku} ${g.color}`} disabled={frozen || SIZES.some((s) => (g.cells[s]?.received ?? 0) > 0)} onClick={() => setGroups((gs) => gs.filter((x) => x.key !== g.key))}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select disabled={frozen} prefix="Loại hàng" label={`Loại hàng ${g.sku} ${g.color}`} value={g.goods} onChange={(v) => patchGroup(g.key, { goods: v })}
+                      options={[{ value: '', label: 'Chưa chọn' }, ...(g.goods === '__mixed__' ? [{ value: '__mixed__', label: 'Khác nhau theo size' }] : []), ...toOptions(GOODS_TYPES)]} />
+                    <Select disabled={frozen} prefix="Ưu tiên" label={`Ưu tiên ${g.sku} ${g.color}`} value={g.priority} onChange={(v) => patchGroup(g.key, { priority: v as Priority })} options={toOptions(PRIORITIES)} />
+                  </div>
+                  <div className="grid max-w-xl grid-cols-4 gap-2 sm:gap-2.5">
+                    {SIZES.map((s) => {
+                      const cell = g.cells[s]
+                      const problem = problemOf(errors, `${g.sku} ${g.color} ${s}:`)
+                      const suggested = order ? 0 : find(g.sku, g.color, s)?.forecast.need ?? 0
+                      return (
+                        <div key={s} className="min-w-0 text-center">
+                          <div className="mb-1 text-[13px] font-bold">{s}</div>
+                          <input disabled={frozen} inputMode="numeric" className={qtyClass((Number(cell?.qty) || 0) > 0)} placeholder="0" aria-invalid={problem ? true : undefined} title={problem} aria-label={`${g.sku} ${g.color} ${s}`} value={cell?.qty ?? ''} onChange={(e) => setQty(g, s, e.target.value)} />
+                          {problem && <div role="alert" className="mt-0.5 text-[11px] font-medium text-danger">{problem.split(': ').slice(1).join(': ')}</div>}
+                          {!!cell?.received && <div className="text-[11.5px] text-ink-500">đã nhận {fmtNum(cell.received)}</div>}
+                          {suggested > 0 && <div className="text-[11.5px] text-ink-500">gợi ý {fmtNum(suggested)}</div>}
+                          {showCost && !!(Number(cell?.qty) || 0) && <input disabled={frozen} inputMode="numeric" className="num mt-1 !px-1 text-center text-xs" placeholder="đơn giá" aria-label={`Đơn giá ${g.sku} ${g.color} ${s}`} value={cell?.cost ?? ''}
+                            onChange={(e) => patchGroup(g.key, { cells: { ...g.cells, [s]: { ...g.cells[s]!, cost: e.target.value.trim() === '' ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) } } })} />}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+          {groups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-ink-100 bg-subtle px-4 py-2.5 text-sm sm:px-5">
+              <span className="mr-auto font-semibold">Tổng cộng {fmtNum(total())} sp</span>
+              {SIZES.map((s) => <span key={s} className="text-ink-500">{s} <b className="num text-ink-900">{fmtNum(total(s))}</b></span>)}
+            </div>
+          )}
+          {!!order && <p className="border-t border-ink-100 px-4 py-2 text-xs text-ink-500 sm:px-5">Dòng đã có biên nhận giữ nguyên mã–màu–size; không giảm số đặt dưới số đã nhận và không xóa được.</p>}
+
+          <div className="space-y-3 border-t border-ink-100 p-4 sm:p-5">
+            <Select block search disabled={frozen} label="Thêm sản phẩm có sẵn" placeholder={groups.length ? 'Thêm sản phẩm khác' : 'Chọn sản phẩm để bắt đầu'} value="" onChange={addExisting}
+              options={pickable.map(([k, v]) => { const need = needOf(v.product_code, v.color); return { value: k, label: `${v.product_code} · ${v.color}`, hint: `${v.name}${need ? ` · đề xuất ${fmtNum(need)}` : ''}` } })} />
+            <Button type="button" size="sm" variant="ghost" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><Plus className="h-4 w-4" />Thêm nhiều màu hoặc mã mới</Button>
+            {advanced && (
+              <fieldset disabled={frozen} className="rounded-lg border border-dashed border-ink-200 p-3">
+                <legend className="sr-only">Thêm nhiều màu hoặc mã mới</legend>
+                <datalist id="po-codes">{codes.map((c) => <option key={c} value={c} />)}</datalist>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Mã sản phẩm (đã có hoặc mới)"><input list="po-codes" value={addCode} onChange={(e) => setAddCode(e.target.value)} placeholder="MIU66" maxLength={90} /></Field>
+                  <Field label="Màu / phối màu — mỗi màu một dòng"><textarea rows={2} value={addColors} onChange={(e) => setAddColors(e.target.value)} /></Field>
+                  <Field label="Ưu tiên"><select value={addPriority} onChange={(e) => setAddPriority(e.target.value as Priority)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></Field>
+                </div>
+                {knownColors.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{knownColors.map((c) => <Button key={c} type="button" size="sm" variant="ghost" onClick={() => setAddColors((v) => (v.split('\n').map((x) => x.trim()).includes(c) ? v : `${v.trim()}\n${c}`.trim()))}>+ {c}</Button>)}</div>}
+                <div className="mt-2 grid max-w-xl grid-cols-4 gap-2">
+                  {SIZES.map((s) => <Field key={s} label={s}><input inputMode="numeric" className={qtyClass(Number(addQty[s]) > 0)} value={addQty[s]} onChange={(e) => setAddQty({ ...addQty, [s]: e.target.value })} /></Field>)}
+                </div>
+                <Button type="button" variant="secondary" className="mt-3" onClick={add}><Plus className="h-4 w-4" />Thêm các màu đã chọn</Button>
+                <p className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ink-700">Mã chưa có trong danh mục?
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setCreatingSku(true)}><Plus className="h-4 w-4" />Thêm sản phẩm mới</Button>
+                  <span className="text-ink-500">Tạo ngay tại đây, không phải chuyển trang; phần đã nhập vẫn còn.</span></p>
+                <p className="mt-1 text-xs text-ink-500">Cũng có thể gõ thẳng mã mới vào ô “Mã sản phẩm”: mã chỉ được ghi vào danh mục khi lưu lệnh thành công (mặc định “Mở bán”, chưa nhập tồn).</p>
+              </fieldset>
+            )}
+          </div>
+        </section>
+
+        <section className={`${card} space-y-3 p-4 sm:p-5`} aria-label="Ghi chú">
+          <Field label="Ghi chú gửi xưởng"><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={3000} /></Field>
+          {order && <Field error={problemOf(errors, 'lý do chỉnh sửa')} label="Lý do chỉnh sửa (bắt buộc)"><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={450} /></Field>}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <label className="flex items-center gap-2 text-ink-500"><input type="checkbox" checked={showCost} onChange={(e) => setShowCost(e.target.checked)} />Nhập đơn giá (tùy chọn)</label>
+            {showCost && value > 0 && <span>Giá trị theo đơn giá đã nhập: <b className="num">{fmtVnd(value)}</b></span>}
+          </div>
+          <Notice tone="info">Lưu lệnh giữ đúng trạng thái đã chọn. Ứng dụng không gửi email hay tin nhắn cho xưởng.</Notice>
+          {!page && errorList}
+          <ErrorBox error={save.error} />
+        </section>
       </form>
       {creatingSku && <AddSkuModal onClose={() => setCreatingSku(false)} onSaved={skuCreated} />}
     </>
   )
+  const summary: [string, string][] = [['Xưởng', supplier.trim() || 'Chưa chọn'], ['Hẹn giao', delivery ? fmtDate(delivery) : 'Chưa hẹn'], ['Số mã màu', fmtNum(groups.length)]]
   return page ? (
-    <section className="rounded-xl border border-ink-100 bg-white shadow-sm">
-      <div className="p-5">{content}</div>
-      <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-ink-100 bg-white/95 p-3 backdrop-blur">{footer}</div>
-    </section>
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0">{content}</div>
+      <aside className={`${card} xl:sticky xl:top-0`} aria-label="Tóm tắt lệnh">
+        <h2 className={heading}>Tóm tắt lệnh</h2>
+        <div className="space-y-4 p-4 sm:p-5">
+          <dl className="space-y-2.5 text-sm">
+            {summary.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-ink-500">{k}</dt><dd className="min-w-0 break-words text-right font-semibold">{v}</dd></div>)}
+            <div className="flex justify-between gap-3 border-t border-ink-100 pt-3 text-[17px]"><dt className="text-ink-500">Tổng số lượng</dt><dd className="num font-bold">{fmtNum(total())} sp</dd></div>
+          </dl>
+          {errorList}
+          <div className="flex flex-col-reverse gap-2">{footer}</div>
+        </div>
+      </aside>
+    </div>
   ) : (
     <Modal open wide title={dialogTitle} onClose={onClose} footer={footer}>
       {content}

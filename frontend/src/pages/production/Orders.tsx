@@ -31,7 +31,7 @@ export default function ProductionOrders({ startNew = false }: { startNew?: bool
   const [resume] = useState(() => (startNew && params.get('resume') === '1' ? readOrderDraft() : null))
   const setFlash = toastResult
   const openId = params.get('order')
-  const setOpen = (id: string | null) => setParams(id ? { order: id } : {}, { replace: true })
+  const setOpen = (id: string | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('order', id); else n.delete('order'); return n }, { replace: true })
   const closeForm = () => {
     setQuick(null); dropOrderDraft()
     navigate(startNew ? '/production/orders' : location.pathname + location.search, { replace: true, state: null })
@@ -41,7 +41,7 @@ export default function ProductionOrders({ startNew = false }: { startNew?: bool
 
   return (
     <>
-      <PageHeader title={startNew ? 'Lên đơn sản xuất' : 'Quản lý đơn sản xuất'}
+      <PageHeader title={startNew ? 'Tạo lệnh sản xuất' : 'Lệnh sản xuất'}
         subtitle={startNew ? 'Lệnh mới luôn là Nháp; chỉ "Xác nhận sản xuất" (mỗi dòng có mẫu chốt) mới đưa vào sản xuất.' : 'Danh sách lệnh, tỷ trọng mã chờ sản xuất, tiến độ, lịch sử giao nhận và lệnh đã xóa.'}
         actions={perms.order && !startNew ? <Button onClick={() => navigate('/production/orders/new')}><Plus className="h-4 w-4" />Tạo lệnh sản xuất</Button> : undefined} />
       {startNew && (perms.order

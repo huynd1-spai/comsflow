@@ -15,6 +15,9 @@ const PARTS = [
 ] as const
 
 const parts = (r: Row) => ({ stock: r.stock ?? 0, finished: r.finished, incoming: r.incoming })
+// the suggestion is not goods yet: striped, so it reads apart from what exists
+const NEED = 'repeating-linear-gradient(135deg, #ea580c 0 4px, #fb8a4a 4px 7px)'
+const GRID = 'grid grid-cols-[1.5rem_minmax(0,1fr)_auto] md:grid-cols-[1.5rem_minmax(8rem,12rem)_1fr_5.5rem_5.5rem]'
 
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -31,7 +34,7 @@ export function SupplyChart({ rows, effectiveDays, top, onTop }: { rows: Row[]; 
   const [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null)
   const shown = rows.slice(0, top)
   const want = (r: Row) => Math.ceil(r.engineRate * effectiveDays)
-  const scale = Math.max(1, ...shown.map((r) => Math.max(r.stock ?? 0, 0) + r.finished + r.incoming), ...shown.map(want))
+  const scale = Math.max(1, ...shown.map((r) => Math.max(r.stock ?? 0, 0) + r.finished + r.incoming + r.need), ...shown.map(want))
   const skus = rows.flatMap((r) => r.skus)
   const needSkus = skus.filter((s) => s.forecast.need > 0).length
   const critical = skus.filter((s) => s.forecast.flag === 'critical').length
@@ -64,11 +67,12 @@ export function SupplyChart({ rows, effectiveDays, top, onTop }: { rows: Row[]; 
         </div>
         <ul className="flex flex-wrap gap-x-5 gap-y-1 px-4 pt-3 text-xs text-ink-700" aria-label="Chú thích">
           {PARTS.map((p) => <li key={p.key} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: p.color }} aria-hidden />{p.label}</li>)}
+          <li className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: NEED }} aria-hidden />Đề xuất đặt</li>
           <li className="flex items-center gap-1.5"><span className="h-4 w-0.5 bg-ink-900" aria-hidden />Cần có để đủ bán {effectiveDays} ngày</li>
         </ul>
 
         <div ref={box} className="relative px-4 pb-4 pt-2" onMouseLeave={() => setTip(null)}>
-          <div className="mb-1 grid grid-cols-[1.5rem_minmax(8rem,12rem)_1fr_5.5rem_5.5rem] items-end gap-3 text-[11px] font-medium text-ink-500">
+          <div className="mb-1 hidden grid-cols-[1.5rem_minmax(8rem,12rem)_1fr_5.5rem_5.5rem] items-end gap-3 text-[11px] font-medium text-ink-500 md:grid">
             <span /><span>Mã · màu</span><span>Hàng đang có (cái)</span><span className="text-right">Đủ bán</span><span className="text-right">Đề xuất đặt</span>
           </div>
           <ol className="space-y-1.5">
@@ -76,18 +80,19 @@ export function SupplyChart({ rows, effectiveDays, top, onTop }: { rows: Row[]; 
               const p = parts(r)
               const need = want(r)
               return (
-                <li key={r.key} tabIndex={0} className="grid grid-cols-[1.5rem_minmax(8rem,12rem)_1fr_5.5rem_5.5rem] items-center gap-3 rounded-lg px-1 py-1 outline-none hover:bg-subtle focus-visible:bg-subtle focus-visible:ring-2 focus-visible:ring-brand-500"
+                <li key={r.key} tabIndex={0} className={`${GRID} items-center gap-x-3 gap-y-1 rounded-lg px-1 py-1.5 outline-none hover:bg-subtle focus-visible:bg-subtle focus-visible:ring-2 focus-visible:ring-brand-500`}
                   onMouseMove={(e) => place(e, i)} onFocus={(e) => { const b = e.currentTarget.getBoundingClientRect(), c = box.current?.getBoundingClientRect(); if (c) setTip({ i, x: Math.min(b.left - c.left + 200, c.width - 300), y: b.bottom - c.top + 4 }) }} onBlur={() => setTip(null)}>
                   <span className={`num text-right text-sm ${i < 10 && r.qty > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}`}>{i + 1}</span>
-                  <span className="min-w-0 text-sm"><b>{r.code}</b> · <span className="break-words">{r.color}</span><span className="block text-xs text-ink-500">size {r.size} · bán {fmtNum(r.qty)} / 7 ngày</span></span>
-                  <span className="relative block h-6">
+                  <span className="min-w-0 text-sm"><b>{r.code}</b> · <span className="break-words">{r.color}</span><span className="block text-xs text-ink-500">size {r.size} · bán {fmtNum(r.qty)} / 7 ngày{r.cover != null && <span className="md:hidden"> · đủ {fmtDec(r.cover, 1)} ngày</span>}</span></span>
+                  <span className="relative col-span-2 col-start-2 row-start-2 block h-6 md:col-span-1 md:col-start-auto md:row-start-auto">
                     <span className="flex h-full gap-0.5" role="img" aria-label={`${r.code} ${r.color}: kho ERP ${fmtNum(p.stock)}, xưởng thành phẩm ${fmtNum(p.finished)}, hàng sắp về ${fmtNum(p.incoming)}, cần ${fmtNum(need)}`}>
                       {PARTS.map((s) => p[s.key] > 0 && <span key={s.key} className="h-full first:rounded-l-sm last:rounded-r-[4px]" style={{ width: `${(p[s.key] / scale) * 100}%`, background: s.color, minWidth: 2 }} />)}
+                      {r.need > 0 && <span className="h-full rounded-r-[4px]" style={{ width: `${(r.need / scale) * 100}%`, background: NEED, minWidth: 2 }} />}
                     </span>
                     {need > 0 && <span className="absolute -top-1 bottom-[-4px] w-0.5 rounded bg-ink-900" style={{ left: `calc(${Math.min(100, (need / scale) * 100)}% - 1px)` }} aria-hidden />}
                   </span>
-                  <span className={`num text-right text-sm ${r.cover != null && r.cover < 5 ? 'font-bold text-rose-700' : 'text-ink-700'}`}>{r.cover == null ? '—' : `${fmtDec(r.cover, 1)} ngày`}</span>
-                  <span className={`num text-right text-sm ${r.need > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}`}>{fmtNum(r.need)}</span>
+                  <span className={`num hidden text-right text-sm md:block ${r.cover != null && r.cover < 5 ? 'font-bold text-rose-700' : 'text-ink-700'}`}>{r.cover == null ? '—' : `${fmtDec(r.cover, 1)} ngày`}</span>
+                  <span className={`num col-start-3 row-start-1 text-right text-sm md:col-start-auto md:row-start-auto ${r.need > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}`}>{fmtNum(r.need)}</span>
                 </li>
               )
             })}

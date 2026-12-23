@@ -52,7 +52,8 @@ def _decorated(db: Session, ws: uuid.UUID) -> list[tuple[dict, Any]]:
     return list(zip(standards.decorate(db, ws, [ords.order_dict(o) for o in orders]), orders))
 
 
-def _order_lines_rows(db: Session, ws: uuid.UUID, deleted: bool, search: str, delivery: str, order_id: str) -> list[list[Any]]:
+def _order_lines_rows(db: Session, ws: uuid.UUID, deleted: bool, search: str, delivery: str, order_id: str,
+                      status: str = "", supplier: str = "") -> list[list[Any]]:
     head = ["Mã lệnh", "Ngày lệnh", "Xưởng", "Hẹn giao", "Mã SP", "Màu"]
     chosen = []
     needle = eng.searchable(search)
@@ -69,6 +70,8 @@ def _order_lines_rows(db: Session, ws: uuid.UUID, deleted: bool, search: str, de
             continue
         if delivery == "pending" and not t["pending"] or delivery == "done" and (d["cancelled"] or t["pending"]) \
                 or delivery == "cancelled" and not d["cancelled"]:
+            continue
+        if status and d["status"] != status or supplier and d["supplier"] != supplier:
             continue
         chosen.append(d)
     if order_id:  # one order: the factory document, colour x size matrix
@@ -121,7 +124,8 @@ def export_rows(db: Session, ws: uuid.UUID, kind: str, f: dict) -> list[list[Any
         total = ["TỔNG", *[""] * 12, sum(r["open"] for r in found), *[""] * 13]
         return [head, *body, total]
     if kind in ("orders", "archived"):
-        return _order_lines_rows(db, ws, kind == "archived", f.get("search") or "", f.get("delivery") or "", f.get("order_id") or "")
+        return _order_lines_rows(db, ws, kind == "archived", f.get("search") or "", f.get("delivery") or "", f.get("order_id") or "",
+                                 f.get("status") or "", f.get("supplier") or "")
     if kind == "skus":  # same header as the planner import file
         return [sales.PLANNER_COLUMNS] + [[v.product_code, v.color, v.size, v.day1, v.day2, v.stock, v.inbound, v.health,
                                            "1" if v.abnormal else "0", v.manual_rate, v.pilot_qty] for v in svc.list_variants(db, ws)]

@@ -2,7 +2,7 @@ import { toast } from '../components/ui'
 
 export const esc = (v: unknown): string => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
-const STYLE = `body{font:13px/1.45 Inter,system-ui,sans-serif;color:#1f2937;margin:22px}h1{font-size:18px;margin:0 0 4px;text-align:center}
+const STYLE = `body{font:13px/1.45 Roboto,Arial,system-ui,sans-serif;color:#1f2937;margin:22px}h1{font-size:18px;margin:0 0 4px;text-align:center}
 h2{font-size:14px;margin:16px 0 6px}p{margin:3px 0}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #6b7280;padding:4px 7px;text-align:left}
 th{background:#f3f4f6}td.n,th.n{text-align:right}.short{color:#b91c1c;font-weight:600}.over{color:#1d4ed8;font-weight:600}.muted{color:#6b7280}
 .sign{display:flex;justify-content:space-between;margin-top:44px;text-align:center}.sign>div{width:45%}@page{size:A4;margin:12mm}`

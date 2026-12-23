@@ -9,7 +9,7 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 
 /** Arrow / Home / End keys on any tab list in the app: move to the tab and select it. */
-function useTabListKeys() {
+export function useTabListKeys() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const tab = (e.target as HTMLElement).closest?.('[role="tab"]')

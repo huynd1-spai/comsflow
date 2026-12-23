@@ -80,6 +80,7 @@ import ProductionLegacy from './pages/production/Legacy'
 import ProductionArchive from './pages/production/Archive'
 import ProductionDeleted from './pages/production/Deleted'
 import ProductionProducts from './pages/production/Products'
+import ProductionSettings from './pages/production/Settings'
 import BiDashboard from './pages/bi/Dashboard'
 import BiKpi from './pages/bi/Kpi'
 import BiAlerts from './pages/bi/Alerts'
@@ -185,6 +186,7 @@ function Gate() {
       {can?.modules?.production?.read ? (
         <Route element={<ProductionShell />}>
           <Route path="production" element={<ProductionDashboard />} />
+          <Route path="production/settings" element={<ProductionSettings />} />
           <Route path="production/forecast" element={<ProductionForecast />} />
           <Route path="production/samples" element={<ProductionSamples />} />
           <Route path="production/receiving" element={<ProductionReceiving />} />

@@ -1,10 +1,10 @@
 // "So sánh nguồn hàng": for every SKU, what sells (orders and units over 7 days) next to what is in the ERP warehouse, in the workshop
 // (finished goods, and semi-finished goods at the sewing houses, from the sheet the workshop updates at 22:00) and already ordered.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, ChevronDown, ClipboardPlus, Download, Link2, List, RefreshCw, Shuffle, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { BarChart3, ChevronRight, ClipboardPlus, Download, Link2, List, RefreshCw, Shuffle, X } from 'lucide-react'
+import { Fragment, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Table, Td, toastResult } from './ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, Segmented, Select, Table, Td, toastResult, toOptions } from './ui'
 import type { ForecastItem, ForecastTable, QuickLine, WorkshopSummary } from './production-model'
 import { fmtDec, matches } from './production-model'
 import { FlagBadge, ProductThumb, usePermissions } from './production-parts'
@@ -43,22 +43,54 @@ function makeRow(key: string, skus: ForecastItem[], size: string, days: number):
   }
 }
 
-const needClass = (n: number) => (n > 0 ? 'font-bold text-brand-700' : 'text-ink-500')
+const needClass = (n: number) => (n > 0 ? 'text-[17px] font-bold text-brand-700' : 'text-ink-500')
+const SIZES = ['S', 'M', 'L', 'XL']
+
+const hasFlag = (s: ForecastItem, flag: string) => !flag
+  || (flag === 'need' ? s.forecast.need > 0 : flag === 'critical' ? s.forecast.flag === 'critical' : flag === 'ok' ? s.forecast.flag === 'ok' : ['unknown', 'invalid'].includes(s.forecast.flag))
+
+function bySort(sort: SortKey) {
+  const cmp: Record<SortKey, (a: Row, b: Row) => number> = {
+    qty: (a, b) => b.qty - a.qty || b.orders - a.orders, orders: (a, b) => b.orders - a.orders || b.qty - a.qty, need: (a, b) => b.need - a.need || b.qty - a.qty,
+    cover: (a, b) => (a.cover ?? Infinity) - (b.cover ?? Infinity) || b.qty - a.qty, stock: (a, b) => (a.stock ?? Infinity) - (b.stock ?? Infinity) || b.qty - a.qty,
+    workshop: (a, b) => b.finished + b.semi - (a.finished + a.semi) || b.qty - a.qty,
+  }
+  return (a: Row, b: Row) => cmp[sort](a, b) || a.code.localeCompare(b.code) || a.color.localeCompare(b.color)
+}
+
+/** One label for a code · colour: the most pressing state among its sizes. */
+function GroupFlag({ skus }: { skus: ForecastItem[] }) {
+  if (skus.some((s) => s.forecast.flag === 'critical')) return <Badge tone="red">Gấp</Badge>
+  if (skus.some((s) => s.forecast.need > 0)) return <Badge tone="brand">Cần đặt</Badge>
+  const odd = skus.find((s) => s.forecast.flag !== 'ok')
+  return odd ? <FlagBadge forecast={odd.forecast} /> : <Badge tone="green">Đủ hàng</Badge>
+}
+
+const coverText = (c: number | null) => c == null ? <span className="text-ink-500">—</span> : c < 5 ? <Badge tone="red" icon={false}>{fmtDec(c, 1)} ngày</Badge> : c < 12 ? <Badge tone="amber" icon={false}>{fmtDec(c, 1)} ngày</Badge> : <>{fmtDec(c, 1)} ngày</>
+
+/** The smallest size cover, shown when the code · colour as a whole looks fine but one size is about to run out. */
+function LowestSize({ row, days }: { row: Row; days: number }) {
+  if (row.cover == null || row.cover < 5) return null
+  const low = row.skus.map((s) => ({ size: s.size, cover: s.stock != null && s.sold_qty_7d > 0 ? (s.stock + s.workshop_finished) / (s.sold_qty_7d / days) : null }))
+    .filter((x): x is { size: ForecastItem['size']; cover: number } => x.cover != null && x.cover < 5).sort((a, b) => a.cover - b.cover)[0]
+  return low ? <div className="text-xs text-danger">size {low.size} còn {fmtDec(low.cover, 1)} ngày</div> : null
+}
 
 export function SupplyCompare({ table }: { table: ForecastTable }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
   const [query, setQuery] = useKept('SupplyCompare.query', '')
-  const [code, setCode] = useKept('SupplyCompare.code', '')
-  const [color, setColor] = useKept('SupplyCompare.color', '')
+  const [codesOn, setCodesOn] = useKept<string[]>('SupplyCompare.codes', [])
+  const [colorsOn, setColorsOn] = useKept<string[]>('SupplyCompare.colors', [])
   const [size, setSize] = useKept('SupplyCompare.size', '')
   const [flag, setFlag] = useKept('SupplyCompare.flag', '')
   const [sort, setSort] = useKept<SortKey>('SupplyCompare.sort', 'qty')
-  const [grouped, setGrouped] = useKept('SupplyCompare.grouped', false)
+  const [split, setSplit] = useKept('SupplyCompare.split', false) // every size opened
+  const [opened, setOpened] = useState<Set<string>>(new Set())
+  const [picked, setPicked] = useState<Set<string>>(new Set())
   const [onlySold, setOnlySold] = useKept('SupplyCompare.onlySold', false)
   const [onlyWorkshop, setOnlyWorkshop] = useKept('SupplyCompare.onlyWorkshop', false)
-  const [more, setMore] = useKept('SupplyCompare.more', false)
   const [view, setView] = useKept<'list' | 'chart'>('SupplyCompare.view', 'list')
   const [top, setTop] = useKept('SupplyCompare.top', 15)
   const [dialog, setDialog] = useState<'connect' | 'map' | null>(null)
@@ -72,32 +104,28 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
 
   const items = table.items
   const codes = useMemo(() => [...new Set(items.map((s) => s.product_code))].sort(), [items])
-  const colors = useMemo(() => [...new Set(items.filter((s) => !code || s.product_code === code).map((s) => s.color))].sort(), [items, code])
-  const rows = useMemo(() => {
-    const visible = items.filter((s) => (!query || matches(`${s.product_code} ${s.name} ${s.color} ${s.size}`, query)) && (!code || s.product_code === code) && (!color || s.color === color)
-      && (!size || s.size === size) && (!onlySold || s.sold_qty_7d > 0 || s.sold_orders_7d > 0) && (!onlyWorkshop || s.workshop_finished + s.workshop_semi > 0)
-      && (!flag || (flag === 'need' ? s.forecast.need > 0 : flag === 'critical' ? s.forecast.flag === 'critical' : flag === 'ok' ? s.forecast.flag === 'ok' : ['unknown', 'invalid'].includes(s.forecast.flag))))
-    let list: Row[]
-    if (grouped) {
-      const by = new Map<string, ForecastItem[]>()
-      for (const s of visible) { const k = `${s.product_code}|${s.color}`; by.set(k, [...(by.get(k) ?? []), s]) }
-      list = [...by.entries()].map(([k, skus]) => makeRow(k, skus, skus.map((s) => s.size).join(' '), table.sold_window.days || 7))
-    } else list = visible.map((s) => makeRow(String(s.id), [s], s.size, table.sold_window.days || 7))
-    const cmp: Record<SortKey, (a: Row, b: Row) => number> = {
-      qty: (a, b) => b.qty - a.qty || b.orders - a.orders, orders: (a, b) => b.orders - a.orders || b.qty - a.qty, need: (a, b) => b.need - a.need || b.qty - a.qty,
-      cover: (a, b) => (a.cover ?? Infinity) - (b.cover ?? Infinity) || b.qty - a.qty, stock: (a, b) => (a.stock ?? Infinity) - (b.stock ?? Infinity) || b.qty - a.qty,
-      workshop: (a, b) => b.finished + b.semi - (a.finished + a.semi) || b.qty - a.qty,
-    }
-    return list.sort((a, b) => cmp[sort](a, b) || a.code.localeCompare(b.code) || a.color.localeCompare(b.color))
-  }, [items, table.sold_window.days, query, code, color, size, flag, sort, grouped, onlySold, onlyWorkshop])
-  const activeFilters: [string, string, () => void][] = [
-    ...(code ? [['code', `Mã ${code}`, () => { setCode(''); setColor('') }] as [string, string, () => void]] : []),
-    ...(color ? [['color', `Màu ${color}`, () => setColor('')] as [string, string, () => void]] : []),
-    ...(size ? [['size', `Size ${size}`, () => setSize('')] as [string, string, () => void]] : []),
-    ...(flag ? [['flag', FLAGS.find(([k]) => k === flag)?.[1] ?? flag, () => setFlag('')] as [string, string, () => void]] : []),
-  ]
-  const sum = (f: (r: Row) => number) => rows.reduce((n, r) => n + f(r), 0)
-  const ordering = rows.flatMap((r) => r.skus).filter((s) => s.forecast.need > 0)
+  const colors = useMemo(() => [...new Set(items.filter((s) => !codesOn.length || codesOn.includes(s.product_code)).map((s) => s.color))].sort(), [items, codesOn])
+  const days = table.sold_window.days || 7
+  // every filter but the status chips, so each chip can say how many lines it would show
+  const matching = useMemo(() => items.filter((s) => (!query || matches(`${s.product_code} ${s.name} ${s.color} ${s.size}`, query)) && (!codesOn.length || codesOn.includes(s.product_code))
+    && (!colorsOn.length || colorsOn.includes(s.color)) && (!size || s.size === size) && (!onlySold || s.sold_qty_7d > 0 || s.sold_orders_7d > 0)
+    && (!onlyWorkshop || s.workshop_finished + s.workshop_semi > 0)), [items, query, codesOn, colorsOn, size, onlySold, onlyWorkshop])
+  const count = (f: string) => new Set(matching.filter((s) => hasFlag(s, f)).map((s) => `${s.product_code}|${s.color}`)).size
+  const groups = useMemo(() => {
+    const by = new Map<string, ForecastItem[]>()
+    for (const s of matching.filter((x) => hasFlag(x, flag))) { const k = `${s.product_code}|${s.color}`; by.set(k, [...(by.get(k) ?? []), s]) }
+    const list = [...by.entries()].map(([k, skus]) => makeRow(k, skus, skus.map((s) => s.size).join(' '), days))
+    return list.sort(bySort(sort))
+  }, [matching, flag, days, sort])
+  // the chart and the CSV follow what is on screen: per size when every size is opened, else per code · colour
+  const rows = useMemo(() => split ? groups.flatMap((g) => g.skus.map((s) => makeRow(String(s.id), [s], s.size, days))).sort(bySort(sort)) : groups, [groups, split, days, sort])
+  const chips = [...codesOn.map((c) => [`Mã ${c}`, () => setCodesOn(codesOn.filter((x) => x !== c))] as const), ...colorsOn.map((c) => [`Màu ${c}`, () => setColorsOn(colorsOn.filter((x) => x !== c))] as const)]
+  const sum = (f: (r: Row) => number) => groups.reduce((n, r) => n + f(r), 0)
+  const needing = (list: Row[]) => list.flatMap((r) => r.skus).filter((s) => s.forecast.need > 0)
+  const chosen = groups.filter((r) => picked.has(r.key) && r.need > 0)
+  const ordering = needing(chosen.length ? chosen : groups)
+  const orderable = groups.filter((r) => r.need > 0)
+  const toggle = (set: Set<string>, key: string) => { const next = new Set(set); if (next.has(key)) next.delete(key); else next.add(key); return next }
 
   function quickOrder() {
     const quick: QuickLine[] = ordering.map((s) => ({ variant_id: s.id, sku: s.product_code, color: s.color, size: s.size, qty: s.forecast.need, priority: s.priority, goods_type: s.goods_type }))
@@ -113,6 +141,8 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
     a.click()
     URL.revokeObjectURL(a.href)
   }
+
+  const clearAll = () => { setQuery(''); setCodesOn([]); setColorsOn([]); setSize(''); setFlag(''); setOnlySold(false); setOnlyWorkshop(false) }
 
   const w = shop.data
   const stale = w?.last_ok ? Date.now() - new Date(w.last_ok.at).getTime() > 36 * 3600 * 1000 : false
@@ -155,77 +185,124 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
       )}
       {!win.end && <Notice tone="warning">Chưa có file bán hàng nên cột bán chạy đang là 0. Nhập file xuất đơn TikTok Shop ở trang Phân tích bán hàng.</Notice>}
 
+      <div role="group" aria-label="Lọc theo tình trạng" className="scroll-thin flex gap-2 overflow-x-auto">
+        {[['', 'Tất cả'], ...FLAGS].map(([k, t]) => (
+          <button key={k} type="button" aria-pressed={flag === k} onClick={() => setFlag(k)}
+            className={`flex min-h-10 shrink-0 items-center gap-2 rounded-full border pl-4 pr-1.5 text-sm transition ${flag === k ? 'border-brand-600 bg-brand-50 font-semibold text-brand-800' : 'border-ink-200 bg-white font-medium hover:bg-subtle'}`}>
+            {t}<b className={`grid h-7 min-w-7 place-items-center rounded-full px-2 text-[12.5px] ${flag === k ? 'bg-brand-600 text-white' : 'bg-muted'}`}>{count(k)}</b>
+          </button>
+        ))}
+      </div>
+
       <Card padded={false}>
-        <div className="flex flex-wrap items-end gap-3 p-4 pb-3">
-          <Field label="Tìm mã, màu, size" className="min-w-[14rem] flex-1"><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Ví dụ MIU37 ghi tây" /></Field>
-          <Field label="Sắp xếp" className="w-full sm:w-72"><select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>{SORTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
-          <Button variant="secondary" aria-expanded={more} onClick={() => setMore(!more)}>Bộ lọc{activeFilters.length > 0 && <span className="rounded-full bg-brand-100 px-1.5 text-xs font-bold text-brand-800">{activeFilters.length}</span>}<ChevronDown className={`h-4 w-4 transition ${more ? 'rotate-180' : ''}`} /></Button>
-        </div>
-        {more && (
-          <div className="filter-grid px-4 pb-3">
-            <Field label="Mã"><select value={code} onChange={(e) => { setCode(e.target.value); setColor('') }}><option value="">Tất cả</option>{codes.map((c) => <option key={c}>{c}</option>)}</select></Field>
-            <Field label="Màu"><select value={color} onChange={(e) => setColor(e.target.value)}><option value="">Tất cả</option>{colors.map((c) => <option key={c}>{c}</option>)}</select></Field>
-            <Field label="Size"><select value={size} onChange={(e) => setSize(e.target.value)}><option value="">Tất cả</option>{['S', 'M', 'L', 'XL'].map((c) => <option key={c}>{c}</option>)}</select></Field>
-            <Field label="Tình trạng"><select value={flag} onChange={(e) => setFlag(e.target.value)}><option value="">Tất cả</option>{FLAGS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+        <div className="space-y-2.5 border-b border-ink-100 p-3 sm:p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="search" className="!w-full sm:!w-60" aria-label="Tìm mã, tên, màu, size" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm mã, tên, màu" />
+            <Select prefix="Sắp xếp" value={sort} onChange={(v) => setSort(v as SortKey)} options={SORTS.map(([value, label]) => ({ value, label }))} />
+            <Select multiple search prefix="Mã" value={codesOn} onChange={(v) => { setCodesOn(v); setColorsOn([]) }} options={codes.map((c) => ({ value: c, label: c, hint: items.find((s) => s.product_code === c)?.name }))} />
+            <Select multiple search prefix="Màu" value={colorsOn} onChange={setColorsOn} options={toOptions(colors)} />
+            <Select prefix="Size" value={size} onChange={setSize} options={toOptions(SIZES, 'Tất cả')} />
+            <span className="ml-auto" />
+            <Segmented label="Cách xem" value={view} onChange={setView} options={[['list', <><List className="h-4 w-4" aria-hidden />Bảng</>], ['chart', <><BarChart3 className="h-4 w-4" aria-hidden />Biểu đồ</>]]} />
           </div>
-        )}
-        {!more && activeFilters.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 px-4 pb-3" aria-label="Bộ lọc đang bật">
-            {activeFilters.map(([k, text, clear]) => <span key={k} className="chip">{text}<button type="button" aria-label={`Bỏ lọc ${text}`} onClick={clear} className="grid h-5 w-5 place-items-center rounded-full hover:bg-brand-100"><X className="h-3 w-3" /></button></span>)}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-100 px-4 pb-3 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={onlySold} onChange={(e) => setOnlySold(e.target.checked)} />Chỉ SKU có bán</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={onlyWorkshop} onChange={(e) => setOnlyWorkshop(e.target.checked)} />Chỉ SKU xưởng đang giữ hàng</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />Gộp các size theo mã · màu</label>
-          <span className="ml-auto flex flex-wrap gap-2">
-            <span className="inline-flex overflow-hidden rounded-lg border border-ink-200" role="group" aria-label="Cách xem">
-              <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')} className="flex items-center gap-1.5 px-3 py-1.5 text-sm aria-pressed:bg-brand-50 aria-pressed:font-semibold aria-pressed:text-brand-700"><List className="h-4 w-4" />Danh sách</button>
-              <button type="button" aria-pressed={view === 'chart'} onClick={() => setView('chart')} className="flex items-center gap-1.5 border-l border-ink-200 px-3 py-1.5 text-sm aria-pressed:bg-brand-50 aria-pressed:font-semibold aria-pressed:text-brand-700"><BarChart3 className="h-4 w-4" />Biểu đồ</button>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={onlySold} onChange={(e) => setOnlySold(e.target.checked)} />Chỉ SKU có bán</label>
+            <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={onlyWorkshop} onChange={(e) => setOnlyWorkshop(e.target.checked)} />Chỉ SKU xưởng đang giữ hàng</label>
+            <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={split} onChange={(e) => { setSplit(e.target.checked); setOpened(new Set()) }} />Mở hết size</label>
+            <span className="ml-auto flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" disabled={!rows.length} onClick={exportCsv}><Download className="h-4 w-4" />Xuất CSV</Button>
+              {perms.order && !chosen.length && <Button size="sm" disabled={!ordering.length} onClick={quickOrder}><ClipboardPlus className="h-4 w-4" />Lên lệnh nhanh ({ordering.length})</Button>}
             </span>
-            <Button size="sm" variant="secondary" disabled={!rows.length} onClick={exportCsv}><Download className="h-4 w-4" />Xuất CSV</Button>
-            {perms.order && <Button size="sm" disabled={!ordering.length} onClick={quickOrder}><ClipboardPlus className="h-4 w-4" />Lên lệnh nhanh ({ordering.length})</Button>}
-          </span>
+          </div>
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2" aria-label="Bộ lọc đang bật">
+              {chips.map(([text, clear]) => <span key={text} className="chip">{text}<button type="button" aria-label={`Bỏ lọc ${text}`} onClick={clear} className="grid h-6 w-6 place-items-center rounded-full hover:bg-brand-100"><X className="h-3 w-3" /></button></span>)}
+            </div>
+          )}
         </div>
-        {rows.length === 0 ? <div className="p-4"><Empty>Không có SKU phù hợp bộ lọc.</Empty></div> : view === 'chart' ? (
+        {groups.length === 0 ? <div className="p-4 text-center"><Empty>Không có SKU phù hợp bộ lọc.</Empty><Button size="sm" variant="ghost" onClick={clearAll}>Xóa bộ lọc</Button></div> : view === 'chart' ? (
           <SupplyChart rows={rows} effectiveDays={table.policy.target_days + table.policy.safe_days + (table.policy.include_lead ? table.policy.lead_days : 0)} top={top} onTop={setTop} />
         ) : (
-          <Table paginate pageParam="cmp" unit="dòng" resetKey={`${query}|${code}|${color}|${size}|${flag}|${sort}|${grouped}|${onlySold}|${onlyWorkshop}`}
-            freezeFirst head={[{ label: grouped ? 'Hạng · mã · màu (size)' : 'Hạng · mã · màu · size' },
-              { label: 'Số đơn bán 7 ngày', right: true }, { label: 'SL bán 7 ngày', right: true }, { label: 'TB bán / ngày', right: true },
-              { label: 'Tồn kho ERP', right: true }, { label: 'Xưởng: thành phẩm', right: true }, { label: 'Xưởng: đang may', right: true }, { label: 'Hàng chờ theo lệnh', right: true },
-              { label: 'Tổng nguồn hàng', right: true }, { label: 'Đủ bán (ngày)', right: true }, { label: 'Đề xuất đặt', right: true }, { label: 'Tình trạng' }]}>
-            {rows.map((r, i) => (
-              <tr key={r.key}>
-                <Td className="min-w-64">
-                  <div className="flex items-center gap-3">
-                    <span className={`num w-6 shrink-0 text-right text-sm ${i < 10 && r.qty > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}`}>{i + 1}</span>
-                    <ProductThumb url={r.thumb.photo_url} source={r.thumb.photo_source} label={`${r.code} ${r.color}`} />
-                    <div className="min-w-0"><b>{r.code}</b> · {r.color}<div className="text-xs text-ink-500">size {r.size}</div></div>
-                  </div>
-                </Td>
-                <Td right><b>{fmtNum(r.orders)}</b></Td>
-                <Td right><b>{fmtNum(r.qty)}</b></Td>
-                <Td right>{fmtDec(r.perDay, 1)}</Td>
-                <Td right>{r.stock == null ? <span className="text-xs text-amber-800">chưa nhập</span> : fmtNum(r.stock)}</Td>
-                <Td right>{r.finished ? <b>{fmtNum(r.finished)}</b> : <span className="text-ink-500">0</span>}</Td>
-                <Td right>{r.semi ? <b>{fmtNum(r.semi)}</b> : <span className="text-ink-500">0</span>}</Td>
-                <Td right><span title={r.skus.flatMap((s) => s.pending_sources.filter((p) => p.counted).map((p) => `${p.code}: ${p.qty}${p.eta ? ` · ${fmtDate(p.eta)}` : ''}`)).join('\n')}>{r.pending ? <b>{fmtNum(r.pending)}</b> : <span className="text-ink-500">0</span>}</span></Td>
-                <Td right><b>{fmtNum(r.supply)}</b></Td>
-                <Td right>{r.cover == null ? '—' : <span className={r.cover < 5 ? 'font-bold text-rose-700' : ''}>{fmtDec(r.cover, 1)}</span>}</Td>
-                <Td right><span className={needClass(r.need)}>{fmtNum(r.need)}</span></Td>
-                <Td className="min-w-28">{grouped ? (r.need > 0 ? <Badge tone="amber" icon={false}>{r.skus.filter((s) => s.forecast.need > 0).length} size cần đặt</Badge> : <Badge tone="green" icon={false}>Không cần đặt</Badge>) : <FlagBadge forecast={r.skus[0].forecast} />}</Td>
-              </tr>
-            ))}
+          <Table stack paginate pageParam="cmp" unit="mã màu" resetKey={`${query}|${codesOn}|${colorsOn}|${size}|${flag}|${sort}|${onlySold}|${onlyWorkshop}`}
+            head={[{ label: <input type="checkbox" aria-label="Chọn tất cả mã cần đặt" checked={orderable.length > 0 && orderable.every((r) => picked.has(r.key))} disabled={!orderable.length || !perms.order} onChange={(e) => setPicked(new Set(e.target.checked ? orderable.map((r) => r.key) : []))} />, className: 'w-16' },
+              { label: 'Sản phẩm' }, { label: 'Bán 7 ngày', right: true }, { label: 'Tồn kho', right: true }, { label: 'Ở xưởng', right: true }, { label: 'Tổng nguồn', right: true },
+              { label: 'Đủ bán', right: true }, { label: 'Đề xuất theo size' }, { label: 'Tổng đặt', right: true }]}
+            className="[&_td]:px-2 [&_th]:px-2">
+            {groups.map((r, i) => {
+              const open = split || opened.has(r.key)
+              return (
+                <Fragment key={r.key}>
+                  <tr className={picked.has(r.key) ? 'is-picked' : ''}>
+                    <Td className="cell-corner">
+                      <span className="flex items-center gap-1.5">
+                        {perms.order && <input type="checkbox" aria-label={`Chọn ${r.code} ${r.color}`} disabled={!r.need} checked={picked.has(r.key) && r.need > 0} onChange={() => setPicked(toggle(picked, r.key))} />}
+                        <button type="button" aria-expanded={open} aria-label={`Xem theo size ${r.code} ${r.color}`} disabled={split} onClick={() => setOpened(toggle(opened, r.key))}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-500 hover:bg-muted max-md:h-10 max-md:w-10"><ChevronRight className={`h-4 w-4 transition ${open ? 'rotate-90' : ''}`} /></button>
+                      </span>
+                    </Td>
+                    <Td className="cell-full min-w-44">
+                      <div className="flex items-center gap-2.5 max-md:pr-24">
+                        <span className={`w-5 shrink-0 text-right text-sm ${i < 10 && r.qty > 0 ? 'font-bold text-brand-700' : 'text-ink-500'}`} title="Hạng theo cách sắp xếp">{i + 1}</span>
+                        <ProductThumb url={r.thumb.photo_url} source={r.thumb.photo_source} label={`${r.code} ${r.color}`} />
+                        <div className="min-w-0"><b className="block">{r.code} · {r.color}</b><span className="block max-w-36 truncate text-[13px] text-ink-500">{r.thumb.name}</span></div>
+                      </div>
+                    </Td>
+                    <Td right label="Bán 7 ngày"><b className="text-[15px]">{fmtNum(r.qty)}</b><div className="whitespace-nowrap text-xs text-ink-500">{fmtNum(r.orders)} đơn · {fmtDec(r.perDay, 1)}/ngày</div></Td>
+                    <Td right label="Tồn kho ERP">{r.stock == null ? <span className="text-xs text-warning">chưa nhập</span> : <b className="text-[15px]">{fmtNum(r.stock)}</b>}</Td>
+                    <Td right label="Ở xưởng"><b className="text-[15px]">{fmtNum(r.finished + r.semi)}</b><div className="whitespace-nowrap text-xs text-ink-500">{fmtNum(r.finished)} xong · {fmtNum(r.semi)} may</div></Td>
+                    <Td right label="Tổng nguồn"><b className="text-[15px]">{fmtNum(r.supply)}</b>
+                      <div className="whitespace-nowrap text-xs text-ink-500" title={r.skus.flatMap((s) => s.pending_sources.filter((p) => p.counted).map((p) => `${p.code}: ${p.qty}${p.eta ? ` · ${fmtDate(p.eta)}` : ''}`)).join('\n')}>chờ lệnh {fmtNum(r.pending)}</div></Td>
+                    <Td right label="Đủ bán" className="whitespace-nowrap">{coverText(r.cover)}<LowestSize row={r} days={days} /></Td>
+                    <Td label="Đề xuất theo size" className="cell-full">
+                      <span className="flex gap-0.5">
+                        {SIZES.map((z) => {
+                          const sku = r.skus.find((s) => s.size === z)
+                          const need = sku?.forecast.need ?? 0
+                          return <span key={z} className={`min-w-8 rounded-[7px] px-0.5 pb-0.5 pt-px text-center leading-tight ${need > 0 ? 'bg-brand-100 text-brand-800' : 'bg-muted text-ink-500'}`}><small className="block text-[10.5px] font-semibold">{z}</small><b className="text-[13.5px]">{sku ? fmtNum(need) : '–'}</b></span>
+                        })}
+                      </span>
+                    </Td>
+                    <Td right label="Tổng đặt"><span className={needClass(r.need)}>{fmtNum(r.need)}</span><div className="mt-0.5 whitespace-nowrap"><GroupFlag skus={r.skus} /></div></Td>
+                  </tr>
+                  {open && r.skus.map((s) => {
+                    const one = makeRow(String(s.id), [s], s.size, days)
+                    return (
+                      <tr key={s.id} className="bg-subtle text-[13.5px]">
+                        <Td className="cell-desktop">{''}</Td>
+                        <Td className="cell-full"><b className="md:pl-[4.4rem]">Size {s.size}</b></Td>
+                        <Td right label="Bán 7 ngày">{fmtNum(one.qty)}<span className="text-xs text-ink-500"> · {fmtNum(one.orders)} đơn</span></Td>
+                        <Td right label="Tồn kho ERP">{one.stock == null ? '—' : fmtNum(one.stock)}</Td>
+                        <Td right label="Ở xưởng">{fmtNum(one.finished + one.semi)}</Td>
+                        <Td right label="Tổng nguồn">{fmtNum(one.supply)}</Td>
+                        <Td right label="Đủ bán">{one.cover == null ? '—' : `${fmtDec(one.cover, 1)} ngày`}</Td>
+                        <Td className="cell-desktop">{''}</Td>
+                        <Td right label="Đề xuất"><b>{fmtNum(one.need)}</b><div className="mt-0.5 whitespace-nowrap"><FlagBadge forecast={s.forecast} /></div></Td>
+                      </tr>
+                    )
+                  })}
+                </Fragment>
+              )
+            })}
             <tr className="bg-subtle font-semibold">
-              <Td>Tổng {fmtNum(rows.length)} dòng</Td>
-              <Td right>{fmtNum(sum((r) => r.orders))}</Td><Td right>{fmtNum(sum((r) => r.qty))}</Td><Td right>{fmtDec(sum((r) => r.perDay), 1)}</Td>
-              <Td right>{fmtNum(sum((r) => r.stock ?? 0))}</Td><Td right>{fmtNum(sum((r) => r.finished))}</Td><Td right>{fmtNum(sum((r) => r.semi))}</Td><Td right>{fmtNum(sum((r) => r.pending))}</Td>
-              <Td right>{fmtNum(sum((r) => r.supply))}</Td><Td right>{''}</Td><Td right>{fmtNum(sum((r) => r.need))}</Td><Td>{''}</Td>
+              <Td className="cell-desktop">{''}</Td>
+              <Td className="cell-full">Tổng {fmtNum(groups.length)} mã màu</Td>
+              <Td right label="Bán 7 ngày">{fmtNum(sum((r) => r.qty))}<div className="whitespace-nowrap text-xs font-normal text-ink-500">{fmtNum(sum((r) => r.orders))} đơn · {fmtDec(sum((r) => r.perDay), 1)}/ngày</div></Td>
+              <Td right label="Tồn kho ERP">{fmtNum(sum((r) => r.stock ?? 0))}</Td>
+              <Td right label="Ở xưởng">{fmtNum(sum((r) => r.finished + r.semi))}</Td>
+              <Td right label="Tổng nguồn">{fmtNum(sum((r) => r.supply))}<div className="whitespace-nowrap text-xs font-normal text-ink-500">chờ lệnh {fmtNum(sum((r) => r.pending))}</div></Td>
+              <Td className="cell-desktop">{''}</Td><Td className="cell-desktop">{''}</Td>
+              <Td right label="Tổng đặt">{fmtNum(sum((r) => r.need))}</Td>
             </tr>
           </Table>
         )}
       </Card>
+      {perms.order && chosen.length > 0 && (
+        <div className="sticky bottom-0 z-20 flex flex-wrap items-center gap-3 rounded-xl bg-ink-900 py-2.5 pl-4 pr-3 text-sm text-white shadow-[var(--shadow-pop)]">
+          <span className="mr-auto">Đã chọn <b>{fmtNum(chosen.length)}</b> mã màu, đề xuất <b>{fmtNum(chosen.reduce((n, r) => n + r.need, 0))}</b> sản phẩm</span>
+          <button type="button" onClick={() => setPicked(new Set())} className="min-h-9 rounded-lg border border-white/30 px-3 font-semibold hover:bg-white/10">Bỏ chọn</button>
+          <Button size="sm" onClick={quickOrder}><ClipboardPlus className="h-4 w-4" />Tạo lệnh</Button>
+        </div>
+      )}
       <Notice tone="info">
         Số bán: {win.start && win.end ? `${fmtDate(win.start)} – ${fmtDate(win.end)} (${win.days} ngày trọn vẹn của file TikTok Shop đã nhập)` : '—'}; "đơn" là số dòng đơn của SKU, "SL" là số cái.
         Cách tính đề xuất: cần = TB bán/ngày × số ngày phủ − (tồn kho ERP + thành phẩm trong xưởng) − hàng chờ, trong đó hàng chờ lấy số <b>lớn hơn</b> giữa hàng chờ theo lệnh và bán thành phẩm đang may, vì hàng đang may thường chính là lệnh đã đặt (không cộng hai lần). SKU chưa nhập tồn kho ERP vẫn báo "thiếu dữ liệu".

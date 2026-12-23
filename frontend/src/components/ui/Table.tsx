@@ -30,7 +30,7 @@ export function Pagination({ page, pageSize, total, onPage, onPageSize, unit = '
   )
 }
 
-export interface Column { label: string; right?: boolean; className?: string }
+export interface Column { label: ReactNode; right?: boolean; className?: string }
 
 const isSummaryRow = (row: ReactNode) => isValidElement(row) && /(^|\s)bg-(ink-50|subtle)(\s|$)/.test(String((row.props as { className?: string }).className ?? ''))
 
@@ -66,8 +66,8 @@ function usePageParam(name: string, enabled: boolean): [number, (p: number) => v
  * `paginate` splits the rows into pages (a trailing total row stays on every page). Give each paginated table on a
  * page its own `pageParam`. Do not paginate tables whose rows hold unsaved inputs.
  */
-export function Table({ head, children, className, paginate, pageParam = 'page', unit, resetKey = '', freezeFirst }:
-  { head: Column[]; children: ReactNode; className?: string; paginate?: boolean; pageParam?: string; unit?: string; resetKey?: string; freezeFirst?: boolean }) {
+export function Table({ head, children, className, paginate, pageParam = 'page', unit, resetKey = '', stack }:
+  { head: Column[]; children: ReactNode; className?: string; paginate?: boolean; pageParam?: string; unit?: string; resetKey?: string; stack?: boolean }) {
   const [pageSize, setPageSize] = usePageSize()
   const [wanted, setPage] = usePageParam(pageParam, !!paginate)
   const rows = paginate ? Children.toArray(children) : []
@@ -95,10 +95,10 @@ export function Table({ head, children, className, paginate, pageParam = 'page',
   return (
     <div className="rounded-[inherit]">
       <div className={clsx('scroll-thin overflow-x-auto rounded-[inherit]', className)}>
-        <table className={clsx('w-full text-sm', freezeFirst && 'freeze-first')}>
+        <table className={clsx('w-full text-sm', stack && 'stack')}>
           <thead>
             <tr className="border-b border-ink-100 bg-subtle text-[13px] text-ink-500">
-              {head.map((h, i) => <th key={h.label || i} scope="col" className={clsx('h-11 whitespace-nowrap px-3 py-2 font-semibold first:pl-5 last:pr-5', h.right ? 'text-right' : 'text-left', h.className)}>{h.label}</th>)}
+              {head.map((h, i) => <th key={i} scope="col" className={clsx('h-11 whitespace-nowrap px-3 py-2 font-semibold first:pl-5 last:pr-5', h.right ? 'text-right' : 'text-left', h.className)}>{h.label}</th>)}
             </tr>
           </thead>
           <tbody className="divide-y divide-ink-100 [&>tr:not([class*='bg-']):hover]:bg-subtle">
@@ -111,5 +111,6 @@ export function Table({ head, children, className, paginate, pageParam = 'page',
   )
 }
 
-export const Td = ({ children, right, className }: { children?: ReactNode; right?: boolean; className?: string }) =>
-  <td className={clsx('h-13 px-3 py-2.5 first:pl-5 last:pr-5', right && 'num text-right', className)}>{children}</td>
+/** ``label``: the column name, shown above the value when a `.stack` table turns into cards on a phone. */
+export const Td = ({ children, right, className, label }: { children?: ReactNode; right?: boolean; className?: string; label?: string }) =>
+  <td data-label={label} className={clsx('h-13 px-3 py-2.5 first:pl-5 last:pr-5', right && 'num text-right', className)}>{children}</td>

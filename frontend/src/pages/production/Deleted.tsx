@@ -19,7 +19,7 @@ export default function ProductionDeleted() {
         <ReadOnlyNotice need="archive" />
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.isLoading && <Spinner />}
-        {q.data && <OrderList orders={q.data} mode="deleted" openId={params.get('order')} onOpen={(id) => setParams(id ? { order: id } : {}, { replace: true })} />}
+        {q.data && <OrderList orders={q.data} mode="deleted" openId={params.get('order')} onOpen={(id) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('order', id); else n.delete('order'); return n }, { replace: true })} />}
       </div>
     </>
   )

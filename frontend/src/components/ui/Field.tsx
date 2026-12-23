@@ -35,7 +35,7 @@ export function Field({ label, hint, error, required, children, className }:
   // A message from the screen's own rules also marks the control; the first one of the form gets the focus.
   useEffect(() => {
     if (!error) return
-    const control = box.current?.querySelector<Control>('input, select, textarea')
+    const control = box.current?.querySelector<Control>('input, select, textarea, button[aria-haspopup="listbox"]')
     if (!control) return
     control.setAttribute('aria-invalid', 'true')
     control.setAttribute('aria-describedby', id)
