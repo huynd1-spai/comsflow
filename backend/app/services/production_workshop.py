@@ -177,6 +177,8 @@ def sync(db: Session, ws: uuid.UUID, ctx: Ctx | None, trigger: str = "manual") -
     """Read the sheet once and keep the result. A failed read is kept as a failed sync and changes nothing else."""
     base.lock(db, f"prd-workshop:{ws}")
     cfg = config(db, ws)
+    if not cfg["sheet_id"]:
+        base.bad("Chưa kết nối file tồn của xưởng.")
     source = f"{cfg['sheet_id']}#gid={cfg['gid']}"
     who = base.user_name(ctx) if ctx else "Tự động 22:10"
     sync_row = WorkshopStockSync(workspace_id=ws, source=source, status="failed", trigger=trigger, user_name=who)
