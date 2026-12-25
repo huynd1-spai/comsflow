@@ -4,6 +4,8 @@ import { useId, useState, type FormEvent } from 'react'
 import { Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td, toastResult, Copyable, ActionMenu, problemOf } from '../../components/ui'
 import { CHANNEL_NAME, CHANNEL_OPTIONS, CODE_HINT, CODE_RE, normCode, type MasterStatus, type ShopChannel, type ShopDto } from '../../components/master-model'
 import { ConfirmDialog, ReadOnlyNotice, StatusBadge, StatusSelect, useMasterWrite } from '../../components/master-ui'
+import { TikTokShopsCard } from '../../components/tiktok-shops'
+import { useAuth } from '../../context/AuthContext'
 import { del, get, post, put } from '../../lib/api'
 import { useKept } from '../../lib/kept'
 
@@ -57,6 +59,7 @@ function ShopFormModal({ shop, onClose, onSaved }: { shop: ShopDto | null; onClo
 
 export default function Shops() {
   const canWrite = useMasterWrite()
+  const canFinance = !!useAuth().workspace?.can.finance
   const qc = useQueryClient()
   const [channel, setChannel] = useKept('Shops.channel', '')
   const [form, setForm] = useState<{ shop: ShopDto | null } | null>(null)
@@ -83,6 +86,7 @@ export default function Shops() {
       />
       <div className="space-y-6">
         {!canWrite && <ReadOnlyNotice />}
+        {canFinance && <TikTokShopsCard />}
         <Card
           title={`Danh sách shop${list.data ? ` (${rows.length})` : ''}`} padded={false}
           actions={(

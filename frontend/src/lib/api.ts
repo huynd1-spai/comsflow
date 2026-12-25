@@ -39,7 +39,7 @@ function messageOf(detail: unknown, status: number): string {
 type Query = Record<string, string | number | boolean | null | undefined>
 
 export async function api<T = unknown>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   opts: { body?: unknown; query?: Query; form?: FormData } = {},
 ): Promise<T> {
@@ -74,5 +74,6 @@ export async function api<T = unknown>(
 export const get = <T,>(path: string, query?: Query) => api<T>('GET', path, { query })
 export const post = <T,>(path: string, body?: unknown, query?: Query) => api<T>('POST', path, { body, query })
 export const put = <T,>(path: string, body?: unknown) => api<T>('PUT', path, { body })
+export const patch = <T,>(path: string, body?: unknown) => api<T>('PATCH', path, { body })
 export const del = <T,>(path: string, query?: Query) => api<T>('DELETE', path, { query })
 export const upload = <T,>(path: string, form: FormData) => api<T>('POST', path, { form })

@@ -6,6 +6,8 @@ import { useNavigate } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { KIND_LABEL, SIZES, fmtDateTime, fmtDec, matches, type SalesReport, type SalesVariant } from '../../components/production-model'
 import { ExportButtons, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
+import { TikTokModal } from '../../components/production-tiktok'
+import { TikTokSyncModal } from '../../components/production-tiktok-sync'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post, upload } from '../../lib/api'
@@ -28,6 +30,8 @@ export default function ProductionAnalysis() {
   const [bucket, setBucket] = useKept('ProductionAnalysis.bucket', 'combo')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
+  const [tiktok, setTiktok] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const [transfer, setTransfer] = useState<SalesVariant[] | null>(null)
   const [flash, setFlash] = useState('')
 
@@ -63,11 +67,15 @@ export default function ProductionAnalysis() {
   return (
     <>
       <PageHeader title="Phân tích bán hàng" subtitle="Sản phẩm lẻ từ file xuất đơn hàng TikTok Shop · combo và dòng chưa rõ được tách riêng để đối soát."
-        actions={perms.plan ? <Button onClick={() => setImporting(true)}><Upload className="h-4 w-4" />Nhập đơn hàng Excel / CSV</Button> : undefined} />
+        actions={perms.plan ? <>
+          {d?.tiktok_ready && <Button variant="secondary" onClick={() => setTiktok(true)}>Xem TikTok Shop</Button>}
+          {d?.tiktok_ready && <Button variant="secondary" onClick={() => setSyncing(true)}>Đồng bộ đơn TikTok</Button>}
+          <Button onClick={() => setImporting(true)}><Upload className="h-4 w-4" />Nhập đơn hàng Excel / CSV</Button>
+        </> : undefined} />
       <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
-        {flash && <Notice tone="success">{flash} <button type="button" className="font-semibold underline" onClick={() => navigate('/production')}>Mở Dự kiến sản xuất</button></Notice>}
-        <Notice tone="info">{d?.source_note ?? 'Số bán lấy từ file đã nhập (chưa có kết nối API).'}</Notice>
+        {flash && <Notice tone="success">{flash} <button type="button" className="font-semibold underline" onClick={() => navigate('/production/forecast')}>Mở Đề xuất gối hàng</button></Notice>}
+        <Notice tone="info">{d?.source_note ?? 'Số bán lấy từ file đã nhập hoặc đơn đồng bộ từ TikTok.'}</Notice>
         {d?.last_full_day && <p className="text-sm text-ink-500">Tốc độ chuẩn tính đến ngày đủ dữ liệu gần nhất <b>{fmtDate(d.last_full_day)}</b>{d.last_date !== d.last_full_day && ` (ngày ${fmtDate(d.last_date)} chưa trọn nên bị bỏ)`}. Bộ lọc kỳ ({fmtDate(from)} – {fmtDate(to)}) chỉ đổi số lượng kỳ xem. {d.coverage_warning}</p>}
         <Card>
           <div className="flex flex-wrap items-end gap-3">
@@ -134,12 +142,14 @@ export default function ProductionAnalysis() {
         {d && d.imports.length > 0 && (
           <Card title="File đã nhập" padded={false}>
             <Table paginate unit="file" pageParam="p136" head={[{ label: 'File' }, { label: 'Kỳ' }, { label: 'Thời điểm xuất' }, { label: 'Chế độ' }, { label: 'Dòng ghi / bỏ trùng', right: true }, { label: 'Người nhập' }]}>
-              {d.imports.map((i) => <Fragment key={i.id}><tr><Td className="max-w-60 truncate">{i.filename}</Td><Td>{fmtDate(i.period_start)} – {fmtDate(i.period_end)}</Td><Td>{fmtDateTime(i.exported_at)}</Td><Td>{i.mode === 'replace' ? 'Thay thế kỳ' : 'Bổ sung'}</Td><Td right>{i.rows} / {i.skipped}</Td><Td>{i.by}</Td></tr></Fragment>)}
+              {d.imports.map((i) => <Fragment key={i.id}><tr><Td className="max-w-60 truncate">{i.filename}</Td><Td>{fmtDate(i.period_start)} – {fmtDate(i.period_end)}</Td><Td>{fmtDateTime(i.exported_at)}</Td><Td>{i.mode === 'replace' ? 'Thay thế kỳ' : i.mode === 'tiktok' ? 'Đồng bộ TikTok' : 'Bổ sung'}</Td><Td right>{i.rows} / {i.skipped}</Td><Td>{i.by}</Td></tr></Fragment>)}
             </Table>
           </Card>
         )}
       </div>
 
+      {tiktok && <TikTokModal onClose={() => setTiktok(false)} />}
+      {syncing && <TikTokSyncModal mode={mode} onClose={() => setSyncing(false)} onForecast={() => navigate('/production/forecast')} />}
       {importing && <ImportModal onClose={() => setImporting(false)} onDone={(m) => { setImporting(false); setFlash(m) }} />}
       <Modal open={!!transfer} title="Chuyển số bán sang dự báo" onClose={() => setTransfer(null)}
         footer={<><Button variant="secondary" onClick={() => setTransfer(null)}>Đóng</Button><Button loading={sync.isPending} onClick={() => transfer && sync.mutate(transfer)}>Chuyển {transfer?.length ?? 0} SKU</Button></>}>

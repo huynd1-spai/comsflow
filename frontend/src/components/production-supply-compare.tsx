@@ -9,6 +9,7 @@ import type { ForecastItem, ForecastTable, QuickLine, WorkshopSummary } from './
 import { fmtDec, matches } from './production-model'
 import { FlagBadge, ProductThumb, usePermissions } from './production-parts'
 import { SupplyChart } from './production-supply-chart'
+import { MissingDataModal, MissingHint, notComputed } from './production-missing'
 import { get, post, put } from '../lib/api'
 import { fmtDate, fmtNum } from '../lib/format'
 import { useKept } from '../lib/kept'
@@ -58,10 +59,28 @@ function bySort(sort: SortKey) {
   return (a: Row, b: Row) => cmp[sort](a, b) || a.code.localeCompare(b.code) || a.color.localeCompare(b.color)
 }
 
+/** What a person has to change before these SKUs can be calculated. */
+export function whyNotComputed(skus: ForecastItem[]) {
+  const idle = skus.filter(notComputed)
+  const trial = idle.filter((s) => s.health === 'Mở bán').length
+  const noStock = idle.filter((s) => s.stock == null).length
+  const other = [...new Set(idle.filter((s) => s.health !== 'Mở bán' && s.stock != null).map((s) => s.forecast.basis))]
+  return {
+    count: idle.length,
+    reasons: [
+      trial > 0 && `${fmtNum(trial)} SKU đang ở vòng đời "Mở bán" (hệ thống chỉ tự tính khi là "Tăng trưởng")`,
+      noStock > 0 && `${fmtNum(noStock)} SKU chưa nhập tồn kho ERP`,
+      ...other,
+    ].filter((x): x is string => !!x),
+  }
+}
+
 /** One label for a code · colour: the most pressing state among its sizes. */
-function GroupFlag({ skus }: { skus: ForecastItem[] }) {
+function GroupFlag({ skus, onFix }: { skus: ForecastItem[]; onFix: (ids: number[]) => void }) {
   if (skus.some((s) => s.forecast.flag === 'critical')) return <Badge tone="red">Gấp</Badge>
   if (skus.some((s) => s.forecast.need > 0)) return <Badge tone="brand">Cần đặt</Badge>
+  const gap = skus.find(notComputed) // missing data matters more than a size that is deliberately not restocked
+  if (gap) return <MissingHint skus={skus} onFix={onFix}><FlagBadge forecast={gap.forecast} /></MissingHint>
   const odd = skus.find((s) => s.forecast.flag !== 'ok')
   return odd ? <FlagBadge forecast={odd.forecast} /> : <Badge tone="green">Đủ hàng</Badge>
 }
@@ -76,7 +95,7 @@ function LowestSize({ row, days }: { row: Row; days: number }) {
   return low ? <div className="text-xs text-danger">size {low.size} còn {fmtDec(low.cover, 1)} ngày</div> : null
 }
 
-export function SupplyCompare({ table }: { table: ForecastTable }) {
+export function SupplyCompare({ table, onSetup }: { table: ForecastTable; onSetup: () => void }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
@@ -94,6 +113,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
   const [view, setView] = useKept<'list' | 'chart'>('SupplyCompare.view', 'list')
   const [top, setTop] = useKept('SupplyCompare.top', 15)
   const [dialog, setDialog] = useState<'connect' | 'map' | null>(null)
+  const [fixing, setFixing] = useState<number[] | null>(null)
 
   const shop = useQuery({ queryKey: ['production', 'workshop'], queryFn: () => get<WorkshopSummary>('/production/workshop-stock') })
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['production'] }) }
@@ -125,6 +145,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
   const chosen = groups.filter((r) => picked.has(r.key) && r.need > 0)
   const ordering = needing(chosen.length ? chosen : groups)
   const orderable = groups.filter((r) => r.need > 0)
+  const idle = whyNotComputed(groups.flatMap((r) => r.skus))
   const toggle = (set: Set<string>, key: string) => { const next = new Set(set); if (next.has(key)) next.delete(key); else next.add(key); return next }
 
   function quickOrder() {
@@ -185,6 +206,12 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
       )}
       {!win.end && <Notice tone="warning">Chưa có file bán hàng nên cột bán chạy đang là 0. Nhập file xuất đơn TikTok Shop ở trang Phân tích bán hàng.</Notice>}
 
+      {idle.count > 0 && (
+        <Notice tone="warning">
+          <b>{fmtNum(idle.count)} SKU chưa được tính đề xuất</b> nên đang hiện 0{!ordering.length && ' và chưa bấm được "Lên lệnh nhanh"'}. Lý do: {idle.reasons.join('; ')}. <button type="button" onClick={onSetup} className="font-semibold underline">Sửa ở "Thiết lập từng SKU"</button>
+        </Notice>
+      )}
+
       <div role="group" aria-label="Lọc theo tình trạng" className="scroll-thin flex gap-2 overflow-x-auto">
         {[['', 'Tất cả'], ...FLAGS].map(([k, t]) => (
           <button key={k} type="button" aria-pressed={flag === k} onClick={() => setFlag(k)}
@@ -221,7 +248,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
           )}
         </div>
         {groups.length === 0 ? <div className="p-4 text-center"><Empty>Không có SKU phù hợp bộ lọc.</Empty><Button size="sm" variant="ghost" onClick={clearAll}>Xóa bộ lọc</Button></div> : view === 'chart' ? (
-          <SupplyChart rows={rows} effectiveDays={table.policy.target_days + table.policy.safe_days + (table.policy.include_lead ? table.policy.lead_days : 0)} top={top} onTop={setTop} />
+          <SupplyChart rows={rows} effectiveDays={table.policy.target_days + table.policy.safe_days + (table.policy.include_lead ? table.policy.lead_days : 0)} top={top} onTop={setTop} onFix={setFixing} />
         ) : (
           <Table stack paginate pageParam="cmp" unit="mã màu" resetKey={`${query}|${codesOn}|${colorsOn}|${size}|${flag}|${sort}|${onlySold}|${onlyWorkshop}`}
             head={[{ label: <input type="checkbox" aria-label="Chọn tất cả mã cần đặt" checked={orderable.length > 0 && orderable.every((r) => picked.has(r.key))} disabled={!orderable.length || !perms.order} onChange={(e) => setPicked(new Set(e.target.checked ? orderable.map((r) => r.key) : []))} />, className: 'w-16' },
@@ -248,7 +275,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
                       </div>
                     </Td>
                     <Td right label="Bán 7 ngày"><b className="text-[15px]">{fmtNum(r.qty)}</b><div className="whitespace-nowrap text-xs text-ink-500">{fmtNum(r.orders)} đơn · {fmtDec(r.perDay, 1)}/ngày</div></Td>
-                    <Td right label="Tồn kho ERP">{r.stock == null ? <span className="text-xs text-warning">chưa nhập</span> : <b className="text-[15px]">{fmtNum(r.stock)}</b>}</Td>
+                    <Td right label="Tồn kho ERP">{r.stock == null ? <MissingHint skus={r.skus} onFix={setFixing}><span className="text-xs text-warning">chưa nhập</span></MissingHint> : <b className="text-[15px]">{fmtNum(r.stock)}</b>}</Td>
                     <Td right label="Ở xưởng"><b className="text-[15px]">{fmtNum(r.finished + r.semi)}</b><div className="whitespace-nowrap text-xs text-ink-500">{fmtNum(r.finished)} xong · {fmtNum(r.semi)} may</div></Td>
                     <Td right label="Tổng nguồn"><b className="text-[15px]">{fmtNum(r.supply)}</b>
                       <div className="whitespace-nowrap text-xs text-ink-500" title={r.skus.flatMap((s) => s.pending_sources.filter((p) => p.counted).map((p) => `${p.code}: ${p.qty}${p.eta ? ` · ${fmtDate(p.eta)}` : ''}`)).join('\n')}>chờ lệnh {fmtNum(r.pending)}</div></Td>
@@ -262,7 +289,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
                         })}
                       </span>
                     </Td>
-                    <Td right label="Tổng đặt"><span className={needClass(r.need)}>{fmtNum(r.need)}</span><div className="mt-0.5 whitespace-nowrap"><GroupFlag skus={r.skus} /></div></Td>
+                    <Td right label="Tổng đặt"><span className={needClass(r.need)}>{fmtNum(r.need)}</span><div className="mt-0.5 whitespace-nowrap"><GroupFlag skus={r.skus} onFix={setFixing} /></div></Td>
                   </tr>
                   {open && r.skus.map((s) => {
                     const one = makeRow(String(s.id), [s], s.size, days)
@@ -276,7 +303,7 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
                         <Td right label="Tổng nguồn">{fmtNum(one.supply)}</Td>
                         <Td right label="Đủ bán">{one.cover == null ? '—' : `${fmtDec(one.cover, 1)} ngày`}</Td>
                         <Td className="cell-desktop">{''}</Td>
-                        <Td right label="Đề xuất"><b>{fmtNum(one.need)}</b><div className="mt-0.5 whitespace-nowrap"><FlagBadge forecast={s.forecast} /></div></Td>
+                        <Td right label="Đề xuất"><b>{fmtNum(one.need)}</b><div className="mt-0.5 whitespace-nowrap"><MissingHint skus={[s]} onFix={setFixing}><FlagBadge forecast={s.forecast} /></MissingHint></div></Td>
                       </tr>
                     )
                   })}
@@ -304,10 +331,11 @@ export function SupplyCompare({ table }: { table: ForecastTable }) {
         </div>
       )}
       <Notice tone="info">
-        Số bán: {win.start && win.end ? `${fmtDate(win.start)} – ${fmtDate(win.end)} (${win.days} ngày trọn vẹn của file TikTok Shop đã nhập)` : '—'}; "đơn" là số dòng đơn của SKU, "SL" là số cái.
+        Số bán: {win.start && win.end ? `${fmtDate(win.start)} – ${fmtDate(win.end)} (${win.days} ngày trọn vẹn của số bán TikTok Shop)` : '—'}; "đơn" là số dòng đơn của SKU, "SL" là số cái.
         Cách tính đề xuất: cần = TB bán/ngày × số ngày phủ − (tồn kho ERP + thành phẩm trong xưởng) − hàng chờ, trong đó hàng chờ lấy số <b>lớn hơn</b> giữa hàng chờ theo lệnh và bán thành phẩm đang may, vì hàng đang may thường chính là lệnh đã đặt (không cộng hai lần). SKU chưa nhập tồn kho ERP vẫn báo "thiếu dữ liệu".
       </Notice>
 
+      {fixing && <MissingDataModal ids={fixing} items={items} onClose={() => setFixing(null)} />}
       {dialog === 'connect' && <ConnectModal current={w} onClose={() => setDialog(null)} onDone={(m) => { setDialog(null); refresh(); toastResult(m) }} />}
       {dialog === 'map' && w && <MapModal summary={w} onClose={() => setDialog(null)} />}
     </div>

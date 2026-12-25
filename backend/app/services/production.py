@@ -20,8 +20,8 @@ from ..models_production import (OrderLine, Order, PlanningPolicy, Preview, Prod
 from ..models_production_quality import FormulaVersion
 
 PREVIEW_MINUTES: dict[str, int] = {"inbound": 15, "stock": 15, "incoming-allocation": 15, "incoming-json": 30}
-SALES_SOURCE_NOTE = ("Số bán dùng cho dự kiến sản xuất CHỈ lấy từ file xuất đơn hàng theo SKU của TikTok Shop đã nhập ở trang Phân tích bán hàng "
-                     "(chưa có kết nối API; chưa tính Shopee, bán lẻ, đơn sỉ).")
+SALES_SOURCE_NOTE = ("Số bán dùng cho dự kiến sản xuất lấy từ file xuất đơn hàng theo SKU của TikTok Shop đã nhập ở trang Phân tích bán hàng, "
+                     "hoặc đồng bộ từ các shop được bật “Tính số bán” (chưa tính Shopee, bán lẻ, đơn sỉ).")
 
 
 # ---------------------------------------------------------------- helpers

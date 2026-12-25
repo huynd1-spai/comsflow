@@ -8,7 +8,9 @@ import type { AllocationPlan, DraftDetail, DraftSummary, ForecastTable, Incoming
 import { ReceivingSheet, blankLine, toIncomingRows, type ColorAlias, type SheetLine } from '../../components/production-receiving-sheet'
 import { ShortagePanel } from '../../components/production-shortage'
 import { ReadOnlyNotice, today, usePermissions } from '../../components/production-parts'
-import { PickFiles, useRefresh } from '../../components/production-quality-parts'
+import { useRefresh } from '../../components/production-quality-parts'
+import { SlipPhotos } from '../../components/production-slip-photos'
+import { SlipReader, linesFromReading, type SlipReading } from '../../components/production-slip-reader'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
 import { get, post, upload } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
@@ -39,6 +41,17 @@ export default function ProductionReceiving() {
   const items = useMemo(() => catalogue.data?.items ?? [], [catalogue.data])
   const change = (patch: Partial<IncomingForm>) => { setForm((f) => ({ ...f, ...patch })); setPlan(null); setChecked(false); setDone(null); setDoneOrders(null) }
   const editLines = (next: SheetLine[]) => { setLines(next); setPlan(null); setChecked(false); setDone(null); setDoneOrders(null) }
+  // photos travel with the draft, so a different set needs a new draft at the next preview
+  const changePhotos = (next: File[]) => { setPhotos(next); setDraft(null); setPlan(null); setChecked(false); setDone(null); setDoneOrders(null) }
+  /** Header fields the reading did not find keep what was there. */
+  const applyReading = (r: SlipReading) => {
+    const known = suppliers.find((s) => s.toLocaleLowerCase('vi') === r.supplier.toLocaleLowerCase('vi'))
+    change({
+      supplier: known ?? (r.supplier || form.supplier), slip_no: r.slip_no || form.slip_no, date: r.receipt_date || form.date,
+      checked_at: r.checked_at || form.checked_at, inspectors: r.inspectors.length ? r.inspectors : form.inspectors, note: r.note || form.note,
+    })
+    setLines(linesFromReading(r)); setSplit({})
+  }
   const rows = useMemo(() => toIncomingRows(lines, items, aliases.data ?? [], split), [lines, items, aliases.data, split])
   /** What is sent: header fields only when filled (so a plain slip looks like before), line notes joined into the slip note. */
   const filled = (): IncomingForm => {
@@ -110,8 +123,9 @@ export default function ProductionReceiving() {
               <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.include_drafts} onChange={(e) => change({ include_drafts: e.target.checked })} />Tính cả lệnh Nháp</label>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.include_paused} onChange={(e) => change({ include_paused: e.target.checked })} />Tính cả lệnh Tạm dừng</label>
-                {!draft && <PickFiles label={photos.length ? `${photos.length} ảnh phiếu đã chọn` : 'Ảnh phiếu giấy (tùy chọn)'} onPick={setPhotos} />}
               </div>
+              <SlipPhotos files={photos} onChange={changePhotos} />
+              <SlipReader photos={photos} hasData={lines.some((l) => l.sku.trim() || l.color.trim() || Object.values(l.qty).some(Boolean))} onRead={applyReading} />
               <Button type="button" disabled={!rows.length} loading={preview.isPending} onClick={() => preview.mutate()}><Calculator className="h-4 w-4" />Xem trước cộng dồn ({rows.reduce((n, r) => n + (r.qty ?? 0), 0)} sản phẩm)</Button>
               <ErrorBox error={preview.error} />
             </div>

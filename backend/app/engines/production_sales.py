@@ -107,7 +107,8 @@ def whole_number(v: Any, blank: int | None = None) -> int:
     return int(n)
 
 
-def parse_sales_row(r: dict[str, Any], line_key: str, color_maps: dict[str, list[list[str]]] | None = None) -> dict[str, Any]:
+def parse_sales_row(r: dict[str, Any], line_key: str, color_maps: dict[str, list[list[str]]] | None = None,
+                    known_code: str = "") -> dict[str, Any]:
     day = sales_day(r.get("Created Time"))
     if not day:
         raise ValueError("Ngày tạo đơn không hợp lệ")
@@ -116,7 +117,7 @@ def parse_sales_row(r: dict[str, Any], line_key: str, color_maps: dict[str, list
     status = nfc(r.get("Order Status"))
     kind_of_return = nfc(r.get("Cancelation/Return Type"))
     variation = nfc(r.get("Variation"))
-    code = order_code(str(r.get("Product Name") or ""), str(r.get("Seller SKU") or ""))
+    code = known_code or order_code(str(r.get("Product Name") or ""), str(r.get("Seller SKU") or ""))
     color, size = classify_variation(code, variation, color_maps)
     excluded = bool(_EXCLUDED_STATUS.search(status) or _EXCLUDED_TYPE.search(kind_of_return) or _EXCLUDED_RETURN_STATUS.search(status))
     combo = bool(_COMBO.search(variation))

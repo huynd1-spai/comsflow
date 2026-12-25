@@ -28,7 +28,7 @@ STAGES = ("Nháp", "Chờ giao", "Chờ giao / giao dở", "Đã giao đủ, ch�
 # Earlier label of an order that is confirmed / in production with nothing received yet. It is now "Chờ giao" (LOGIC §5);
 # the old wording stays in ``stage_detail`` and is still accepted by the dashboard stage filter.
 LEGACY_STAGES = ("Đã xác nhận", "Đang sản xuất")
-UNCONFIRMED = "Lệnh chưa được duyệt xác nhận sản xuất: mỗi dòng phải gắn mẫu chốt. Dùng thao tác 'Xác nhận sản xuất'."
+UNCONFIRMED = "Lệnh chưa được duyệt xác nhận sản xuất. Dùng thao tác 'Lên chính thức'."
 
 
 # ---------------------------------------------------------------- context & gate
@@ -96,7 +96,7 @@ def eligible(labels: dict, sku: str, color: str, size: str) -> list[tuple[uuid.U
 
 
 def resolve(labels: dict, rows: dict, order_id: uuid.UUID, line: OrderLine) -> tuple[uuid.UUID | None, str, str]:
-    """(version id, how: explicit | effective, problem). Only ever the version in force at approval time, or the one a
+    """(version id, how: explicit | effective | missing (no sample at all, may be waived), problem). Only ever the version in force at approval time, or the one a
     person picked: two samples covering one SKU are never guessed between."""
     chosen = ledgers.valid_binding(rows, order_id, line.id, line.variant_id)
     name = f"{line.product_code} {line.color} {line.size}"
@@ -110,7 +110,7 @@ def resolve(labels: dict, rows: dict, order_id: uuid.UUID, line: OrderLine) -> t
         return current[0][0], "effective", ""
     if current:
         return None, "", f"{name}: có {len(current)} mẫu chốt cùng phù hợp ({', '.join(v['label'] for _, v in current)}); hãy chọn chuẩn."
-    return None, "", f"{name}: chưa có mẫu chốt nào đang hiệu lực bao gồm mã–màu–size này."
+    return None, "missing", f"{name}: chưa có mẫu chốt nào đang hiệu lực bao gồm mã–màu–size này."
 
 
 def _bind(db: Session, ctx: Ctx, o: Order, line: OrderLine, version_id: uuid.UUID | None, labels: dict, approval_ref: str,
@@ -155,8 +155,20 @@ def set_bindings(db: Session, ctx: Ctx, o: Order, choices: list[dict], reason: s
     base.record(db, ctx, "order", o.id, "binding", reason, {"changes": changed, "confirmed": confirmed})
 
 
-def confirm(db: Session, ctx: Ctx, o: Order, reason: str, status: str) -> dict:
-    """The production gate. Called with the order locked and its version checked."""
+def check_lines(db: Session, ws: uuid.UUID, lines: list[dict]) -> list[dict]:
+    """The same resolution for lines not saved yet, so the person can be told before the order is made official."""
+    labels = samples.labels(db, ws)
+    out = []
+    for x in lines:
+        current = [v for _, v in eligible(labels, x["sku"], x["color"], x["size"]) if v["effective"]]
+        if len(current) != 1:
+            out.append({"sku": x["sku"], "color": x["color"], "size": x["size"], "how": "ambiguous" if current else "missing"})
+    return out
+
+
+def confirm(db: Session, ctx: Ctx, o: Order, reason: str, status: str, allow_missing: bool = False) -> dict:
+    """The production gate. Called with the order locked and its version checked. ``allow_missing``: the approver has
+    seen that some lines have no locked sample and goes ahead; QC of those goods waits until a standard is assigned."""
     if o.deleted_at or o.cancelled:
         conflict("Lệnh đã xóa hoặc đã hủy phần còn lại.")
     check_not_closed(db, o)
@@ -169,7 +181,7 @@ def confirm(db: Session, ctx: Ctx, o: Order, reason: str, status: str) -> dict:
     resolved, problems = [], []
     for line in o.lines:
         vid, how, problem = resolve(labels, rows, o.id, line)
-        if problem:
+        if problem and not (allow_missing and how == "missing"):
             problems.append(problem)
         else:
             resolved.append((line, vid, how))
@@ -177,13 +189,16 @@ def confirm(db: Session, ctx: Ctx, o: Order, reason: str, status: str) -> dict:
         bad("Chưa thể xác nhận sản xuất: có dòng chưa có mẫu chốt phù hợp. Lệnh vẫn được lưu nháp.", problems[:60])
     confirmation = OrderConfirmation(id=uuid.uuid4(), workspace_id=ctx.workspace_id, order_id=o.id, order_version=o.version,
                                      lines=[{"line_id": ln.id, "variant_id": ln.variant_id, "sku": ln.product_code, "color": ln.color,
-                                             "size": ln.size, "qty": ln.qty, "sample_version_id": str(vid),
-                                             "standard": labels[vid]["label"], "hash": labels[vid]["hash"], "chosen": how}
+                                             "size": ln.size, "qty": ln.qty, "sample_version_id": str(vid) if vid else None,
+                                             "standard": labels[vid]["label"] if vid else "",
+                                             "hash": labels[vid]["hash"] if vid else "", "chosen": how}
                                             for ln, vid, how in resolved],
                                      reason=(reason or "").strip()[:450], actor_id=ctx.user.id, actor_name=user_name(ctx))
     db.add(confirmation)
     db.flush()
     for line, vid, _ in resolved:
+        if vid is None:
+            continue
         _bind(db, ctx, o, line, vid, labels, str(confirmation.id), (reason or "").strip()[:450])
     self_approved = o.created_by == ctx.user.id
     base.record(db, ctx, "order", o.id, "confirm", reason, {"lines": confirmation.lines, "self_approved": self_approved})
@@ -197,12 +212,14 @@ def bind_new_lines(db: Session, ctx: Ctx, o: Order) -> None:
         return
     labels = samples.labels(db, ctx.workspace_id)
     rows = ledgers.binding_rows(db, ctx.workspace_id, o.id)
+    waived = any(x["sample_version_id"] is None for x in confirmation.lines)  # made official without every sample
     problems = []
     for line in o.lines:
         if ledgers.valid_binding(rows, o.id, line.id, line.variant_id) is None:
-            vid, _, problem = resolve(labels, rows, o.id, line)
+            vid, how, problem = resolve(labels, rows, o.id, line)
             if problem:
-                problems.append(problem)
+                if not (waived and how == "missing"):
+                    problems.append(problem)
             else:
                 _bind(db, ctx, o, line, vid, labels, str(confirmation.id), "Dòng thêm / đổi khi sửa lệnh đã xác nhận")
     if problems:

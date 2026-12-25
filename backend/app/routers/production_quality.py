@@ -47,6 +47,17 @@ class ConfirmOrderIn(BaseModel):
     version: int
     reason: str = ""
     status: str = "Đã xác nhận"
+    allow_missing: StrictBool = False
+
+
+class SkuIn(BaseModel):
+    sku: str = Field(max_length=100)
+    color: str = Field(max_length=200)
+    size: str = Field(max_length=10)
+
+
+class CheckLinesIn(BaseModel):
+    lines: list[SkuIn] = Field(min_length=1, max_length=2000)
 
 
 class BindingIn(BaseModel):
@@ -100,6 +111,12 @@ def standard_versions(sku: str = "", color: str = "", size: str = "", ctx: Ctx =
              "product_code": v["snapshot"]["product_code"], "scope": v["snapshot"]["scope"]} for vid, v in found]
 
 
+@router.post("/orders/standards-check")
+def standards_check(body: CheckLinesIn, ctx: Ctx = Depends(can_approve_order), db: Session = Depends(get_db)):
+    """Which lines of an order being typed have no single locked sample. Reads only."""
+    return {"lines": standards.check_lines(db, ctx.workspace_id, [x.model_dump() for x in body.lines])}
+
+
 @router.get("/orders/{oid}/standards")
 def order_standards(oid: uuid.UUID, ctx: Ctx = Depends(read), db: Session = Depends(get_db)):
     o = ords.get_order(db, ctx.workspace_id, oid)
@@ -122,7 +139,7 @@ def order_standards(oid: uuid.UUID, ctx: Ctx = Depends(read), db: Session = Depe
 def confirm_order(oid: uuid.UUID, body: ConfirmOrderIn, ctx: Ctx = Depends(can_approve_order), db: Session = Depends(get_db)):
     o = _locked(db, ctx, oid, body.version)
     before = ords.order_state(o)
-    standards.confirm(db, ctx, o, body.reason, body.status)
+    standards.confirm(db, ctx, o, body.reason, body.status, body.allow_missing)
     o.status, o.version = body.status, o.version + 1
     db.flush()
     ords.add_revision(db, ctx, o, "confirm", body.reason.strip(), before, ords.order_state(o))

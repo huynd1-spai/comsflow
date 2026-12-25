@@ -10,8 +10,10 @@ import {
 } from './production-model'
 import { dropOrderDraft, type OrderDraft } from './production-order-draft'
 import { ProductThumb, useLookups } from './production-parts'
+import { useCapabilities } from './production-quality-parts'
 import { AddSkuModal } from './production-add-sku'
-import { Button, ErrorBox, Field, Modal, Notice, problemOf, Select, toast, toOptions } from './ui'
+import { Button, ErrorBox, Field, Modal, Notice, problemOf, Select, toast, toOptions, useConfirm } from './ui'
+import { MissingStandards, type LineRef } from './production-missing-standards'
 
 interface Cell { lineId: number | null; variantId: number | null; qty: string; received: number; ordered: number; cost: number | null }
 interface Group { key: string; sku: string; color: string; priority: Priority; goods: string; cells: Partial<Record<Size, Cell>> }
@@ -65,6 +67,10 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
   const [addPriority, setAddPriority] = useState<Priority>('THƯỜNG')
   const [errors, setErrors] = useState<string[]>([])
   const [advanced, setAdvanced] = useState(false)
+  const [ask, askDialog] = useConfirm()
+  const can = useCapabilities()
+  // a new order can be kept as a draft or, by someone who may approve, made official in the same step
+  const canOfficial = !order && can('order_approve')
 
   const requester = requestedBy || (order ? '' : lk.data?.user_name ?? '')
   const frozen = !!order?.cancelled && !reopen
@@ -124,7 +130,7 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
   }
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async (official: boolean) => {
       const lines = groups.flatMap((g) => SIZES.flatMap((s) => {
         const c = g.cells[s]
         const qty = Number(c?.qty) || 0
@@ -140,9 +146,24 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
       // keep why a suggested order was made: the formula version and the suggested quantities at that moment
       const basis = !order && quick.length ? { source: 'forecast', formula_version: table.data?.policy.version, suggested: quick.map((l) => ({ variant_id: l.variant_id, qty: l.qty })) } : undefined
       const body = { code: code.trim() || null, ordered_at: fromVnInput(orderedAt), supplier, delivery: delivery || null, requested_by: requester, notes, status, lines, ...(basis ? { basis } : {}) }
-      return order ? put<Order>(`/production/orders/${order.id}`, { version: order.version, reason, reopen, order: body }) : post<Order>('/production/orders', body)
+      if (order) return { order: await put<Order>(`/production/orders/${order.id}`, { version: order.version, reason, reopen, order: body }), official, failed: '' }
+      const saved = await post<Order>('/production/orders', body)
+      if (!official) return { order: saved, official, failed: '' }
+      try {
+        const done = await post<Order>(`/production/orders/${saved.id}/confirm`, { version: saved.version, reason: '', status: 'Đã xác nhận', allow_missing: true })
+        return { order: done, official, failed: '' }
+      } catch (e) {
+        // the order exists as a draft now: close the form so a second try cannot create it twice
+        return { order: saved, official, failed: e instanceof Error ? e.message : 'lỗi không rõ' }
+      }
     },
-    onSuccess: (o) => { dropOrderDraft(); void qc.invalidateQueries({ queryKey: ['production'] }); onSaved(o, !order) },
+    onSuccess: ({ order: o, official, failed }) => {
+      dropOrderDraft()
+      void qc.invalidateQueries({ queryKey: ['production'] })
+      if (failed) toast.error(`Đã lưu nháp ${o.code} nhưng chưa lên chính thức được: ${failed}`)
+      else if (official) toast.success(`${o.code} đã lên chính thức.`)
+      onSaved(o, !order)
+    },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['production'] }) },
   })
 
@@ -154,8 +175,7 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
     toast.success('Đã tạo sản phẩm. Nhập số lượng theo size rồi bấm “Thêm các màu đã chọn”.')
   }
 
-  function submit(ev: React.FormEvent) {
-    ev.preventDefault()
+  function validate() {
     const errs: string[] = []
     if (!supplier.trim()) errs.push('Nhập nhà xưởng.')
     if (!requester.trim()) errs.push('Nhập người đặt lệnh.')
@@ -171,11 +191,33 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
     if (!any) errs.push('Lệnh cần ít nhất một mã–màu–size có số lượng lớn hơn 0.')
     if (order && reason.trim().length < 3) errs.push('Nhập lý do chỉnh sửa (ít nhất 3 ký tự).')
     setErrors(errs)
-    if (!errs.length) save.mutate()
+    return !errs.length
   }
 
+  function submit(ev: React.FormEvent) {
+    ev.preventDefault()
+    if (validate()) save.mutate(false)
+  }
+
+  /** Looks up which lines have no locked sample, then asks the person to confirm with that in front of them. */
+  const check = useMutation({
+    mutationFn: () => post<{ lines: LineRef[] }>('/production/orders/standards-check', {
+      lines: groups.flatMap((g) => SIZES.filter((s) => Number(g.cells[s]?.qty) > 0).map((s) => ({ sku: g.sku, color: g.color, size: s }))),
+    }),
+    onSuccess: ({ lines }) => ask({
+      title: 'Lên lệnh chính thức?', confirmLabel: 'Lên chính thức',
+      body: <div className="space-y-2">
+        <p>Bạn chắc chắn đã kiểm tra kỹ và muốn tạo lệnh sản xuất này?</p>
+        <p>Xưởng <b>{supplier.trim()}</b> · <b>{fmtNum(total())} sp</b> · hẹn giao <b>{delivery ? fmtDate(delivery) : 'chưa hẹn'}</b></p>
+        <MissingStandards lines={lines} />
+      </div>,
+      onConfirm: () => save.mutate(true),
+    }),
+  })
+
   const dialogTitle = order ? `Chỉnh sửa ${order.code}` : 'Lập lệnh sản xuất'
-  const footer = <><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" loading={save.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu lệnh nháp'}</Button></>
+  const footer = <><Button variant="secondary" onClick={onClose}>Đóng, không lưu</Button><Button type="submit" form="po-form" variant={canOfficial ? 'secondary' : 'primary'} loading={save.isPending && !save.variables} disabled={save.isPending || check.isPending}>{order ? 'Lưu chỉnh sửa và nhật ký' : 'Lưu nháp'}</Button>
+    {canOfficial && <Button type="button" loading={check.isPending || (save.isPending && save.variables)} disabled={save.isPending} onClick={() => { if (validate()) check.mutate() }}>Lên chính thức</Button>}</>
   const errorList = errors.length > 0 && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><ul className="list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>
   const qtyClass = (filled: boolean) => `num !h-12 !px-1 text-center !text-lg font-bold ${filled ? '!border-brand-200 !bg-brand-50' : ''}`
   const card = 'rounded-xl border border-ink-100 bg-white'
@@ -194,7 +236,7 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
             <Field error={problemOf(errors, 'người đặt lệnh')} label="Người đặt lệnh"><input value={requester} onChange={(e) => setRequestedBy(e.target.value)} maxLength={200} /></Field>
             <Field error={problemOf(errors, 'ngày giờ lập lệnh')} label="Ngày giờ lập lệnh (giờ Việt Nam)"><input type="datetime-local" value={orderedAt} onChange={(e) => setOrderedAt(e.target.value)} /></Field>
             <Field label="Mã lệnh (để trống để sinh tự động)"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="LSX-YYYYMMDD-01" maxLength={90} /></Field>
-            <Field label="Trạng thái nội bộ" hint={statusLocked ? 'Lưu nháp trước; sau đó dùng "Xác nhận sản xuất" (cần mẫu chốt cho từng dòng).' : undefined}>
+            <Field label="Trạng thái nội bộ" hint={statusLocked ? (canOfficial ? 'Bấm "Lên chính thức" để đưa vào sản xuất, hoặc "Lưu nháp" để xem lại sau.' : 'Lệnh còn nháp; người có quyền duyệt đưa vào sản xuất bằng "Lên chính thức".') : undefined}>
               <select value={status} disabled={statusLocked} onChange={(e) => setStatus(e.target.value)}>{STATUSES.filter((s) => !order?.confirmation || s !== 'Nháp').map((s) => <option key={s}>{s}</option>)}</select></Field>
           </div>
           {order?.cancelled && <div className="px-4 pb-4 sm:px-5"><Notice tone="warning"><label className="flex items-center gap-2"><input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />Khôi phục phần chưa nhận trước khi sửa số lượng</label></Notice></div>}
@@ -285,9 +327,10 @@ export function OrderFormModal({ order, quick = [], resume = null, page = false,
           </div>
           <Notice tone="info">Lưu lệnh giữ đúng trạng thái đã chọn. Ứng dụng không gửi email hay tin nhắn cho xưởng.</Notice>
           {!page && errorList}
-          <ErrorBox error={save.error} />
+          <ErrorBox error={save.error ?? check.error} />
         </section>
       </form>
+      {askDialog}
       {creatingSku && <AddSkuModal onClose={() => setCreatingSku(false)} onSaved={skuCreated} />}
     </>
   )

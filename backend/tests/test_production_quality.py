@@ -463,6 +463,21 @@ def test_sample_rounds_keep_their_history_and_a_new_version_keeps_the_old_one_in
     assert sample_rules.snapshot_hash(snapshot) == approved["hash"]
 
 
+def test_an_order_can_go_official_without_a_sample_when_the_approver_accepts_it(client, auth, world):
+    draft = world.order(10, status="Nháp")
+    line = draft["lines"][0]
+    check = ok(client.post(f"{P}/orders/standards-check", headers=auth,
+                           json={"lines": [{"sku": line["sku"], "color": line["color"], "size": line["size"]}]}))
+    assert [x["how"] for x in check["lines"]] == ["missing"]
+    h.confirm_order(client, auth, draft, expect=422)  # still refused unless accepted
+    official = ok(client.post(f"{P}/orders/{draft['id']}/confirm", headers=auth,
+                              json={"version": draft["version"], "status": "Đã xác nhận", "allow_missing": True}))
+    assert official["confirmation"]["lines"][0]["chosen"] == "missing" and official["lines"][0]["standard"] is None
+    h.receive(client, auth, official, [(official["lines"][0]["id"], 4)])  # goods are kept, QC waits for a standard
+    blocked = ok(client.get(f"{P}/orders/{draft['id']}", headers=auth))
+    assert blocked["totals"]["received"] == 4
+
+
 def test_two_samples_for_one_sku_must_be_chosen_and_a_standard_must_cover_the_sku(client, auth, world):
     first = h.approve_standard(client, auth, CODE, [COLOR])
     second = h.approve_standard(client, auth, CODE, [COLOR], name="Mẫu thứ hai")

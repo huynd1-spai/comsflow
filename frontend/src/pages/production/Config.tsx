@@ -34,7 +34,7 @@ export default function ProductionConfig() {
   })
   return (
     <>
-      <PageHeader title="Nguồn dữ liệu" subtitle="Bán hàng, tồn kho và danh mục dùng cho đề xuất gối. Mọi dữ liệu đến từ file tải lên hoặc nhập tay; chưa có kết nối API." />
+      <PageHeader title="Nguồn dữ liệu" subtitle="Bán hàng, tồn kho và danh mục dùng cho đề xuất gối. Dữ liệu đến từ file tải lên hoặc nhập tay; số bán đồng bộ thêm được từ TikTok Shop." />
       <div className="space-y-6">
         <ReadOnlyNotice need="plan" />
         <Card title="Nhập dữ liệu">

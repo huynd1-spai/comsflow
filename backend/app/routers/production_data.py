@@ -5,16 +5,18 @@ import json
 import uuid
 from datetime import date as date_cls, datetime
 
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from ..core.config import get_settings
 from ..core.db import get_db
 from ..core.deps import Ctx
 from ..engines.production_sales import MAX_FILE_BYTES
 from ..services import production as svc
 from ..services import production_imports as imports
+from ..services import tiktok_sales, tiktok_shops
 from ..services import production_reports as rep
 from .production_deps import admin_only, can_plan, file_bytes, read
 
@@ -51,7 +53,57 @@ def sales_report(date_from: str | None = None, date_to: str | None = None, ctx: 
     a, b = svc.parse_day(date_from, "Từ ngày"), svc.parse_day(date_to, "Đến ngày")
     if a and b and a > b:
         svc.bad("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.")
-    return imports.sales_report(db, ctx.workspace_id, a, b)
+    return {**imports.sales_report(db, ctx.workspace_id, a, b), "tiktok_ready": bool(get_settings().tiktoday_api_key)}
+
+
+@router.get("/sales/tiktok")
+def sales_tiktok(days: int = Query(30, ge=1, le=31), ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    return imports.tiktok_orders(db, ctx.workspace_id, days)
+
+
+class SyncDays(BaseModel):
+    days: int = Field(ge=1, le=31)
+
+
+class SyncShop(BaseModel):
+    shop_id: str = Field(pattern=r"^\d{1,32}$")
+
+
+@router.get("/sales/tiktok/sync")
+def sales_tiktok_sync_status(ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    return tiktok_sales.status(db, ctx.workspace_id)
+
+
+@router.post("/sales/tiktok/sync/preview")
+def sales_tiktok_sync_preview(body: SyncDays, ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    res = tiktok_sales.preview(db, ctx, body.days)
+    db.commit()
+    return res
+
+
+@router.post("/sales/tiktok/sync/undo")
+def sales_tiktok_sync_undo(body: SyncShop, ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    res = tiktok_sales.undo(db, ctx, body.shop_id)
+    db.commit()
+    return res
+
+
+@router.post("/sales/tiktok/sync/{preview_id}/confirm")
+def sales_tiktok_sync_confirm(preview_id: uuid.UUID, ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    res = tiktok_sales.confirm(db, ctx, preview_id)
+    db.commit()
+    return res
+
+
+@router.get("/sales/tiktok/products")
+def sales_tiktok_products(ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    return imports.tiktok_products(db, ctx.workspace_id)
+
+
+@router.get("/sales/tiktok/products/{product_id}")
+def sales_tiktok_product(product_id: str = Path(pattern=r"^\d{1,32}$"), shop_id: str = Query(pattern=r"^\d{1,32}$"),
+                         ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):
+    return imports.tiktok_product(db, ctx.workspace_id, shop_id, product_id)
 
 
 class SkuKey(BaseModel):
@@ -64,6 +116,17 @@ class SyncIn(BaseModel):
     mode: str
     keys: list[SkuKey] | None = Field(default=None, max_length=10000)
 
+
+class TikTokCode(BaseModel):
+    code: str = Field(default="", max_length=90)
+
+
+@router.put("/sales/tiktok/products/{product_id}/code")
+def sales_tiktok_code(body: TikTokCode, product_id: str = Path(pattern=r"^\d{1,32}$"), ctx: Ctx = Depends(can_plan),
+                      db: Session = Depends(get_db)):
+    chosen = tiktok_shops.set_product_code(db, ctx, product_id, body.code.strip())
+    db.commit()
+    return chosen
 
 @router.post("/sales/sync")
 def sales_sync(body: SyncIn, ctx: Ctx = Depends(can_plan), db: Session = Depends(get_db)):

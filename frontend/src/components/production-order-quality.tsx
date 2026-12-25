@@ -9,6 +9,7 @@ import type { Order } from './production-model'
 import { useCapabilities, useRefresh } from './production-quality-parts'
 import type { ClosingCheck, OrderStandards, ScheduleHistoryLine } from './production-quality-model'
 import { Badge, Button, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, useConfirm } from './ui'
+import { MissingStandards } from './production-missing-standards'
 
 export function StandardsSection({ order }: { order: Order }) {
   const [ask, askDialog] = useConfirm()
@@ -26,15 +27,17 @@ export function StandardsSection({ order }: { order: Order }) {
     mutationFn: () => put(`/production/orders/${order.id}/bindings`, { version: order.version, reason, bindings: bindings() }),
     onSuccess: () => { setPicked({}); setChanging(false); setReason(''); refresh() },
   })
-  const confirm = useMutation({ meta: { success: 'Đã xác nhận lệnh sản xuất.' }, mutationFn: () => post(`/production/orders/${order.id}/confirm`, { version: order.version, reason, status }), onSuccess: refresh })
+  const confirm = useMutation({ meta: { success: 'Đã xác nhận lệnh sản xuất.' }, mutationFn: () => post(`/production/orders/${order.id}/confirm`, { version: order.version, reason, status, allow_missing: true }), onSuccess: refresh })
   const canPick = confirmed ? can('order_approve') : can('order_edit') || can('order_approve')
-  const missing = order.lines.filter((l) => !l.standard).length
+  // lines with no sample at all can be accepted; two matching samples still need a choice
+  const noSample = (q.data?.lines ?? []).filter((l) => l.how === 'missing')
+  const unresolved = (q.data?.lines ?? []).filter((l) => l.problem && l.how !== 'missing').length
   return (
     <section className="space-y-2" aria-label="Chuẩn mẫu của lệnh">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-semibold">Chuẩn mẫu từng dòng</h4>
-        {confirmed ? <Badge tone="green">Đã xác nhận bởi {order.confirmation!.by} · {fmtDate(order.confirmation!.at.slice(0, 10))}</Badge>
-          : order.legacy && order.status !== 'Nháp' ? <Badge tone="gray">Lệnh cũ · chưa liên kết chuẩn</Badge> : <Badge tone="amber">Chưa xác nhận sản xuất</Badge>}
+        {confirmed ? <Badge tone="green">Đã lên chính thức bởi {order.confirmation!.by} · {fmtDate(order.confirmation!.at.slice(0, 10))}</Badge>
+          : order.legacy && order.status !== 'Nháp' ? <Badge tone="gray">Lệnh cũ · chưa liên kết chuẩn</Badge> : <Badge tone="amber">Chưa lên chính thức</Badge>}
         {confirmed && canPick && !order.closure && <Button type="button" size="sm" variant="ghost" onClick={() => setChanging(!changing)}>{changing ? 'Đóng' : 'Đổi chuẩn (cần duyệt)'}</Button>}
       </div>
       {order.legacy && !confirmed && order.status !== 'Nháp' && <Notice tone="info">Lệnh có từ trước khi có cổng mẫu chốt: vẫn nhận hàng được; QC treo cho tới khi có chuẩn được duyệt. Hệ thống không tự áp mẫu mới nhất.</Notice>}
@@ -65,11 +68,12 @@ export function StandardsSection({ order }: { order: Order }) {
           {Object.keys(picked).length > 0 && <Button type="button" size="sm" variant="secondary" disabled={confirmed && (reason.trim().length < 3 || bindings().some((b) => !b.sample_version_id))} loading={bind.isPending} onClick={() => bind.mutate()}>Lưu chuẩn đã chọn</Button>}
           {!confirmed && can('order_approve') && <>
             <Field label="Trạng thái sau duyệt"><select value={status} onChange={(e) => setStatus(e.target.value)}><option>Đã xác nhận</option><option>Đã gửi xưởng</option><option>Đang sản xuất</option></select></Field>
-            <Button type="button" disabled={!q.data?.ready || Object.keys(picked).length > 0} loading={confirm.isPending} onClick={() => ask({ title: 'Xác nhận sản xuất?', confirmLabel: 'Xác nhận sản xuất', body: <>Các dòng của lệnh sẽ gắn với phiên bản mẫu chốt đang chọn và lệnh chuyển sang <b>{status}</b>. Đổi chuẩn sau đó cần lý do và quyền duyệt.</>, onConfirm: () => confirm.mutate() })}><ShieldCheck className="h-4 w-4" />Xác nhận sản xuất</Button>
+            <Button type="button" disabled={!q.data || unresolved > 0 || Object.keys(picked).length > 0} loading={confirm.isPending} onClick={() => ask({ title: 'Lên lệnh chính thức?', confirmLabel: 'Lên chính thức', body: <div className="space-y-2"><p>Bạn chắc chắn đã kiểm tra kỹ và muốn đưa lệnh <b>{order.code}</b> vào sản xuất? Lệnh chuyển sang <b>{status}</b>; sau đó muốn sửa số lượng hay đổi mẫu chốt cần quyền duyệt.</p><MissingStandards lines={noSample.map((l) => ({ ...l, how: 'missing' }))} /></div>, onConfirm: () => confirm.mutate() })}><ShieldCheck className="h-4 w-4" />Lên chính thức</Button>
           </>}
         </div>
       )}
-      {!confirmed && q.data && !q.data.ready && <p className="text-xs text-amber-800">{missing} dòng chưa đủ điều kiện: lệnh vẫn lưu nháp được, nhưng chưa xác nhận được cho tới khi có mẫu chốt phù hợp.</p>}
+      {!confirmed && unresolved > 0 && <p className="text-xs text-amber-800">{unresolved} dòng có nhiều mẫu chốt cùng phù hợp: chọn mẫu rồi bấm “Lưu chuẩn đã chọn” trước khi lên chính thức.</p>}
+      {!confirmed && !unresolved && noSample.length > 0 && <p className="text-xs text-amber-800">{noSample.length} dòng chưa có mẫu chốt: vẫn lên chính thức được, QC của các dòng này treo đến khi có mẫu chốt.</p>}
       {changing && <p className="text-xs text-ink-500">Chuẩn mới chỉ áp cho lần nhận sau. Hàng đã nhận và kết quả QC đã duyệt giữ nguyên chuẩn cũ.</p>}
       <ErrorBox error={bind.error ?? confirm.error} />
       {askDialog}

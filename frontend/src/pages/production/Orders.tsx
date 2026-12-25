@@ -42,7 +42,7 @@ export default function ProductionOrders({ startNew = false }: { startNew?: bool
   return (
     <>
       <PageHeader title={startNew ? 'Tạo lệnh sản xuất' : 'Lệnh sản xuất'}
-        subtitle={startNew ? 'Lệnh mới luôn là Nháp; chỉ "Xác nhận sản xuất" (mỗi dòng có mẫu chốt) mới đưa vào sản xuất.' : 'Danh sách lệnh, tỷ trọng mã chờ sản xuất, tiến độ, lịch sử giao nhận và lệnh đã xóa.'}
+        subtitle={startNew ? '"Lưu nháp" để xem lại sau; "Lên chính thức" để đưa vào sản xuất.' : 'Danh sách lệnh, tỷ trọng mã chờ sản xuất, tiến độ, lịch sử giao nhận và lệnh đã xóa.'}
         actions={perms.order && !startNew ? <Button onClick={() => navigate('/production/orders/new')}><Plus className="h-4 w-4" />Tạo lệnh sản xuất</Button> : undefined} />
       {startNew && (perms.order
         ? <OrderFormModal page order={null} quick={quick ?? []} resume={resume} onClose={closeForm} onSaved={(o) => { closeForm(); setFlash(`Đã lưu lệnh ${o.code}.`) }} />

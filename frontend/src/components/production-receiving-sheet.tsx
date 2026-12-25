@@ -9,6 +9,8 @@ import { Badge, Button } from './ui'
 export interface SheetLine {
   id: string; bag: string; sku: string; color: string; qty: Record<Size, string>; note: string
   mode: 'auto' | 'manual' | 'unmatched'; order_id: string | null
+  /** Cells a photo reading was not sure about; cleared as soon as the person edits that cell. */
+  unsure?: string[]
 }
 export interface ColorAlias { sku: string; raw_color: string; color: string }
 
@@ -66,7 +68,8 @@ export function ReceivingSheet({ lines, onChange, items, aliases, orders }:
   { lines: SheetLine[]; onChange: (lines: SheetLine[]) => void; items: ForecastItem[]; aliases: ColorAlias[]; orders: Order[] }) {
   const base = useId()
   const codes = [...new Set(items.map((v) => v.product_code))].sort()
-  const patch = (id: string, p: Partial<SheetLine>) => onChange(lines.map((l) => (l.id === id ? { ...l, ...p } : l)))
+  const patch = (id: string, p: Partial<SheetLine>, cell?: string) => onChange(lines.map((l) => (l.id === id ? { ...l, ...p, unsure: l.unsure?.filter((u) => u !== cell && !(u === 'total' && SIZES.includes(cell as Size))) } : l)))
+  const doubt = (l: SheetLine, cell: string) => (l.unsure?.includes(cell) ? ' !border-warning !ring-2 !ring-warning/40' : '')
   const colorsOf = (sku: string) => [...new Set(items.filter((v) => fold(v.product_code) === fold(sku)).map((v) => v.color))]
   const totals = SIZES.map((s) => lines.reduce((n, l) => n + (Number(l.qty[s]) || 0), 0))
 
@@ -99,22 +102,22 @@ export function ReceivingSheet({ lines, onChange, items, aliases, orders }:
               return (
                 <tr key={l.id} className="align-top odd:bg-white even:bg-subtle/40">
                   <td className="border-b border-ink-100 px-2 py-2 text-center text-ink-500">{i + 1}</td>
-                  <td className="border-b border-l border-ink-100 p-1"><input className="!min-h-9 !px-2 !py-1" aria-label={`Bao số ${label}`} placeholder="trống = như trên" value={l.bag} maxLength={30} onChange={(e) => patch(l.id, { bag: e.target.value })} /></td>
-                  <td className="border-b border-l border-ink-100 p-1"><input className="!min-h-9 !px-2 !py-1" list={`${base}-codes`} aria-label={`Mã sản phẩm ${label}`} placeholder="VD: MIU01" value={l.sku} maxLength={60} onChange={(e) => patch(l.id, { sku: e.target.value })} /></td>
+                  <td className="border-b border-l border-ink-100 p-1"><input className={`!min-h-9 !px-2 !py-1${doubt(l, 'bag')}`} aria-label={`Bao số ${label}`} placeholder="trống = như trên" value={l.bag} maxLength={30} onChange={(e) => patch(l.id, { bag: e.target.value }, 'bag')} /></td>
+                  <td className="border-b border-l border-ink-100 p-1"><input className={`!min-h-9 !px-2 !py-1${doubt(l, 'sku')}`} list={`${base}-codes`} aria-label={`Mã sản phẩm ${label}`} placeholder="VD: MIU01" value={l.sku} maxLength={60} onChange={(e) => patch(l.id, { sku: e.target.value }, 'sku')} /></td>
                   <td className="border-b border-l border-ink-100 px-2 py-2 text-ink-700">{m.goods || <span className="text-ink-500">—</span>}</td>
                   <td className="border-b border-l border-ink-100 p-1">
                     <datalist id={`${base}-c-${l.id}`}>{colorsOf(l.sku).map((c) => <option key={c} value={c} />)}</datalist>
-                    <input className="!min-h-9 !px-2 !py-1" list={`${base}-c-${l.id}`} aria-label={`Màu ${label}`} placeholder="VD: Trắng" value={l.color} maxLength={120} onChange={(e) => patch(l.id, { color: e.target.value })} />
+                    <input className={`!min-h-9 !px-2 !py-1${doubt(l, 'color')}`} list={`${base}-c-${l.id}`} aria-label={`Màu ${label}`} placeholder="VD: Trắng" value={l.color} maxLength={120} onChange={(e) => patch(l.id, { color: e.target.value }, 'color')} />
                     {m.state === 'ok' && <div className="mt-1"><Badge tone="green">Khớp danh mục{m.color !== l.color.trim() ? ` (${m.color})` : ''}</Badge></div>}
                     {m.state === 'new' && <div className="mt-1"><Badge tone="amber">Chưa có trong danh mục: ghi vào sổ chưa đối chiếu</Badge></div>}
                     {m.state === 'partial' && <div className="mt-1"><Badge tone="amber">Thiếu SKU size {m.missingSizes.join(', ')}</Badge></div>}
                   </td>
                   <td className="border-b border-l border-ink-100 px-2 py-2 text-ink-700">cái</td>
                   {SIZES.map((s) => (
-                    <td key={s} className={`size-${s} border-b border-l border-ink-100 p-1 text-center`}><input className={`size-input${Number(l.qty[s]) > 0 ? ' has-quantity' : ''}`} inputMode="numeric" aria-label={`Số lượng size ${s} ${label}`} value={l.qty[s]} onChange={(e) => patch(l.id, { qty: { ...l.qty, [s]: digits(e.target.value) } })} /></td>
+                    <td key={s} className={`size-${s} border-b border-l border-ink-100 p-1 text-center`}><input className={`size-input${Number(l.qty[s]) > 0 ? ' has-quantity' : ''}${doubt(l, s)}`} inputMode="numeric" aria-label={`Số lượng size ${s} ${label}`} value={l.qty[s]} onChange={(e) => patch(l.id, { qty: { ...l.qty, [s]: digits(e.target.value) } }, s)} /></td>
                   ))}
-                  <td className="num border-b border-l border-ink-100 px-2 py-2 text-right font-semibold">{count(l) || ''}</td>
-                  <td className="border-b border-l border-ink-100 p-1"><input className="!min-h-9 !px-2 !py-1" aria-label={`Ghi chú ${label}`} value={l.note} maxLength={200} onChange={(e) => patch(l.id, { note: e.target.value })} /></td>
+                  <td className={`num border-b border-l border-ink-100 px-2 py-2 text-right font-semibold${l.unsure?.includes('total') ? ' bg-warning/20' : ''}`}>{count(l) || ''}</td>
+                  <td className="border-b border-l border-ink-100 p-1"><input className={`!min-h-9 !px-2 !py-1${doubt(l, 'note')}`} aria-label={`Ghi chú ${label}`} value={l.note} maxLength={200} onChange={(e) => patch(l.id, { note: e.target.value }, 'note')} /></td>
                   <td className="border-b border-l border-ink-100 p-1">
                     <select className="!min-h-9 !py-1" aria-label={`Phân bổ ${label}`} value={l.mode} onChange={(e) => patch(l.id, { mode: e.target.value as SheetLine['mode'], order_id: null })}>
                       <option value="auto">Tự động: lệnh cũ trước</option><option value="manual">Chọn lệnh</option><option value="unmatched">Chưa đối chiếu lệnh</option>

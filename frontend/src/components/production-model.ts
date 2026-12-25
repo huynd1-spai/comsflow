@@ -89,7 +89,7 @@ export interface Order {
 export const REVISION_LABEL: Record<string, string> = {
   create: 'Tạo lệnh', edit: 'Sửa lệnh', bulk_status: 'Đổi trạng thái hàng loạt', cancel: 'Hủy phần còn chờ', reopen: 'Khôi phục phần chờ',
   delete: 'Xóa mềm', restore: 'Khôi phục lệnh', receipt: 'Nhận hàng', receipt_void: 'Đảo phiếu nhận',
-  confirm: 'Xác nhận sản xuất', close: 'Chốt hoàn tất', reopen_closure: 'Mở lại lệnh đã chốt',
+  confirm: 'Lên chính thức', close: 'Chốt hoàn tất', reopen_closure: 'Mở lại lệnh đã chốt',
 }
 export interface Activity { id: number; order_id: string; code: string; at: string; actor: string; action: string; reason: string }
 
@@ -106,6 +106,7 @@ export interface SalesReport {
   issues: SalesIssue[]; issue_totals: Record<'combo' | 'unknown' | 'excluded', number>
   imports: { id: string; filename: string; period_start: string; period_end: string; exported_at: string; mode: string; rows: number; skipped: number; by: string; imported_at: string }[]
   source_note: string; coverage_warning: string
+  tiktok_ready?: boolean
 }
 export const KIND_LABEL: Record<string, string> = { single: 'Sản phẩm lẻ', combo: 'Combo', unknown: 'Chưa rõ SKU', excluded: 'Bị loại (hủy/hoàn/size ngừng)' }
 

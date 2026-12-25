@@ -242,7 +242,7 @@ def _header(d: dict) -> dict:
 def create_order(db: Session, ctx: Ctx, d: dict) -> Order:
     _header(d)
     if d["status"] != "Nháp":
-        bad("Lệnh mới được lưu ở trạng thái Nháp. Muốn đưa vào sản xuất, dùng 'Xác nhận sản xuất' (mỗi dòng cần mẫu chốt).")
+        bad("Lệnh mới được lưu ở trạng thái Nháp. Muốn đưa vào sản xuất, dùng 'Lên chính thức'.")
     if any(x.get("id") is not None for x in d.get("lines") or []):
         bad("Dòng của lệnh mới không được có ID cũ.")
     lines = resolve_lines(db, ctx, d.get("lines") or [])

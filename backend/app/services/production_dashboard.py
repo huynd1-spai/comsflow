@@ -349,7 +349,7 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
                           "oldest_rework_days": max(rework_ages) if rework_ages else None})
     case_rows = [c for c in defects.case_list(db, ws, {**case_filter, "supplier": f["supplier"]}, ledger) if case_in_order(c)]
     overdue_batches = [b for b in due if b["assigned"] < b["qty"]]
-    unbound = sum(1 for o in orders if is_order(o) and o["legacy"] and not o["deleted_at"] and not o["cancelled"] and o["status"] != "Nháp"
+    unbound = sum(1 for o in orders if is_order(o) and (o["legacy"] or o["confirmation"]) and not o["deleted_at"] and not o["cancelled"] and o["status"] != "Nháp"
                   and any(not ln["standard"] for ln in o["lines"]) and o["totals"]["pending"])
     alerts = []
 
@@ -360,7 +360,7 @@ def compute(db: Session, ws: uuid.UUID, filters: dict, cutoff: datetime | None =
     alert("late_batches", "danger", len(overdue_batches), f"{len(overdue_batches)} đợt giao đã quá hạn còn thiếu hàng.", "/production/history")
     blocked = sum(r["qty"] for r in rows["qc_blocked"])
     alert("qc_blocked", "warning", blocked, f"{blocked} sản phẩm QC đang treo vì chưa có chuẩn được duyệt.", "/production/qc?tab=blocked")
-    alert("missing_standard", "warning", unbound, f"{unbound} lệnh cũ còn hàng chờ nhưng chưa gắn mẫu chốt.", "/production/orders")
+    alert("missing_standard", "warning", unbound, f"{unbound} lệnh còn hàng chờ nhưng chưa gắn mẫu chốt.", "/production/orders")
     late_cases = [c for c in case_rows if c["overdue"]]
     alert("late_cases", "danger", len(late_cases), f"{len(late_cases)} case hàng lỗi quá hạn trả.", "/production/defects?overdue=true")
     counts: dict[str, int] = {}

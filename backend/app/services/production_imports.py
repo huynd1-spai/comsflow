@@ -3,7 +3,7 @@ sheet exported from the team's inventory base, and the planner file. No external
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
@@ -17,7 +17,7 @@ from ..engines import production_sales as sales
 from ..engines.common import norm
 from ..models_production import SalesImport, SalesLine, Variant
 from . import production as svc
-from . import sheets
+from . import sheets, tiktok_sales, tiktok_shops, tiktoday
 from .production import bad, conflict, user_name
 
 COLOR_MAP_KEY = "production.color_maps"
@@ -142,6 +142,12 @@ def preview_sales(db: Session, ctx: Ctx, data: bytes, filename: str, period_star
         warnings.append(f"Có {outside} dòng ngoài kỳ đã chọn không được nhập; dữ liệu ngoài kỳ trong hệ thống được giữ nguyên.")
     if not any(rec.get("Order Line ID") or rec.get("SKU ID") for rec in records):
         warnings.append("File không có khóa dòng ổn định; chỉ hỗ trợ thay thế kỳ, không bổ sung.")
+    synced = [SalesLine.workspace_id == ctx.workspace_id, SalesLine.active.is_(True), SalesImport.mode == tiktok_sales.SOURCE,
+              SalesLine.sale_date >= period_start, SalesLine.sale_date <= period_end]
+    from_tiktok = set(db.scalars(select(SalesLine.line_key).join(SalesImport, SalesImport.id == SalesLine.import_id).where(*synced)))
+    if from_tiktok and not from_tiktok & {r["line_key"] for r in parsed}:
+        warnings.append(f"Trong kỳ đã có {len(from_tiktok)} dòng đồng bộ từ TikTok không khớp dòng nào của file. "
+                        "Nếu file này của cùng shop thì sẽ cộng trùng.")
     warnings.append("Kiểm tra danh sách bị loại (hủy/hoàn/chưa thanh toán) trước khi xác nhận. Ngày xuất chưa trọn vẹn không tính vào tốc độ bán.")
     summary: dict[str, int] = {"single": 0, "combo": 0, "unknown": 0, "excluded": 0}
     grouped: dict[tuple, dict] = {}
@@ -170,8 +176,14 @@ def confirm_sales(db: Session, ctx: Ctx, preview_id: uuid.UUID) -> dict:
     svc.lock(db, f"prd-sales:{ws}")
     start, end = date.fromisoformat(body["period_start"]), date.fromisoformat(body["period_end"])
     if body["mode"] == "replace":  # deactivate, never delete: earlier source rows stay on record
-        db.execute(update(SalesLine).where(SalesLine.workspace_id == ws, SalesLine.active.is_(True),
-                                           SalesLine.sale_date >= start, SalesLine.sale_date <= end).values(active=False))
+        synced = select(SalesImport.id).where(SalesImport.workspace_id == ws, SalesImport.mode == tiktok_sales.SOURCE)
+        db.execute(update(SalesLine).where(SalesLine.workspace_id == ws, SalesLine.active.is_(True), SalesLine.sale_date >= start,
+                                           SalesLine.sale_date <= end, SalesLine.import_id.not_in(synced)).values(active=False))
+        # orders read from TikTok stay (another shop's), except the very lines this file carries
+        in_file = [r["line_key"] for r in body["rows"]]
+        for i in range(0, len(in_file), 5000):
+            db.execute(update(SalesLine).where(SalesLine.workspace_id == ws, SalesLine.active.is_(True), SalesLine.import_id.in_(synced),
+                                               SalesLine.line_key.in_(in_file[i:i + 5000])).values(active=False))
     imp = SalesImport(id=uuid.uuid4(), workspace_id=ws, filename=body["filename"], file_hash=body["file_hash"], period_start=start,
                       period_end=end, exported_at=datetime.fromisoformat(body["exported_at"]), mode=body["mode"],
                       user_id=ctx.user.id, user_name=user_name(ctx))
@@ -457,3 +469,46 @@ def confirm_planner(db: Session, ctx: Ctx, preview_id: uuid.UUID) -> dict:
     svc.finish_preview(p, result)
     audit(db, ctx, "production.planner_import", "preview", p.id, {"filename": p.body["filename"], **result})
     return {**result, "replayed": False}
+
+
+# ---------------------------------------------------------------- TikTok Shop through TikToday (look only)
+
+TIKTOK_MAX_PAGES = 5  # per shop, 100 orders a page; every page costs one unit of the TikToday quota
+
+
+def _catalogue(db: Session, ws: uuid.UUID) -> set[tuple[str, str, str]]:
+    found = db.execute(select(Variant.product_code, Variant.color, Variant.size).where(Variant.workspace_id == ws)).all()
+    return {(v.product_code, sales.compact_key(v.color), v.size) for v in found}
+
+
+def tiktok_orders(db: Session, ws: uuid.UUID, days: int) -> dict:
+    """Orders of the workspace's shops, read with the sales-import rules. Nothing is written: a test shop must not reach the figures."""
+    until = datetime.now(tiktoday.VN_TZ)
+    since = (until - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    known, maps, mapping = _catalogue(db, ws), get_color_maps(db, ws), tiktok_shops.product_codes(db, ws)
+    with tiktoday.connect() as client:
+        def read(shop_id: str) -> dict:
+            orders, complete = client.orders(shop_id, since, until, max_pages=TIKTOK_MAX_PAGES)
+            return {"orders": len(orders), "complete": complete, "rows": tiktoday.preview_rows(orders, maps, known, mapping)}
+        shops = tiktoday.read_each(tiktok_shops.active(db, ws), read)
+        return {"since": since.date().isoformat(), "until": until.date().isoformat(), "shops": shops, "quota_left": client.quota_left}
+
+
+def tiktok_products(db: Session, ws: uuid.UUID) -> dict:
+    codes, mapping = tiktok_shops.catalogue_codes(db, ws), tiktok_shops.product_codes(db, ws)
+    known_codes = {c["code"] for c in codes}
+    with tiktoday.connect() as client:
+        def read(shop_id: str) -> dict:
+            data = client.products(shop_id)
+            listed = data.get("products") or []
+            return {"total": int(data.get("total_count") or len(listed)), "products": tiktoday.product_rows(listed, known_codes, mapping)}
+        shops = tiktoday.read_each(tiktok_shops.active(db, ws), read)
+        return {"shops": shops, "codes": codes, "quota_left": client.quota_left}
+
+
+def tiktok_product(db: Session, ws: uuid.UUID, shop_id: str, product_id: str) -> dict:
+    tiktok_shops.require(db, ws, shop_id)
+    known, maps, mapping = _catalogue(db, ws), get_color_maps(db, ws), tiktok_shops.product_codes(db, ws)
+    with tiktoday.connect() as client:
+        data = client.product(shop_id, product_id)
+        return {"variants": tiktoday.variant_rows(data, maps, known, mapping), "quota_left": client.quota_left}

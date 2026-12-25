@@ -5,15 +5,18 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy.orm import Session
 
+from ..core.config import get_settings
 from ..core.db import get_db
-from ..core.deps import Ctx
+from ..core.deps import Ctx, audit
 from ..engines import production_incoming as rules
 from ..services import production as svc
 from ..services import production_incoming as incoming
 from ..services import production_media as media
+from ..services import production_slip_ocr as ocr
 from .production_deps import can_plan, can_receive, file_bytes, read
 
 router = APIRouter()
@@ -94,6 +97,23 @@ async def _files(uploads: list[UploadFile] | None) -> list[tuple[str, bytes]]:
     if uploads and len(uploads) > media.UPLOAD_FILES:
         svc.bad("Mỗi lần tải tối đa 4 ảnh.")
     return [(f.filename or "anh", await file_bytes(f)) for f in uploads or []]
+
+
+# ---------------------------------------------------------------- reading slip photos (fills the grid, books nothing)
+
+@router.get("/incoming-ocr/models")
+def ocr_models(ctx: Ctx = Depends(can_receive)):
+    return ocr.public(ocr.available(get_settings()))
+
+
+@router.post("/incoming-ocr")
+async def ocr_slip(model: str = Form(...), images: list[UploadFile] = File(...), ctx: Ctx = Depends(can_receive), db: Session = Depends(get_db)):
+    chosen = ocr.pick(get_settings(), model)
+    parsed = media.parse_images(await _files(images))
+    # recorded before the call: the photos leave the server even when the model then fails
+    audit(db, ctx, "production.slip_ocr", "incoming", "", {"model": chosen.id, "images": [i["sha256"] for i in parsed]})
+    db.commit()
+    return await run_in_threadpool(ocr.read, chosen, parsed)
 
 
 # ---------------------------------------------------------------- slips (booking goods needs the "receive" permission)

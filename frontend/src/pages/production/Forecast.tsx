@@ -8,6 +8,7 @@ import { SupplyCompare } from '../../components/production-supply-compare'
 import { SIZES, STAGES, fmtDec, matches, type ForecastItem, type ForecastTable, type QuickLine, type Variant } from '../../components/production-model'
 import { ExportButtons, FlagBadge, ProductThumb, ReadOnlyNotice, usePermissions } from '../../components/production-parts'
 import { AddSkuModal } from '../../components/production-add-sku'
+import { MissingDataModal, MissingHint } from '../../components/production-missing'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, Tabs, toastResult, ActionMenu } from '../../components/ui'
 import { del, get, post, put } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
@@ -31,6 +32,7 @@ export default function ProductionForecast() {
   const [bulkCode, setBulkCode] = useState('')
   const [bulkStage, setBulkStage] = useState<string>(STAGES[1])
   const [confirmBulk, setConfirmBulk] = useState(false)
+  const [fixing, setFixing] = useState<number[] | null>(null)
   const setFlash = toastResult
   const [shown, setShown] = useState(PAGE)
 
@@ -77,7 +79,7 @@ export default function ProductionForecast() {
         <Tabs label="Cách xem" value={view} onChange={setView} tabs={[['compare', 'So sánh nguồn hàng'], ['setup', 'Thiết lập từng SKU']]} />
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.isLoading && <Spinner />}
-        {view === 'compare' && q.data && <SupplyCompare table={q.data} />}
+        {view === 'compare' && q.data && <SupplyCompare table={q.data} onSetup={() => setView('setup')} />}
         {view === 'setup' && <>
         <ReadOnlyNotice need="plan" />
         {policy && (
@@ -135,7 +137,7 @@ export default function ProductionForecast() {
                     <Td right>{s.forecast.cover == null ? '—' : fmtDec(s.forecast.cover)}</Td>
                     <Td><select className="!w-32" aria-label={`Vòng đời ${s.id}`} disabled={!perms.plan} value={s.health} onChange={(e) => save(s, { health: e.target.value })}>{STAGES.map((v) => <option key={v}>{v}</option>)}</select></Td>
                     <Td right>{s.health === 'Mở bán' ? <NumberCell label={`SL test ${s.id}`} value={s.pilot_qty} integer disabled={!perms.plan} onSave={(v) => save(s, { pilot_qty: v ?? 0 })} /> : '—'}</Td>
-                    <Td className="min-w-32"><FlagBadge forecast={s.forecast} />{s.eta_warning && <div className="text-[11px] text-rose-700">{s.eta_warning}</div>}{s.forecast.window_note && <div className="text-[11px] text-amber-800">{s.forecast.window_note}</div>}</Td>
+                    <Td className="min-w-32"><MissingHint skus={[s]} onFix={setFixing}><FlagBadge forecast={s.forecast} /></MissingHint>{s.eta_warning && <div className="text-[11px] text-rose-700">{s.eta_warning}</div>}{s.forecast.window_note && <div className="text-[11px] text-amber-800">{s.forecast.window_note}</div>}</Td>
                     <Td right><ActionMenu label={`Thao tác với SKU ${s.product_code} ${s.color} ${s.size}`} actions={[
                       perms.order && { label: 'Lên lệnh nhanh', icon: ClipboardPlus, disabled: s.forecast.need <= 0, onSelect: () => quickOrder([s]) },
                       perms.plan && { label: 'Sửa SKU', icon: Pencil, onSelect: () => setEditing(s) },
@@ -159,6 +161,7 @@ export default function ProductionForecast() {
         <Notice tone="info">Hàng chờ hợp lệ được tính trực tiếp từ lệnh còn nợ và ngày hẹn (đợt giao, hoặc ngày hẹn của lệnh); lệnh quá hẹn hay chưa hẹn không được trừ. Nhận hàng từ xưởng không tự tăng tồn: hãy cập nhật tồn từ file kiểm kho. {q.data?.source_note}</Notice>
       </div>
 
+      {fixing && <MissingDataModal ids={fixing} items={items} onClose={() => setFixing(null)} />}
       {dialog === 'add' && <AddSkuModal onClose={() => setDialog(null)} onSaved={done} />}
       {dialog === 'stock' && <StockImportModal ids={chosen.map((s) => s.id)} onClose={() => setDialog(null)} onDone={done} />}
       {dialog === 'planner' && <PlannerImportModal onClose={() => setDialog(null)} onDone={done} />}
