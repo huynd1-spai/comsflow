@@ -2,9 +2,9 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { get, post, put } from '../lib/api'
 import { fmtNum } from '../lib/format'
-import { toInt, strNum, isoToday, type Account, type Booking, type Campaign } from './marketing-model'
+import { BOOKING_LABEL, BOOKING_STATUS_LIST, toInt, strNum, isoToday, type Account, type Booking, type Campaign } from './marketing-model'
 import { NumField, usePartnerList } from './marketing-ui'
-import { Button, ErrorBox, Field, Modal, Notice } from './ui'
+import { Button, ErrorBox, Field, Modal } from './ui'
 
 // ---------------------------------------------------------------- campaign
 export function CampaignFormModal({ campaign, onClose, onSaved }: { campaign: Campaign | null; onClose: () => void; onSaved: (c: Campaign) => void }) {
@@ -15,7 +15,7 @@ export function CampaignFormModal({ campaign, onClose, onSaved }: { campaign: Ca
   })
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
   const locked = campaign != null && campaign.status !== 'draft'
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu chiến dịch.' },
     mutationFn: () => {
       const body = {
         code: f.code.trim(), name: f.name.trim(), start_date: f.start_date, end_date: f.end_date, budget: toInt(f.budget), goal: f.goal.trim(),
@@ -54,20 +54,24 @@ export function BookingFormModal({ booking, campaign, campaigns, onClose, onSave
   const id = useId()
   const kocs = usePartnerList('koc')
   const agencies = usePartnerList('agency')
-  const limited = booking != null && (booking.status === 'in_progress' || booking.status === 'delivered')
   const [f, setF] = useState({
-    campaign_id: booking?.campaign_id ?? campaign?.id ?? campaigns[0]?.id ?? '', koc: booking?.koc_partner_id ?? '', account: booking?.account_id ?? '',
-    agency: booking?.agency_partner_id ?? '', fee: strNum(booking?.fixed_fee), pct: booking ? String(booking.commission_percent) : '', videos: strNum(booking?.deliverables.videos ?? 1),
-    lives: strNum(booking?.deliverables.lives), followups: strNum(booking?.deliverables.followups), booked_at: booking?.booked_at ?? isoToday(), due_date: booking?.due_date ?? '', note: booking?.note ?? '',
+    campaign_id: booking ? booking.campaign_id ?? '' : campaign?.id ?? '', campaign_label: booking?.campaign_label ?? '', koc: booking?.koc_partner_id ?? '', account: booking?.account_id ?? '',
+    type: booking?.booking_type ?? 'SHOP', agency: booking?.agency_partner_id ?? '', fee: strNum(booking?.fixed_fee), agency_fee: strNum(booking?.agency_fee), owner: booking?.owner_name ?? '',
+    start: booking?.start_date ?? '', end: booking?.end_date ?? '', approved: booking?.attribution_approved ?? false, status: 'draft',
+    pct: booking && booking.commission_percent ? String(booking.commission_percent) : '', videos: strNum(booking?.deliverables.videos), lives: strNum(booking?.deliverables.lives),
+    followups: strNum(booking?.deliverables.followups), booked_at: booking?.booked_at ?? isoToday(), due_date: booking?.due_date ?? '', note: booking?.note ?? '',
   })
-  const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
+  const set = (k: keyof typeof f, v: string | boolean) => setF((s) => ({ ...s, [k]: v }))
   const accounts = useQuery({ queryKey: ['marketing', 'accounts', f.koc], queryFn: () => get<Account[]>('/marketing/accounts', { partner_id: f.koc }), enabled: !!f.koc })
-  const save = useMutation({
+  const isAgency = f.type === 'AGENCY'
+  const save = useMutation({ meta: { success: 'Đã lưu booking.' },
     mutationFn: () => {
       const body = {
-        campaign_id: f.campaign_id, koc_partner_id: f.koc, account_id: f.account || null, agency_partner_id: f.agency || null, fixed_fee: toInt(f.fee),
-        commission_percent: Number((f.pct || '0').replace(',', '.')), deliverables: { videos: toInt(f.videos), lives: toInt(f.lives), followups: toInt(f.followups) },
-        booked_at: f.booked_at, due_date: f.due_date || null, note: f.note.trim(), version: booking?.version,
+        campaign_id: f.campaign_id || null, campaign_label: f.campaign_id ? '' : f.campaign_label.trim(), koc_partner_id: f.koc, account_id: f.account || null,
+        booking_type: f.type, agency_partner_id: isAgency ? f.agency || null : null, fixed_fee: toInt(f.fee), agency_fee: isAgency ? toInt(f.agency_fee) : 0, owner_name: f.owner.trim(),
+        start_date: f.start || null, end_date: f.end || null, attribution_approved: f.approved, commission_percent: Number((f.pct || '0').replace(',', '.')),
+        deliverables: { videos: toInt(f.videos), lives: toInt(f.lives), followups: toInt(f.followups) },
+        booked_at: f.booked_at, due_date: f.due_date || null, note: f.note.trim(), version: booking?.version, ...(booking ? {} : { status: f.status }),
       }
       return booking ? put<Booking>(`/marketing/bookings/${booking.id}`, body) : post<Booking>('/marketing/bookings', body)
     },
@@ -82,46 +86,58 @@ export function BookingFormModal({ booking, campaign, campaigns, onClose, onSave
   const activeKocs = (kocs.data ?? []).filter((k) => k.status === 'active' || k.id === booking?.koc_partner_id)
   return (
     <Modal open wide title={booking ? `Sửa booking ${booking.koc_name ?? ''}` : 'Tạo booking KOC'} onClose={onClose}
-      footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button type="submit" form={id} loading={save.isPending} disabled={!f.campaign_id || !f.koc}>{booking ? 'Lưu thay đổi' : 'Tạo booking (Nháp)'}</Button></>)}>
+      footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button type="submit" form={id} loading={save.isPending} disabled={!f.koc}>{booking ? 'Lưu thay đổi' : 'Tạo booking'}</Button></>)}>
       <form id={id} onSubmit={submit} className="space-y-4">
-        {limited && <Notice tone="info">Booking đang thực hiện: chỉ sửa được ghi chú, hạn giao và số lượng cam kết. Phí, hoa hồng và KOC đã khóa.</Notice>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Chiến dịch *">
-            <select value={f.campaign_id} onChange={(e) => set('campaign_id', e.target.value)} disabled={!!booking || !!campaign} required>
-              <option value="">— Chọn chiến dịch —</option>
-              {campaigns.filter((c) => c.status !== 'closed' || c.id === f.campaign_id).map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
-            </select>
-          </Field>
-          <Field label="KOC *" hint="KOC lấy từ Dữ liệu gốc > Đối tác (loại KOC).">
-            <select value={f.koc} onChange={(e) => pickKoc(e.target.value)} disabled={limited} required>
+          <Field label="KOC *" hint="Thêm KOC mới ở trang Danh sách KOC.">
+            <select value={f.koc} onChange={(e) => pickKoc(e.target.value)} required>
               <option value="">— Chọn KOC —</option>
               {activeKocs.map((k) => <option key={k.id} value={k.id}>{k.code} · {k.name}</option>)}
             </select>
           </Field>
           <Field label="Tài khoản TikTok">
-            <select value={f.account} onChange={(e) => set('account', e.target.value)} disabled={limited || !f.koc}>
+            <select value={f.account} onChange={(e) => set('account', e.target.value)} disabled={!f.koc}>
               <option value="">— Chưa chọn —</option>
               {(accounts.data ?? []).filter((a) => a.status === 'active' || a.id === f.account).map((a) => <option key={a.id} value={a.id}>@{a.handle}</option>)}
             </select>
           </Field>
-          <Field label="Agency (nếu qua agency)">
-            <select value={f.agency} onChange={(e) => set('agency', e.target.value)} disabled={limited}>
-              <option value="">— Không qua agency —</option>
+          <Field label="Loại booking *"><select value={f.type} onChange={(e) => set('type', e.target.value)}><option value="SHOP">Shop booking</option><option value="AGENCY">Agency booking</option></select></Field>
+          <Field label={isAgency ? 'Agency *' : 'Agency'}>
+            <select value={isAgency ? f.agency : ''} onChange={(e) => set('agency', e.target.value)} disabled={!isAgency} required={isAgency}>
+              <option value="">— Chọn agency —</option>
               {(agencies.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}
             </select>
           </Field>
-          <NumField label="Phí cố định (₫)" value={f.fee} onChange={(v) => set('fee', v)} hint="cam kết = phí cố định" />
-          <Field label="Hoa hồng (%) trên GMV nội dung đã xác minh" hint="Từ 0 đến 100">
-            <input inputMode="decimal" value={f.pct} onChange={(e) => set('pct', e.target.value.replace(/[^\d.,]/g, ''))} disabled={limited} />
+          <NumField label="Booking fee (₫)" value={f.fee} onChange={(v) => set('fee', v)} hint="tính vào chi phí ghi nhận" />
+          {isAgency ? <NumField label="Phí Agency (₫)" value={f.agency_fee} onChange={(v) => set('agency_fee', v)} hint="chi phí ghi nhận, không nằm trong công nợ KOC" /> : <div />}
+          <Field label="Chiến dịch có ngân sách (không bắt buộc)">
+            <select value={f.campaign_id} onChange={(e) => set('campaign_id', e.target.value)} disabled={!!campaign}>
+              <option value="">— Không thuộc —</option>
+              {campaigns.filter((c) => c.status !== 'closed' || c.id === f.campaign_id).map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+            </select>
           </Field>
-          <NumField label="Số video cam kết" value={f.videos} onChange={(v) => set('videos', v)} />
-          <NumField label="Số LIVE cam kết" value={f.lives} onChange={(v) => set('lives', v)} />
-          <NumField label="Số follow-up cam kết" value={f.followups} onChange={(v) => set('followups', v)} />
-          <Field label="Ngày booking"><input type="date" value={f.booked_at} onChange={(e) => set('booked_at', e.target.value)} disabled={limited} /></Field>
-          <Field label="Hạn giao" hint="Bắt buộc để chốt booking."><input type="date" value={f.due_date} min={f.booked_at} onChange={(e) => set('due_date', e.target.value)} /></Field>
+          {f.campaign_id ? <div /> : <Field label="Tên chiến dịch (ghi tự do)"><input value={f.campaign_label} onChange={(e) => set('campaign_label', e.target.value)} maxLength={200} /></Field>}
+          <Field label="Nhân viên booking"><input value={f.owner} onChange={(e) => set('owner', e.target.value)} maxLength={120} /></Field>
+          {booking ? <div /> : <Field label="Trạng thái"><select value={f.status} onChange={(e) => set('status', e.target.value)}>{BOOKING_STATUS_LIST.filter((s) => s !== 'settled').map((s) => <option key={s} value={s}>{BOOKING_LABEL[s]}</option>)}</select></Field>}
+          <Field label="Ngày bắt đầu" hint="Dùng để phân GMV Affiliate theo kỳ; để trống = không giới hạn."><input type="date" value={f.start} onChange={(e) => set('start', e.target.value)} /></Field>
+          <Field label="Ngày kết thúc"><input type="date" value={f.end} min={f.start} onChange={(e) => set('end', e.target.value)} /></Field>
         </div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.approved} onChange={(e) => set('approved', e.target.checked)} />Attribution đã được duyệt (chế độ phân loại GMV theo attribution)</label>
+        <details className="rounded-lg border border-ink-100 p-3" open={!!(booking && (booking.commission_percent || booking.due_date))}>
+          <summary className="cursor-pointer text-sm font-medium">Cam kết nội dung và tùy chọn thanh toán</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <NumField label="Số video cam kết" value={f.videos} onChange={(v) => set('videos', v)} />
+            <NumField label="Số LIVE cam kết" value={f.lives} onChange={(v) => set('lives', v)} />
+            <NumField label="Số follow-up cam kết" value={f.followups} onChange={(v) => set('followups', v)} />
+            <Field label="Hoa hồng (%) trên GMV video đã xác minh" hint="Tùy chọn, mặc định 0; không nằm trong chi phí ghi nhận.">
+              <input inputMode="decimal" value={f.pct} onChange={(e) => set('pct', e.target.value.replace(/[^\d.,]/g, ''))} />
+            </Field>
+            <Field label="Ngày booking"><input type="date" value={f.booked_at} onChange={(e) => set('booked_at', e.target.value)} /></Field>
+            <Field label="Hạn giao"><input type="date" value={f.due_date} min={f.booked_at} onChange={(e) => set('due_date', e.target.value)} /></Field>
+          </div>
+        </details>
         <Field label="Ghi chú"><textarea rows={2} value={f.note} onChange={(e) => set('note', e.target.value)} /></Field>
-        <div className="text-xs text-ink-500">Tổng phải trả tạm tính = phí cố định {fmtNum(toInt(f.fee))} ₫ + hoa hồng (tính khi nội dung được xác minh).</div>
+        <div className="text-xs text-ink-500">Chi phí ghi nhận = booking fee {fmtNum(toInt(f.fee))} ₫{isAgency ? ` + phí Agency ${fmtNum(toInt(f.agency_fee))} ₫` : ''} + chi phí đơn mẫu gắn booking.</div>
         <ErrorBox error={save.error} />
       </form>
     </Modal>
@@ -134,7 +150,7 @@ export function AccountFormModal({ account, partner, onClose, onSaved }:
   const id = useId()
   const [f, setF] = useState({ handle: account?.handle ?? '', followers: strNum(account?.followers), category: account?.category ?? '', status: account?.status ?? 'active', note: account?.note ?? '' })
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }))
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu tài khoản KOC.' },
     mutationFn: () => {
       const body = { handle: f.handle.trim(), platform: 'tiktok', followers: toInt(f.followers), category: f.category.trim(), status: f.status, note: f.note.trim(), version: account?.version }
       return account ? put(`/marketing/accounts/${account.id}`, body) : post(`/marketing/kocs/${partner.id}/accounts`, body)

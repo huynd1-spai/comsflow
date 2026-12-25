@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Pencil, Plus, Trash2, Undo2 } from 'lucide-react'
 import { Fragment, useState } from 'react'
-import { Badge, Button, Card, ChannelBadge, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, ChannelBadge, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td, toastResult, ActionMenu } from '../../components/ui'
 import { ExpenseFormModal } from '../../components/expenses-form'
 import {
   BASIS_LABEL, CHANNEL_KEYS, netAmount, sharesText, statusBody,
@@ -10,15 +10,19 @@ import {
 import { usePeriod } from '../../context/PeriodContext'
 import { del, get, put } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { useListState } from '../../lib/listState'
 
 export default function ExpensesPage() {
   const { from, to } = usePeriod()
   const qc = useQueryClient()
-  const [kind, setKind] = useState<'' | ExpenseKind>('')
-  const [status, setStatus] = useState<'' | ExpenseStatus>('')
+  const [kept, keep] = useListState({ kind: '', status: '' })
+  const kind = kept.kind as '' | ExpenseKind
+  const status = kept.status as '' | ExpenseStatus
+  const setKind = (v: '' | ExpenseKind) => keep({ kind: v })
+  const setStatus = (v: '' | ExpenseStatus) => keep({ status: v })
   const [form, setForm] = useState<{ expense: Expense | null; kind: ExpenseKind } | null>(null)
   const [confirmDel, setConfirmDel] = useState<Expense | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
 
   const list = useQuery({ queryKey: ['expenses', 'list'], queryFn: () => get<Expense[]>('/expenses') })
   const alloc = useQuery({ queryKey: ['overview', 'expense-allocation', from, to], queryFn: () => get<OverviewAlloc>('/pnl/overview', { date_from: from, date_to: to }) })
@@ -46,11 +50,10 @@ export default function ExpensesPage() {
         actions={<><Button variant="secondary" onClick={() => setForm({ expense: null, kind: 'variable' })}><Plus className="h-4 w-4" />Thêm biến phí</Button><Button onClick={() => setForm({ expense: null, kind: 'fixed' })}><Plus className="h-4 w-4" />Thêm định phí</Button></>}
       />
 
-      <div className="space-y-5">
+      <div className="space-y-6">
         <Notice tone="warning">
           Chỉ khoản chi <strong>Đã duyệt</strong> mới bị trừ khỏi lợi nhuận trên P&L. Khoản Nháp chỉ để theo dõi. ADS, phí sàn, TSP và giá vốn đã nằm sẵn trong P&L gốc nên <strong>không nhập lại ở đây</strong>, tránh trừ hai lần.
         </Notice>
-        {flash && <Notice tone="success">{flash}</Notice>}
         <ErrorBox error={toggle.error} />
 
         <Card
@@ -71,7 +74,7 @@ export default function ExpensesPage() {
             <ErrorBox error={list.error} onRetry={() => list.refetch()} />
             {list.data && rows.length === 0 && <Empty>{list.data.length ? 'Không có khoản chi nào khớp bộ lọc.' : 'Chưa có khoản chi bổ sung nào. Bấm "Thêm định phí" hoặc "Thêm biến phí".'}</Empty>}
             {rows.length > 0 && (
-              <Table head={[{ label: 'Khoản chi' }, { label: 'Loại' }, { label: 'Kỳ / cách tính' }, { label: 'Số tiền', right: true }, { label: 'Kênh' }, { label: 'Trạng thái' }, { label: 'Thao tác', right: true }]}>
+              <Table paginate unit="khoản chi" head={[{ label: 'Khoản chi' }, { label: 'Loại' }, { label: 'Kỳ / cách tính' }, { label: 'Số tiền', right: true }, { label: 'Kênh' }, { label: 'Trạng thái' }, { label: 'Thao tác', right: true }]}>
                 {rows.map((e) => {
                   const counted = netAmount(e.amount, e.vat_rate, e.vat_included, e.deduct_vat)
                   return (
@@ -92,13 +95,13 @@ export default function ExpensesPage() {
                       <Td className="text-xs text-ink-700">{sharesText(e)}</Td>
                       <Td><Badge tone={e.status === 'approved' ? 'green' : 'amber'}>{e.status === 'approved' ? 'Đã duyệt' : 'Nháp'}</Badge></Td>
                       <Td right>
-                        <div className="flex justify-end gap-1">
-                          {e.status === 'draft'
-                            ? <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.e.id === e.id} aria-label={`Duyệt ${e.name}`} onClick={() => { setFlash(''); toggle.mutate({ e, next: 'approved' }) }}><CheckCircle2 className="h-4 w-4 text-emerald-600" /><span className="hidden xl:inline">Duyệt</span></Button>
-                            : <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.e.id === e.id} aria-label={`Bỏ duyệt ${e.name}`} onClick={() => { setFlash(''); toggle.mutate({ e, next: 'draft' }) }}><Undo2 className="h-4 w-4" /><span className="hidden xl:inline">Bỏ duyệt</span></Button>}
-                          <Button size="sm" variant="ghost" aria-label={`Sửa ${e.name}`} onClick={() => setForm({ expense: e, kind: e.kind })}><Pencil className="h-4 w-4" /><span className="hidden xl:inline">Sửa</span></Button>
-                          <Button size="sm" variant="ghost" aria-label={`Xóa ${e.name}`} onClick={() => { remove.reset(); setConfirmDel(e) }}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
-                        </div>
+                        <ActionMenu label={`Thao tác với ${e.name}`} actions={[
+                          e.status === 'draft'
+                            ? { label: 'Duyệt', icon: CheckCircle2, disabled: toggle.isPending, onSelect: () => { setFlash(''); toggle.mutate({ e, next: 'approved' }) } }
+                            : { label: 'Bỏ duyệt', icon: Undo2, disabled: toggle.isPending, onSelect: () => { setFlash(''); toggle.mutate({ e, next: 'draft' }) } },
+                          { label: 'Sửa', icon: Pencil, onSelect: () => setForm({ expense: e, kind: e.kind }) },
+                          { label: 'Xóa khoản chi', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setConfirmDel(e) } },
+                        ]} />
                       </Td>
                     </tr>
                   )
@@ -114,7 +117,7 @@ export default function ExpensesPage() {
           <ErrorBox error={alloc.error} onRetry={() => alloc.refetch()} />
           {a && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 {CHANNEL_KEYS.map((c) => (
                   <div key={c} className="rounded-lg border border-ink-100 p-3"><ChannelBadge channel={c} /><div className="num mt-1 text-lg font-bold">{fmtVnd(a.by_channel[c] ?? 0)}</div></div>
                 ))}

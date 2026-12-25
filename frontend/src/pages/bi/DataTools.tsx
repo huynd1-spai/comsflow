@@ -24,7 +24,7 @@ export default function BiDataTools() {
   return (
     <>
       <PageHeader title="Import / Export" subtitle="Xuất dữ liệu của workspace, sao lưu toàn bộ và nhập dữ liệu gốc từ file." />
-      <div className="space-y-5">
+      <div className="space-y-6">
         <ErrorBox error={q.error ?? error} onRetry={() => q.refetch()} />
 
         <Card title="Xuất dữ liệu (CSV hoặc JSON)">

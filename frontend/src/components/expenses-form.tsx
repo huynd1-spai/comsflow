@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { ApiError, post, put } from '../lib/api'
 import { fmtNum, fmtVnd } from '../lib/format'
-import { Button, ErrorBox, Field, Modal, Notice } from './ui'
+import { Button, ErrorBox, Field, Modal, Notice, problemOf } from './ui'
 import {
   BASIS_LABEL, blankExpense, CHANNEL_KEYS, CHANNEL_NAME, activeShareChannels, fromExpense, netAmount, shareTotal, toBody, validateExpense,
   type AllocationBasis, type ChannelKey, type Driver, type Expense, type ExpenseForm as FormState, type ExpenseKind, type ExpenseStatus,
@@ -102,7 +102,7 @@ export function ExpenseFormModal({ expense, defaultKind, onClose, onSaved }:
         )}
 
         <section className="grid gap-3 sm:grid-cols-3" aria-label="Thông tin khoản chi">
-          <Field label="Tên khoản chi *" className="sm:col-span-3"><input value={form.name} maxLength={200} onChange={(e) => set('name', e.target.value)} autoComplete="off" /></Field>
+          <Field error={problemOf(problems, 'tên khoản chi')} label="Tên khoản chi *" className="sm:col-span-3"><input value={form.name} maxLength={200} onChange={(e) => set('name', e.target.value)} autoComplete="off" /></Field>
           <Field label="Nhóm chi phí">
             <input list={`${listId}-cat`} value={form.category} onChange={(e) => set('category', e.target.value)} placeholder="Nhân sự, mặt bằng…" />
             <datalist id={`${listId}-cat`}>{['Nhân sự', 'Mặt bằng', 'Marketing', 'Vận hành', 'Phần mềm', 'Khác'].map((s) => <option key={s} value={s} />)}</datalist>
@@ -114,9 +114,9 @@ export function ExpenseFormModal({ expense, defaultKind, onClose, onSaved }:
         {form.kind === 'fixed' ? (
           <section className="space-y-3" aria-label="Định phí">
             <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Từ ngày *"><input type="date" value={form.period_start} onChange={(e) => set('period_start', e.target.value)} /></Field>
-              <Field label={basisValue === 'once' ? 'Đến ngày' : 'Đến ngày *'} hint={basisValue === 'once' ? 'Có thể bỏ trống khi ghi nhận một lần.' : 'Bắt buộc với cách chia theo ngày / GMV / đơn / áo. Một ngày: chọn trùng ngày bắt đầu.'}><input type="date" value={form.period_end} min={form.period_start} onChange={(e) => set('period_end', e.target.value)} /></Field>
-              <Field label="Số tiền (₫) *"><input inputMode="decimal" value={form.amount} onChange={(e) => set('amount', dec(e.target.value))} /></Field>
+              <Field error={problemOf(problems, 'ngày bắt đầu.')} label="Từ ngày *"><input type="date" value={form.period_start} onChange={(e) => set('period_start', e.target.value)} /></Field>
+              <Field error={problemOf(problems, 'ngày kết thúc kỳ') ?? problemOf(problems, 'Ngày kết thúc phải')} label={basisValue === 'once' ? 'Đến ngày' : 'Đến ngày *'} hint={basisValue === 'once' ? 'Có thể bỏ trống khi ghi nhận một lần.' : 'Bắt buộc với cách chia theo ngày / GMV / đơn / áo. Một ngày: chọn trùng ngày bắt đầu.'}><input type="date" value={form.period_end} min={form.period_start} onChange={(e) => set('period_end', e.target.value)} /></Field>
+              <Field error={problemOf(problems, 'Số tiền phải')} label="Số tiền (₫) *"><input inputMode="decimal" value={form.amount} onChange={(e) => set('amount', dec(e.target.value))} /></Field>
             </div>
 
             <fieldset className="rounded-lg border border-ink-100 p-3">
@@ -166,8 +166,8 @@ export function ExpenseFormModal({ expense, defaultKind, onClose, onSaved }:
                 </select>
               </Field>
               {form.driver === 'revenue'
-                ? <Field label="Tỷ lệ (%) *" hint="Lớn hơn 0, tối đa 100. Tính trên GMV từng ngày (GMV âm tính 0)."><input inputMode="decimal" value={form.rate_percent} onChange={(e) => set('rate_percent', dec(e.target.value))} /></Field>
-                : <Field label="Đơn giá mỗi đơn (₫) *"><input inputMode="decimal" value={form.unit_amount} onChange={(e) => set('unit_amount', dec(e.target.value))} /></Field>}
+                ? <Field error={problemOf(problems, 'theo doanh thu')} label="Tỷ lệ (%) *" hint="Lớn hơn 0, tối đa 100. Tính trên GMV từng ngày (GMV âm tính 0)."><input inputMode="decimal" value={form.rate_percent} onChange={(e) => set('rate_percent', dec(e.target.value))} /></Field>
+                : <Field error={problemOf(problems, 'đơn giá không âm')} label="Đơn giá mỗi đơn (₫) *"><input inputMode="decimal" value={form.unit_amount} onChange={(e) => set('unit_amount', dec(e.target.value))} /></Field>}
             </div>
             <fieldset className="rounded-lg border border-ink-100 p-3">
               <legend className="px-1 text-xs font-semibold text-ink-700">Kênh áp dụng *</legend>
@@ -184,7 +184,7 @@ export function ExpenseFormModal({ expense, defaultKind, onClose, onSaved }:
         <fieldset className="rounded-lg border border-ink-100 p-3">
           <legend className="px-1 text-xs font-semibold text-ink-700">VAT</legend>
           <div className="grid gap-3 sm:grid-cols-3 sm:items-end">
-            <Field label="Thuế suất VAT (%)"><input inputMode="decimal" value={form.vat_rate} onChange={(e) => set('vat_rate', dec(e.target.value))} placeholder="0" /></Field>
+            <Field error={problemOf(problems, 'Thuế VAT')} label="Thuế suất VAT (%)"><input inputMode="decimal" value={form.vat_rate} onChange={(e) => set('vat_rate', dec(e.target.value))} placeholder="0" /></Field>
             <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={form.vat_included} onChange={(e) => set('vat_included', e.target.checked)} />Số tiền đã gồm VAT</label>
             <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={form.deduct_vat} onChange={(e) => set('deduct_vat', e.target.checked)} />VAT được khấu trừ</label>
           </div>

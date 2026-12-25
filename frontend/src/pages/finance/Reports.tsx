@@ -1,17 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Eye, Lock, Plus, Trash2 } from 'lucide-react'
 import { Fragment, useState } from 'react'
-import { Badge, Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td, ActionMenu } from '../../components/ui'
 import { STATUS_LABEL, STATUS_TONE, type SnapshotDetail, type SnapshotRow } from '../../components/reports-types'
 import { usePeriod } from '../../context/PeriodContext'
 import { del, get, post } from '../../lib/api'
-import { CHANNEL_LABEL, fmtDate, fmtNum, fmtPct, fmtVnd, profitClass } from '../../lib/format'
+import { CHANNEL_LABEL, fmtDate, fmtNum, fmtPct, fmtVnd, profitClass, fmtStamp } from '../../lib/format'
 
-const fmtDateTime = (iso: string | null) => {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
-}
+const fmtDateTime = fmtStamp
 const isLocked = (s: SnapshotRow) => s.status === 'closed' || s.status === 'verified'
 
 export default function Reports() {
@@ -27,15 +23,15 @@ export default function Reports() {
   const [deleting, setDeleting] = useState<SnapshotRow | null>(null)
 
   const invalidate = () => { void qc.invalidateQueries({ queryKey: ['reports'] }) }
-  const create = useMutation({
+  const create = useMutation({ meta: { success: 'Đã lưu báo cáo.' },
     mutationFn: () => post<SnapshotRow>('/reports', { channel, date_from: from, date_to: to, title: title.trim() }),
     onSuccess: () => { setCreating(false); setTitle(''); invalidate() },
   })
-  const close = useMutation({
+  const close = useMutation({ meta: { success: 'Đã chốt báo cáo.' },
     mutationFn: (s: SnapshotRow) => post<SnapshotRow>(`/reports/${s.id}/close`, { acknowledge_provisional: ack }),
     onSuccess: () => { setClosing(null); setAck(false); invalidate() },
   })
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã xóa báo cáo.' },
     mutationFn: (s: SnapshotRow) => del(`/reports/${s.id}`),
     onSuccess: () => { setDeleting(null); invalidate() },
   })
@@ -47,7 +43,7 @@ export default function Reports() {
     <>
       <PageHeader title="Báo cáo đã lưu" subtitle="Bản chụp cố định của P&L tại thời điểm lưu. Nhập file hay sửa giả định về sau không làm thay đổi bản đã lưu."
         actions={<Button onClick={() => { setCreating(true); create.reset() }}><Plus className="h-4 w-4" />Lưu phiên bản mới</Button>} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Notice tone="info">
           Mỗi lần lưu tạo một <b>phiên bản đóng băng</b> (số phiên bản tăng dần cho cùng kênh và kỳ). Bản <b>Tạm tính</b> được lưu khi dữ liệu còn thiếu. Bản <b>Đã khóa</b> không thể sửa hay xóa, kể cả khi can thiệp trực tiếp vào cơ sở dữ liệu (đã có chốt chặn ở tầng cơ sở dữ liệu).
         </Notice>
@@ -56,7 +52,7 @@ export default function Reports() {
         {list.data && rows.length === 0 && <Empty>Chưa có báo cáo nào được lưu. Chọn kỳ ở thanh trên rồi bấm “Lưu phiên bản mới”.</Empty>}
         {rows.length > 0 && (
           <Card padded={false}>
-            <Table head={[{ label: 'Tiêu đề' }, { label: 'Kênh' }, { label: 'Kỳ' }, { label: 'Phiên bản', right: true }, { label: 'Trạng thái' }, { label: 'GMV', right: true }, { label: 'Lợi nhuận', right: true }, { label: 'Lưu lúc' }, { label: '' }]}>
+            <Table paginate unit="báo cáo" head={[{ label: 'Tiêu đề' }, { label: 'Kênh' }, { label: 'Kỳ' }, { label: 'Phiên bản', right: true }, { label: 'Trạng thái' }, { label: 'GMV', right: true }, { label: 'Lợi nhuận', right: true }, { label: 'Lưu lúc' }, { label: '' }]}>
               {rows.map((s) => (
                 <tr key={s.id}>
                   <Td className="max-w-[16rem] break-words font-medium">{s.title}</Td>
@@ -68,9 +64,11 @@ export default function Reports() {
                   <Td right className={s.summary?.profit == null ? '' : profitClass(s.summary.profit)}>{s.summary?.profit == null ? '—' : fmtNum(s.summary.profit)}</Td>
                   <Td className="whitespace-nowrap">{fmtDateTime(s.created_at)}</Td>
                   <Td className="whitespace-nowrap">
-                    <Button size="sm" variant="ghost" onClick={() => setDetailId(s.id)} aria-label={`Xem ${s.title}`}><Eye className="h-4 w-4" />Xem</Button>
-                    {!isLocked(s) && <Button size="sm" variant="ghost" onClick={() => { setClosing(s); setAck(false); close.reset() }}><Lock className="h-4 w-4" />Khóa</Button>}
-                    {!isLocked(s) && <Button size="sm" variant="ghost" onClick={() => { setDeleting(s); remove.reset() }} aria-label={`Xóa ${s.title}`}><Trash2 className="h-4 w-4 text-rose-600" /></Button>}
+                    <ActionMenu label={`Thao tác với ${s.title}`} actions={[
+                      { label: 'Xem', icon: Eye, onSelect: () => setDetailId(s.id) },
+                      !isLocked(s) && { label: 'Khóa báo cáo', icon: Lock, onSelect: () => { setClosing(s); setAck(false); close.reset() } },
+                      !isLocked(s) && { label: 'Xóa báo cáo', icon: Trash2, danger: true, onSelect: () => { setDeleting(s); remove.reset() } },
+                    ]} />
                   </Td>
                 </tr>
               ))}
@@ -184,7 +182,7 @@ function DetailModal({ id, onClose }: { id: string; onClose: () => void }) {
 
           <div>
             <div className="mb-1 font-medium">Giả định đã dùng khi lưu</div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-3">
               {Object.entries(d.settings).map(([grp, vals]) => (
                 <div key={grp} className="rounded-lg bg-ink-50 p-3">
                   <div className="mb-1 text-xs font-semibold uppercase text-ink-500">{grp === 'tiktok' ? 'TikTok' : grp === 'shopee' ? 'Shopee' : 'Dùng chung'}</div>

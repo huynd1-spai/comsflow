@@ -1,36 +1,31 @@
-"""DB glue of the returns module: configuration defaults, case lifecycle, inspection, restock, claims, imports.
+"""DB glue of the returns module, core part: configuration, access, derived state, serialisation, listing.
 
-Business rules live in ``engines/returns.py``; routers stay thin. Every mutation bumps ``ReturnCase.version`` and appends a
-``ReturnEvent`` + an ``AuditLog`` row. Stock only moves through ``services.inventory.add_movement`` (reason ``return_restock``).
+Business rules live in ``engines/returns*.py``; routers stay thin. Receiving is in ``returns_receipts``, warehouse and
+manager actions in ``returns_work``, source files in ``returns_sources``.
+
+Every change to a case goes through ``refresh()`` which recomputes its primary state and flags.
 """
 from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, Iterable
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, select
+from sqlalchemy import and_, exists, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import models as m
 from ..core.deps import Ctx, audit
 from ..engines import returns as eng
+from ..engines import returns_facts as facts
 from ..engines.common import norm
-from ..engines.returns_import import clean_code
-from ..models_inventory import StockMovement
-from ..models_returns import ReturnCase, ReturnCondition, ReturnEvent, ReturnItem, ReturnReason
-from . import inventory as inv
+from ..engines.wms import VN_TZ, day_bounds
+from ..models_returns import (ReturnCase, ReturnClaim, ReturnCondition, ReturnEvent, ReturnInspection, ReturnItem, ReturnMedia,
+                              ReturnParcel, ReturnReason, ReturnReceipt)
 
-DEFAULT_CONDITIONS = [  # code, label, restockable, default disposition
-    ("nguyen_ven", "Nguyên vẹn", True, "restock"),
-    ("loi_nhe", "Lỗi nhẹ", False, "repair"),
-    ("hu_hong", "Hư hỏng", False, "scrap"),
-    ("thieu_hang", "Thiếu hàng", True, "restock"),
-    ("sai_hang", "Sai hàng", False, "pending"),
-    ("mat_kien", "Mất kiện", False, "claim"),
-]
+MANAGER_ROLES = ("owner", "admin", "manager")
 DEFAULT_REASONS = [  # code, label, side
     ("khach_doi_y", "Khách đổi ý", "customer"),
     ("sai_size", "Sai size", "customer"),
@@ -42,26 +37,45 @@ DEFAULT_REASONS = [  # code, label, side
     ("hu_hong_van_chuyen", "Hư hỏng khi vận chuyển", "carrier"),
     ("that_lac", "Thất lạc / mất kiện", "carrier"),
 ]
-DAMAGE_CODES = ("hu_hong", "mat_kien", "thieu_hang")
+WORKFLOW_LABEL = {"customer_return": "Trả hàng – Hoàn tiền", "delivery_failed": "Đơn giao thất bại"}
 
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def today_local() -> date:
+    return datetime.now(VN_TZ).date()
+
+
 def iso(v: datetime | date | None) -> str | None:
-    return v.isoformat() if v else None
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
+    return v.isoformat()
+
+
+def fail(message: str, errors: list[str] | None = None, status: int = 422):
+    raise HTTPException(status, {"message": message, "errors": errors or [message]})
+
+
+def lock_returns(db: Session, ws: uuid.UUID) -> None:
+    """Serialise physical receipts, source imports and matching inside one workspace (held until commit)."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"returns:{ws}"})
 
 
 # ----------------------------------------------------------------------------- configuration
 
 def ensure_defaults(db: Session, ws: uuid.UUID) -> None:
-    """Seed default conditions / reasons the first time the module is used in a workspace (never re-adds deleted ones)."""
+    """Seed conditions / reasons the first time the module is used in a workspace."""
     added = False
-    if not db.scalar(select(func.count()).select_from(ReturnCondition).where(ReturnCondition.workspace_id == ws)):
-        for i, (code, label, rs, disp) in enumerate(DEFAULT_CONDITIONS):
-            db.add(ReturnCondition(workspace_id=ws, code=code, label=label, restockable=rs, default_disposition=disp, sort_order=i + 1))
-        added = True
+    have = set(db.scalars(select(ReturnCondition.code).where(ReturnCondition.workspace_id == ws)))
+    for i, (code, label, restockable, disposition) in enumerate(eng.CONDITIONS):
+        if code not in have:
+            db.add(ReturnCondition(workspace_id=ws, code=code, label=label, restockable=restockable, default_disposition=disposition,
+                                   sort_order=i + 1, version=1))
+            added = True
     if not db.scalar(select(func.count()).select_from(ReturnReason).where(ReturnReason.workspace_id == ws)):
         for i, (code, label, side) in enumerate(DEFAULT_REASONS):
             db.add(ReturnReason(workspace_id=ws, code=code, label=label, side=side, sort_order=i + 1))
@@ -75,23 +89,23 @@ def ensure_defaults(db: Session, ws: uuid.UUID) -> None:
 
 def condition_dict(c: ReturnCondition) -> dict:
     return {"id": c.id, "code": c.code, "label": c.label, "restockable": c.restockable, "default_disposition": c.default_disposition,
-            "active": c.active, "sort_order": c.sort_order, "version": c.version}
+            "version": c.version}
 
 
 def reason_dict(r: ReturnReason) -> dict:
     return {"id": r.id, "code": r.code, "label": r.label, "side": r.side, "active": r.active, "sort_order": r.sort_order, "version": r.version}
 
 
-def conditions_map(db: Session, ws: uuid.UUID) -> dict[int, dict]:
-    return {c.id: condition_dict(c) for c in db.scalars(select(ReturnCondition).where(ReturnCondition.workspace_id == ws))}
+def conditions_by_code(db: Session, ws: uuid.UUID) -> dict[str, dict]:
+    return {c.code: condition_dict(c) for c in db.scalars(select(ReturnCondition).where(ReturnCondition.workspace_id == ws))}
 
 
 def reasons_map(db: Session, ws: uuid.UUID) -> dict[int, dict]:
     return {r.id: reason_dict(r) for r in db.scalars(select(ReturnReason).where(ReturnReason.workspace_id == ws))}
 
 
-def match_reason(text: str, reasons: dict[int, dict]) -> int | None:
-    n = norm(text)
+def match_reason(text_: str, reasons: dict[int, dict]) -> int | None:
+    n = norm(text_)
     if not n:
         return None
     best = None
@@ -104,106 +118,6 @@ def match_reason(text: str, reasons: dict[int, dict]) -> int | None:
         if best is None and (ln in n or n in ln):
             best = rid
     return best
-
-
-# ----------------------------------------------------------------------------- serialisation
-
-def item_dict(it: ReturnItem, conds: dict[int, dict]) -> dict:
-    d = {"id": it.id, "product_code": it.product_code, "variation": it.variation, "qty_expected": it.qty_expected,
-         "qty_received": it.qty_received, "qty_good": it.qty_good, "qty_damaged": it.qty_damaged, "qty_missing": it.qty_missing,
-         "condition_id": it.condition_id, "disposition": it.disposition, "restocked_qty": it.restocked_qty, "note": it.note}
-    c = conds.get(it.condition_id) if it.condition_id else None
-    d["condition_label"] = c["label"] if c else None
-    d["restockable"] = bool(c and c["restockable"])
-    d["physical"] = eng.physical_qty(d)
-    d["variance"] = eng.variance(d)
-    d["restock_remaining"] = eng.restock_remaining(d) if (d["restockable"] and it.disposition in ("restock", "pending")) else 0
-    return d
-
-
-def case_age_days(c: ReturnCase, at: datetime | None = None) -> int:
-    at = at or now()
-    if c.status == "expected":
-        return eng.days_between(c.return_date, at)
-    if c.status in ("received", "inspecting"):
-        return eng.days_between(c.received_at, at)
-    return 0
-
-
-def case_dict(c: ReturnCase, conds: dict[int, dict], reasons: dict[int, dict]) -> dict:
-    items = [item_dict(i, conds) for i in c.items]
-    r = reasons.get(c.reason_id) if c.reason_id else None
-    return {
-        "id": str(c.id), "number": c.number, "tracking_code": c.tracking_code, "order_channel": c.order_channel, "order_number": c.order_number,
-        "carrier": c.carrier, "warehouse_id": c.warehouse_id, "source": c.source, "status": c.status, "status_label": eng.STATUS_LABEL.get(c.status, c.status),
-        "unmatched": c.unmatched, "reason_id": c.reason_id, "reason_label": r["label"] if r else (c.reason_text or None),
-        "reason_side": r["side"] if r else None, "reason_text": c.reason_text, "return_date": iso(c.return_date),
-        "received_at": iso(c.received_at), "received_by": str(c.received_by) if c.received_by else None, "inspected_at": iso(c.inspected_at),
-        "inspected_by": str(c.inspected_by) if c.inspected_by else None, "resolved_at": iso(c.resolved_at), "closed_at": iso(c.closed_at),
-        "claim_amount": c.claim_amount, "claim_status": c.claim_status, "claim_status_label": eng.CLAIM_LABEL.get(c.claim_status, c.claim_status),
-        "claim_paid_amount": c.claim_paid_amount, "claim_evidence": c.claim_evidence, "claim_note": c.claim_note, "note": c.note,
-        "version": c.version, "created_at": iso(c.created_at), "updated_at": iso(c.updated_at), "age_days": case_age_days(c),
-        "items": items,
-        "totals": {"expected": sum(i["qty_expected"] for i in items), "received": sum(i["qty_received"] for i in items),
-                   "good": sum(i["qty_good"] for i in items), "damaged": sum(i["qty_damaged"] for i in items),
-                   "missing": sum(i["qty_missing"] for i in items), "restocked": sum(i["restocked_qty"] for i in items),
-                   "variance": sum(i["variance"] for i in items)},
-    }
-
-
-def full_case(db: Session, c: ReturnCase) -> dict:
-    d = case_dict(c, conditions_map(db, c.workspace_id), reasons_map(db, c.workspace_id))
-    d["events"] = [event_dict(e) for e in db.scalars(select(ReturnEvent).where(ReturnEvent.case_id == c.id).order_by(ReturnEvent.id.desc()).limit(200))]
-    return d
-
-
-def event_dict(e: ReturnEvent) -> dict:
-    return {"id": e.id, "at": iso(e.at), "user_id": str(e.user_id) if e.user_id else None, "action": e.action, "message": e.message, "data": e.data}
-
-
-# ----------------------------------------------------------------------------- helpers
-
-def log(db: Session, ctx: Ctx, c: ReturnCase, action: str, message: str, data: dict | None = None) -> None:
-    db.add(ReturnEvent(workspace_id=c.workspace_id, case_id=c.id, user_id=ctx.user.id, action=action, message=message, data=data or {}))
-    audit(db, ctx, f"returns.{action}", "return_case", str(c.id), {"number": c.number, **(data or {})})
-
-
-def bump(c: ReturnCase) -> None:
-    c.version += 1
-    c.updated_at = now()
-
-
-def get_case(db: Session, ctx: Ctx, case_id: uuid.UUID, *, lock: bool = False) -> ReturnCase:
-    q = select(ReturnCase).where(ReturnCase.id == case_id, ReturnCase.workspace_id == ctx.workspace_id)
-    if lock:
-        q = q.with_for_update().execution_options(populate_existing=True)
-    c = db.scalar(q)
-    if c is None:
-        raise HTTPException(404, "Không tìm thấy hồ sơ hoàn.")
-    return c
-
-
-def check_version(db: Session, c: ReturnCase, version: int | None) -> None:
-    if version is None:
-        raise HTTPException(422, {"message": "Thiếu số phiên bản (version) của hồ sơ.", "errors": ["version là bắt buộc."]})
-    if version != c.version:
-        raise HTTPException(409, {"message": "Hồ sơ vừa được người khác cập nhật. Hãy tải lại rồi thao tác tiếp.", "current": full_case(db, c)})
-
-
-def fail(message: str, errors: list[str] | None = None, status: int = 422):
-    raise HTTPException(status, {"message": message, "errors": errors or [message]})
-
-
-def require_status(c: ReturnCase, *allowed: str, action: str) -> None:
-    if c.status not in allowed:
-        raise HTTPException(409, {"message": f"Không thể {action} khi hồ sơ ở trạng thái “{eng.STATUS_LABEL.get(c.status, c.status)}”.",
-                                  "errors": [f"Trạng thái hiện tại: {c.status}."]})
-
-
-def next_number(db: Session, ws: uuid.UUID, d: date, offset: int = 0) -> str:
-    prefix = f"RT-{d:%Y%m%d}-"
-    n = db.scalar(select(func.count()).select_from(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.number.like(prefix + "%")))
-    return f"{prefix}{(n or 0) + 1 + offset:03d}"
 
 
 def check_warehouse(db: Session, ws: uuid.UUID, wid: int | None) -> None:
@@ -220,287 +134,406 @@ def check_reason(db: Session, ws: uuid.UUID, rid: int | None) -> None:
             fail("Lý do không tồn tại trong workspace này.")
 
 
-def check_condition(db: Session, ws: uuid.UUID, cid: int, keep: int | None = None) -> ReturnCondition:
-    c = db.get(ReturnCondition, cid)
-    if not c or c.workspace_id != ws:
-        fail("Tình trạng không tồn tại trong workspace này.")
-    if not c.active and cid != keep:
-        fail(f"Tình trạng “{c.label}” đã ngừng sử dụng.")
+def check_member(db: Session, ws: uuid.UUID, user_id: uuid.UUID | None) -> None:
+    if user_id is not None and not db.get(m.Member, (ws, user_id)):
+        fail("Người phụ trách chưa là thành viên của workspace.")
+
+
+# ----------------------------------------------------------------------------- access (reference "staff" = warehouse role)
+
+def is_staff(ctx: Ctx) -> bool:
+    return ctx.role == "warehouse"
+
+
+def require_manager(ctx: Ctx) -> None:
+    if ctx.role not in MANAGER_ROLES:
+        raise HTTPException(403, "Chỉ Quản lý trở lên được thực hiện thao tác này.")
+
+
+def own_case_condition(user_id: uuid.UUID):
+    """SQL condition: cases a warehouse employee may see (assigned to them, or they received a parcel of it)."""
+    return or_(ReturnCase.assigned_to == user_id,
+               exists().where(ReturnParcel.case_id == ReturnCase.id, ReturnParcel.received_by == user_id),
+               exists().where(ReturnReceipt.case_id == ReturnCase.id, ReturnReceipt.recorded_by == user_id, ReturnReceipt.active,
+                              ReturnReceipt.match_state == "matched"))
+
+
+def require_case_access(db: Session, ctx: Ctx, c: ReturnCase) -> None:
+    if is_staff(ctx) and not db.scalar(select(ReturnCase.id).where(ReturnCase.id == c.id, own_case_condition(ctx.user.id))):
+        raise HTTPException(403, "Bạn chỉ được thao tác hồ sơ được phân công hoặc kiện do bạn nhận.")
+
+
+def get_case(db: Session, ctx: Ctx, case_id: uuid.UUID, *, lock: bool = False) -> ReturnCase:
+    q = select(ReturnCase).where(ReturnCase.id == case_id, ReturnCase.workspace_id == ctx.workspace_id)
+    if lock:
+        q = q.with_for_update()
+    c = db.scalar(q.execution_options(populate_existing=True))
+    if c is None:
+        raise HTTPException(404, "Không tìm thấy hồ sơ hoàn.")
     return c
 
 
-# ----------------------------------------------------------------------------- lookup / creation
-
-def find_existing(db: Session, ws: uuid.UUID, tracking: str, order: str, channel: str = "") -> ReturnCase | None:
-    """One case per tracking code, or per order number when there is no tracking code (idempotent imports)."""
-    if tracking:
-        c = db.scalar(select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.tracking_code == tracking))
-        if c:
-            return c
-    if order:
-        q = select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.order_number == order)
-        if channel:
-            q = q.where(ReturnCase.order_channel.in_(("", channel)))
-        rows = list(db.scalars(q.order_by(ReturnCase.created_at)))
-        if rows:
-            return next((r for r in rows if r.status != "cancelled"), rows[0])
-    return None
+def check_version(db: Session, ctx: Ctx, c: ReturnCase, version: int | None) -> None:
+    if version is None:
+        raise HTTPException(422, {"message": "Thiếu số phiên bản (version) của hồ sơ.", "errors": ["version là bắt buộc."]})
+    if version != c.version:
+        raise HTTPException(409, {"message": "Hồ sơ vừa được người khác cập nhật. Hãy tải lại rồi thao tác tiếp.",
+                                  "current": case_full(db, ctx, c)})
 
 
-def find_by_scan(db: Session, ws: uuid.UUID, code: str) -> ReturnCase | None:
-    c = db.scalar(select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.tracking_code == code))
-    if c:
-        return c
-    rows = list(db.scalars(select(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.order_number == code).order_by(ReturnCase.created_at)))
-    return next((r for r in rows if r.status == "expected"), rows[0] if rows else None)
+def log(db: Session, ctx: Ctx, c: ReturnCase | None, action: str, message: str, data: dict | None = None, *, audit_it: bool = True,
+        receipt_id: uuid.UUID | None = None, parcel_id: uuid.UUID | None = None, request_id: str = "", code: str = "") -> ReturnEvent:
+    e = ReturnEvent(workspace_id=ctx.workspace_id, case_id=c.id if c else None, receipt_id=receipt_id, parcel_id=parcel_id,
+                    request_id=request_id, user_id=ctx.user.id, action=action, code=code[:120], message=message, data=data or {})
+    db.add(e)
+    if audit_it:
+        audit(db, ctx, f"returns.{action}", "return_case" if c else "return_receipt", str(c.id if c else receipt_id or ""),
+              {**({"number": c.number} if c else {}), **{k: v for k, v in (data or {}).items() if k in ("reason", "qty", "status", "amount")}})
+    return e
 
 
-def new_case(db: Session, ctx: Ctx, *, tracking: str = "", order: str = "", channel: str = "", carrier: str = "", warehouse_id: int | None = None,
-             source: str = "manual", status: str = "expected", reason_id: int | None = None, reason_text: str = "", return_date: date | None = None,
-             note: str = "", unmatched: bool = False, items: list[dict] | None = None, number_offset: int = 0) -> ReturnCase:
-    rd = return_date or date.today()
-    c = ReturnCase(workspace_id=ctx.workspace_id, number=next_number(db, ctx.workspace_id, date.today(), number_offset), tracking_code=tracking,
-                   order_channel=channel, order_number=order, carrier=carrier, warehouse_id=warehouse_id, source=source, status=status,
-                   unmatched=unmatched, reason_id=reason_id, reason_text=reason_text, return_date=rd, note=note, version=1, created_by=ctx.user.id,
-                   claim_amount=0, claim_paid_amount=0, claim_status="none", claim_evidence="", claim_note="")
-    for i, it in enumerate(items or []):
-        c.items.append(ReturnItem(workspace_id=ctx.workspace_id, position=i, product_code=it["product_code"].strip().upper(),
-                                  variation=it.get("variation", ""), qty_expected=int(it.get("qty", it.get("qty_expected", 0)))))
-    db.add(c)
-    return c
+def bump(c: ReturnCase) -> None:
+    c.version += 1
+    c.updated_at = now()
 
 
-# ----------------------------------------------------------------------------- import (file / orders)
+# ----------------------------------------------------------------------------- derived state
 
-def plan_groups(db: Session, ws: uuid.UUID, groups: list[dict]) -> list[dict]:
-    """Decide for every group what a commit would do. outcome: new | add_items | exists."""
-    out = []
-    for g in groups:
-        ex = find_existing(db, ws, g["tracking_code"], g["order_number"], g["order_channel"])
-        p = {**g, "outcome": "new", "case_id": None, "case_number": None, "new_items": g["items"], "skipped_items": []}
-        if ex:
-            have = {(i.product_code.upper(), norm(i.variation)) for i in ex.items}
-            fresh = [i for i in g["items"] if (i["product_code"].upper(), norm(i["variation"])) not in have]
-            skipped = [i for i in g["items"] if i not in fresh]
-            p.update(case_id=str(ex.id), case_number=ex.number, new_items=fresh, skipped_items=skipped,
-                     outcome="add_items" if (fresh and ex.status == "expected") else "exists")
-            if p["outcome"] == "exists":
-                p["new_items"] = []
-                p["skipped_items"] = g["items"]
-        out.append(p)
+def matched_receipts(db: Session, c: ReturnCase) -> list[ReturnReceipt]:
+    return list(db.scalars(select(ReturnReceipt).where(ReturnReceipt.case_id == c.id, ReturnReceipt.active,
+                                                       ReturnReceipt.match_state == "matched").order_by(ReturnReceipt.received_at)))
+
+
+def refresh(db: Session, c: ReturnCase) -> None:
+    """Recompute the derived columns of one case from its items, parcels, receipts and internal status."""
+    db.flush()
+    items = [i for i in c.items if i.active]
+    parcels = [p for p in c.parcels if p.active]
+    receipts = matched_receipts(db, c)
+    received_parcels = [p for p in parcels if p.received_at is not None]
+    no_return = c.no_physical_return or c.obligation == "not_required"
+    has_receipt = bool(received_parcels or receipts)
+    names = {p.carrier_name or "Chưa xác định" for p in parcels}
+    codes = [p.tracking_code for p in parcels]
+    shared = bool(codes) and db.scalar(
+        select(ReturnParcel.id).join(ReturnCase, ReturnCase.id == ReturnParcel.case_id)
+        .where(ReturnParcel.workspace_id == c.workspace_id, ReturnParcel.tracking_code.in_(codes), ReturnParcel.case_id != c.id,
+               ReturnParcel.active, ~ReturnCase.source_inactive).limit(1)) is not None
+    c.data_conflict = bool(c.financial_conflict or c.obligation_conflict or c.obligation == "verify" or shared or len(names) > 1
+                           or c.verification_status in ("source_rebuild_pending", "source_conflict")
+                           or any(p.carrier_conflict and p.carrier_origin != "manual" for p in parcels))
+    counted = bool(items) and all(i.qty_received is not None for i in items)
+    parcel_ids = {p.id for p in parcels}
+    parcel_proofs = [r for r in receipts if r.parcel_id in parcel_ids and r.sku_evidence]
+    order_receipts = [r for r in receipts if r.parcel_id is None]
+    evidence_complete = (len(received_parcels) == len(parcels) and len(parcel_proofs) == len(parcels)
+                         and all(r.sku_evidence for r in order_receipts))
+    c.quantity_known = counted and not c.inspection_partial and (c.inspection_status != "pending" or evidence_complete)
+    c.expected_qty = sum(i.qty_expected for i in items)
+    c.received_qty = sum(i.qty_received or 0 for i in items)
+    c.parcel_count, c.received_parcels = len(parcels), len(received_parcels)
+    c.has_receipt = has_receipt
+    times = [p.received_at for p in received_parcels] + [r.received_at for r in receipts]
+    c.received_at = min(times) if times else None
+    c.received_full = bool(has_receipt and c.quantity_known and c.received_qty == c.expected_qty and len(received_parcels) == len(parcels)
+                           and not c.inspection_stale and not c.data_conflict)
+    c.goods_problem = bool(has_receipt and (c.inspection_status not in ("pending", "full")
+                                            or (c.quantity_known and c.received_qty < c.expected_qty)))
+    c.carrier = "" if not parcels else ("Nhiều hãng / cần xác minh" if len(names) > 1 else next((p.carrier_name for p in parcels if p.carrier_name), ""))
+    c.primary_state = facts.primary_state(processing_status=c.processing_status, no_return_required=no_return, has_receipt=has_receipt,
+                                          data_conflict=c.data_conflict, shipping_state=c.shipping_state, obligation=c.obligation)
+    db.flush()
+
+
+def refresh_sharing(db: Session, ws: uuid.UUID, codes: Iterable[str], extra: Iterable[uuid.UUID] = ()) -> None:
+    """Refresh every case that carries one of ``codes`` (sharing a code is itself a conflict) plus ``extra`` ids."""
+    ids = set(extra)
+    code_list = sorted({c for c in codes if c})
+    for i in range(0, len(code_list), 2000):
+        ids |= set(db.scalars(select(ReturnParcel.case_id).where(ReturnParcel.workspace_id == ws,
+                                                                 ReturnParcel.tracking_code.in_(code_list[i:i + 2000]))))
+    db.flush()
+    for c in db.scalars(select(ReturnCase).where(ReturnCase.id.in_(ids)).order_by(ReturnCase.id).execution_options(populate_existing=True)):
+        refresh(db, c)
+
+
+def is_overdue(c: ReturnCase, today: date | None = None) -> bool:
+    """Reference rule: only against the expected arrival date a manager entered."""
+    return bool(not c.has_receipt and not (c.no_physical_return or c.obligation == "not_required")
+                and c.expected_at and c.expected_at < (today or today_local()))
+
+
+def overdue_condition(today: date):
+    return and_(~ReturnCase.has_receipt, ~ReturnCase.no_physical_return, ReturnCase.obligation != "not_required",
+                ReturnCase.expected_at.is_not(None), ReturnCase.expected_at < today)
+
+
+# ----------------------------------------------------------------------------- serialisation
+
+def user_names(db: Session, ids: Iterable) -> dict:
+    ids = {x for x in ids if x}
+    return {u.id: (u.full_name or u.email) for u in db.scalars(select(m.User).where(m.User.id.in_(ids)))} if ids else {}
+
+
+def item_dict(i: ReturnItem, conds: dict[str, dict]) -> dict:
+    cond = conds.get(i.condition_code)
+    d = {"id": i.id, "item_key": i.item_key, "sku_id": i.sku_id, "seller_sku": i.seller_sku, "product_code": i.product_code,
+         "name": i.name, "variation": i.variation, "color": i.color, "size": i.size, "unit_amount": i.unit_amount,
+         "qty_expected": i.qty_expected, "qty_received": i.qty_received, "qty_good": i.qty_good, "qty_damaged": i.qty_damaged,
+         "qty_missing": i.qty_missing, "condition_code": i.condition_code,
+         "condition_label": cond["label"] if cond else None, "restockable": bool(cond and cond["restockable"]),
+         "disposition": i.disposition, "restocked_qty": i.restocked_qty, "active": i.active, "note": i.note}
+    d["restock_remaining"] = eng.restock_remaining(d) if d["restockable"] and i.disposition in ("restock", "pending") else 0
+    return d
+
+
+def parcel_dict(p: ReturnParcel, names: dict) -> dict:
+    return {"id": str(p.id), "tracking_code": p.tracking_code, "carrier_id": str(p.carrier_id) if p.carrier_id else None,
+            "carrier_name": p.carrier_name, "source_carrier": p.source_carrier, "carrier_origin": p.carrier_origin,
+            "carrier_conflict": p.carrier_conflict and p.carrier_origin != "manual", "active": p.active, "received_at": iso(p.received_at),
+            "received_by_name": names.get(p.received_by, "")}
+
+
+def case_brief(c: ReturnCase, reasons: dict[int, dict], names: dict, claims: dict | None = None) -> dict:
+    r = reasons.get(c.reason_id) if c.reason_id else None
+    money = (claims or {}).get(c.id) or {"open": 0, "total": 0, "requested": 0, "approved": 0, "received": 0}
+    return {
+        "id": str(c.id), "number": c.number, "order_channel": c.order_channel, "shop": c.shop, "external_id": c.external_id,
+        "workflow": c.workflow, "workflow_label": WORKFLOW_LABEL.get(c.workflow, c.workflow), "order_number": c.order_number,
+        "warehouse_id": c.warehouse_id, "source": c.source, "carrier": c.carrier,
+        "tracking_codes": [p.tracking_code for p in c.parcels if p.active],
+        "platform_status": c.platform_status, "platform_substatus": c.platform_substatus, "return_type": c.return_type,
+        "reason_id": c.reason_id, "reason_label": r["label"] if r else (c.reason_text or None), "reason_side": r["side"] if r else None,
+        "reason_text": c.reason_text, "reason_group": c.reason_group, "reason_group_label": facts.REASON_GROUPS.get(c.reason_group),
+        "return_date": iso(c.return_date), "ordered_at": iso(c.ordered_at), "cancelled_at": iso(c.cancelled_at),
+        "obligation": c.obligation, "obligation_label": facts.OBLIGATION_LABEL.get(c.obligation), "obligation_verified": c.obligation_verified,
+        "shipping_state": c.shipping_state, "shipping_label": facts.SHIPPING_LABEL.get(c.shipping_state),
+        "order_amount": c.order_amount, "refund_amount": c.refund_amount, "goods_value": c.goods_value, "refund_paid": c.refund_paid,
+        "refund_only": c.refund_only, "financial_conflict": c.financial_conflict,
+        "primary_state": c.primary_state, "state_label": facts.PRIMARY_STATE_LABEL.get(c.primary_state, c.primary_state),
+        "has_receipt": c.has_receipt, "data_conflict": c.data_conflict, "quantity_known": c.quantity_known,
+        "received_full": c.received_full, "goods_problem": c.goods_problem, "expected_qty": c.expected_qty,
+        "received_qty": c.received_qty, "parcel_count": c.parcel_count, "received_parcels": c.received_parcels,
+        "received_at": iso(c.received_at), "inspection_status": c.inspection_status,
+        "inspection_label": eng.CONDITION_LABEL.get(c.inspection_status, c.inspection_status),
+        "inspection_partial": c.inspection_partial, "inspection_stale": c.inspection_stale, "inspected_at": iso(c.inspected_at),
+        "processing_status": c.processing_status, "processing_label": eng.PROCESSING.get(c.processing_status, c.processing_status),
+        "assigned_to": str(c.assigned_to) if c.assigned_to else None, "assigned_name": names.get(c.assigned_to, ""),
+        "expected_at": iso(c.expected_at), "overdue": is_overdue(c), "no_physical_return": c.no_physical_return,
+        "verification_status": c.verification_status, "verification_result": c.verification_result, "location": c.location,
+        "source_inactive": c.source_inactive, "note": c.note, "version": c.version, "created_at": iso(c.created_at),
+        "updated_at": iso(c.updated_at), "claims": money,
+    }
+
+
+def claim_totals(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    out: dict[uuid.UUID, dict] = {}
+    if not ids:
+        return out
+    for cl in db.scalars(select(ReturnClaim).where(ReturnClaim.case_id.in_(ids))):
+        t = out.setdefault(cl.case_id, {"open": 0, "total": 0, "requested": 0, "approved": 0, "received": 0})
+        t["total"] += 1
+        t["open"] += cl.status in eng.OPEN_CLAIMS
+        t["requested"] += cl.requested or 0
+        t["approved"] += cl.approved or 0
+        t["received"] += (cl.received or 0) if cl.received_on else 0
     return out
 
 
-def commit_groups(db: Session, ctx: Ctx, groups: list[dict], source: str) -> dict:
-    ensure_defaults(db, ctx.workspace_id)
-    reasons = reasons_map(db, ctx.workspace_id)
-    plan = plan_groups(db, ctx.workspace_id, groups)
-    created = added = skipped = 0
-    case_ids: list[str] = []
-    offset = 0
-    for p in plan:
-        if p["outcome"] == "exists":
-            skipped += 1
-            continue
-        if p["outcome"] == "add_items":
-            c = db.get(ReturnCase, uuid.UUID(p["case_id"]))
-            base = len(c.items)
-            for i, it in enumerate(p["new_items"]):
-                c.items.append(ReturnItem(workspace_id=c.workspace_id, position=base + i, product_code=it["product_code"], variation=it["variation"],
-                                          qty_expected=it["qty"]))
-            bump(c)
-            log(db, ctx, c, "import_items", f"Bổ sung {len(p['new_items'])} dòng hàng từ dữ liệu nhập.", {"items": p["new_items"], "source": source})
-            added += len(p["new_items"])
-            case_ids.append(str(c.id))
-            continue
-        c = new_case(db, ctx, tracking=p["tracking_code"], order=p["order_number"], channel=p["order_channel"], carrier=p["carrier"], source=source,
-                     reason_id=match_reason(p["reason_text"], reasons), reason_text=p["reason_text"],
-                     return_date=date.fromisoformat(p["return_date"]), items=p["items"], number_offset=offset)
-        offset += 1
-        db.flush()
-        log(db, ctx, c, "create", f"Tạo hồ sơ hoàn dự kiến từ {'file đã nhập' if source == 'import' else 'đơn hàng'}.",
-            {"source": source, "items": len(p["items"])})
-        created += 1
-        case_ids.append(str(c.id))
-    db.flush()
-    return {"created": created, "items_added": added, "skipped_existing": skipped, "case_ids": case_ids}
+def briefs(db: Session, ws: uuid.UUID, rows: list[ReturnCase]) -> list[dict]:
+    reasons = reasons_map(db, ws)
+    names = user_names(db, [c.assigned_to for c in rows])
+    claims = claim_totals(db, [c.id for c in rows])
+    conds = conditions_by_code(db, ws)
+    return [{**case_brief(c, reasons, names, claims), "items": [item_dict(i, conds) for i in c.items if i.active]} for c in rows]
 
 
-# ----------------------------------------------------------------------------- receiving
-
-def scan_receive(db: Session, ctx: Ctx, raw_code: str, warehouse_id: int | None = None, carrier: str = "") -> dict:
-    code = clean_code(raw_code)
-    if not code:
-        fail("Chưa nhập mã vận đơn.")
-    check_warehouse(db, ctx.workspace_id, warehouse_id)
-    c = find_by_scan(db, ctx.workspace_id, code)
-    if c is not None:
-        c = get_case(db, ctx, c.id, lock=True)
-        if c.status == "expected":
-            c.status, c.received_at, c.received_by = "received", now(), ctx.user.id
-            if warehouse_id:
-                c.warehouse_id = warehouse_id
-            if carrier and not c.carrier:
-                c.carrier = carrier
-            bump(c)
-            log(db, ctx, c, "receive", f"Nhận kiện theo mã {code}.", {"code": code, "result": "matched"})
-            db.commit()
-            return {"result": "matched", "message": f"Đã nhận kiện {code} (khớp hồ sơ {c.number}).", "case": full_case(db, c)}
-        when = f" lúc {c.received_at.astimezone().strftime('%H:%M %d/%m')}" if c.received_at else ""
-        db.rollback()
-        return {"result": "duplicate", "message": f"Mã {code} đã quét trước đó{when}: hồ sơ {c.number} đang ở trạng thái “{eng.STATUS_LABEL[c.status]}”.",
-                "case": full_case(db, c)}
-    for attempt in range(3):
-        try:
-            with db.begin_nested():
-                c = new_case(db, ctx, tracking=code, carrier=carrier, warehouse_id=warehouse_id, source="scan", status="received", unmatched=True,
-                             note="Kiện nhận không có hồ sơ dự kiến (quét trực tiếp).", number_offset=attempt)
-                c.received_at, c.received_by = now(), ctx.user.id
-                db.flush()
-            break
-        except IntegrityError as e:
-            if "uq_return_case_tracking" in str(e.orig):  # someone scanned the same code at the same moment
-                existing = find_by_scan(db, ctx.workspace_id, code)
-                if existing is not None:
-                    return {"result": "duplicate", "message": f"Mã {code} vừa được quét bởi người khác (hồ sơ {existing.number}).",
-                            "case": full_case(db, existing)}
-            if attempt == 2:
-                raise
-    log(db, ctx, c, "receive", f"Nhận kiện không có hồ sơ dự kiến, mã {code}.", {"code": code, "result": "unmatched"})
-    db.commit()
-    return {"result": "unmatched", "message": f"Mã {code} không có trong danh sách dự kiến: đã tạo hồ sơ {c.number} (đánh dấu “không khớp”).",
-            "case": full_case(db, c)}
+def claim_dict(cl: ReturnClaim, names: dict) -> dict:
+    return {"id": str(cl.id), "parcel_id": str(cl.parcel_id) if cl.parcel_id else None, "claim_type": cl.claim_type,
+            "responsible_party": cl.responsible_party, "carrier_name": cl.carrier_name,
+            "assigned_to": str(cl.assigned_to) if cl.assigned_to else None, "assigned_name": names.get(cl.assigned_to, ""),
+            "status": cl.status, "status_label": eng.CLAIM_STATUS.get(cl.status, cl.status), "reason": cl.reason,
+            "deadline": iso(cl.deadline), "requested": cl.requested, "approved": cl.approved, "received": cl.received,
+            "received_on": iso(cl.received_on), "opened_at": iso(cl.opened_at), "closed_at": iso(cl.closed_at), "version": cl.version}
 
 
-def receive_manual(db: Session, ctx: Ctx, c: ReturnCase, warehouse_id: int | None = None) -> None:
-    require_status(c, "expected", action="nhận kiện")
-    check_warehouse(db, ctx.workspace_id, warehouse_id)
-    c.status, c.received_at, c.received_by = "received", now(), ctx.user.id
-    if warehouse_id:
-        c.warehouse_id = warehouse_id
-    bump(c)
-    log(db, ctx, c, "receive", "Nhận kiện thủ công.", {"result": "manual"})
+def event_dict(e: ReturnEvent, names: dict) -> dict:
+    return {"id": e.id, "at": iso(e.at), "by": names.get(e.user_id, ""), "action": e.action, "code": e.code, "message": e.message,
+            "data": {k: v for k, v in (e.data or {}).items() if k not in ("payload", "response")}}
 
 
-# ----------------------------------------------------------------------------- inspection
-
-def _items_by_id(c: ReturnCase) -> dict[int, ReturnItem]:
-    return {i.id: i for i in c.items}
-
-
-def save_inspection(db: Session, ctx: Ctx, c: ReturnCase, items: list[dict], *, note: str | None = None, reason_id: int | None = None,
-                    set_reason: bool = False) -> None:
-    require_status(c, "received", "inspecting", action="ghi nhận kiểm đếm")
-    by_id = _items_by_id(c)
-    errs: list[str] = []
-    for u in items:
-        it = by_id.get(u["id"])
-        if it is None:
-            errs.append(f"Dòng #{u['id']} không thuộc hồ sơ này.")
-            continue
-        errs += eng.validate_counts({**u, "product_code": it.product_code, "variation": it.variation})
-    if errs:
-        fail("Số liệu kiểm đếm không hợp lệ.", errs)
-    for u in items:
-        it = by_id[u["id"]]
-        cid = u.get("condition_id")
-        if cid:
-            check_condition(db, c.workspace_id, cid, keep=it.condition_id)
-        it.qty_received, it.qty_good, it.qty_damaged, it.qty_missing = u["qty_received"], u["qty_good"], u["qty_damaged"], u["qty_missing"]
-        it.condition_id = cid or None
-        if u.get("note") is not None:
-            it.note = u["note"]
-    if note is not None:
-        c.note = note
-    if set_reason:
-        check_reason(db, c.workspace_id, reason_id)
-        c.reason_id = reason_id
-    if c.status == "received":
-        c.status = "inspecting"
-    bump(c)
-    log(db, ctx, c, "inspect_save", "Lưu tiến độ kiểm đếm.", {"items": len(items)})
+def case_full(db: Session, ctx: Ctx, c: ReturnCase) -> dict:
+    ws = c.workspace_id
+    conds = conditions_by_code(db, ws)
+    events = list(db.scalars(select(ReturnEvent).where(ReturnEvent.case_id == c.id).order_by(ReturnEvent.id.desc()).limit(200)))
+    claims = list(db.scalars(select(ReturnClaim).where(ReturnClaim.case_id == c.id).order_by(ReturnClaim.opened_at.desc())))
+    inspections = list(db.scalars(select(ReturnInspection).where(ReturnInspection.case_id == c.id).order_by(ReturnInspection.id.desc()).limit(50)))
+    media = list(db.scalars(select(ReturnMedia).where(ReturnMedia.case_id == c.id).order_by(ReturnMedia.created_at)))
+    receipts = list(db.scalars(select(ReturnReceipt).where(ReturnReceipt.case_id == c.id).order_by(ReturnReceipt.received_at)))
+    names = user_names(db, [c.assigned_to, *(p.received_by for p in c.parcels), *(e.user_id for e in events),
+                            *(x.assigned_to for x in claims), *(x.user_id for x in inspections), *(r.recorded_by for r in receipts)])
+    d = case_brief(c, reasons_map(db, ws), names, claim_totals(db, [c.id]))
+    d["items"] = [item_dict(i, conds) for i in c.items]
+    d["parcels"] = [parcel_dict(p, names) for p in c.parcels]
+    d["claim_list"] = [claim_dict(x, names) for x in claims]
+    d["events"] = [event_dict(e, names) for e in events]
+    d["inspections"] = [{"id": x.id, "at": iso(x.at), "by": names.get(x.user_id, ""), "condition": x.condition,
+                         "condition_label": eng.CONDITION_LABEL.get(x.condition, x.condition), "parcel_id": str(x.parcel_id) if x.parcel_id else None,
+                         "note": x.note, "location": x.location, "items": x.items} for x in inspections]
+    d["media"] = [{"id": str(x.id), "filename": x.filename, "mime": x.mime, "size": x.size, "created_at": iso(x.created_at)} for x in media]
+    d["receipts"] = [{"id": str(r.id), "received_at": iso(r.received_at), "by": r.employee_source or names.get(r.recorded_by, ""),
+                      "tracking_code": r.tracking_code, "source": r.source, "courier_name": r.courier_name, "active": r.active,
+                      "match_state": r.match_state, "sku_evidence": r.sku_evidence} for r in receipts]
+    return d
 
 
-def complete_inspection(db: Session, ctx: Ctx, c: ReturnCase) -> None:
-    require_status(c, "received", "inspecting", action="hoàn tất kiểm đếm")
-    conds = conditions_map(db, c.workspace_id)
-    plain = [{**item_dict(i, conds), "id": i.id} for i in c.items]
-    errs = eng.validate_inspection(plain, conds)
-    if errs:
-        fail("Chưa thể hoàn tất kiểm đếm.", errs)
-    for it in c.items:
-        d = item_dict(it, conds)
-        it.disposition = eng.apply_default_disposition(d, conds.get(it.condition_id) if it.condition_id else None)
-    c.status, c.inspected_at, c.inspected_by = "inspected", now(), ctx.user.id
-    bump(c)
-    v = sum(eng.variance(item_dict(i, conds)) for i in c.items)
-    log(db, ctx, c, "inspect_complete", "Hoàn tất kiểm đếm.", {"variance": v, "good": sum(i.qty_good for i in c.items),
-                                                              "damaged": sum(i.qty_damaged for i in c.items), "missing": sum(i.qty_missing for i in c.items)})
+# ----------------------------------------------------------------------------- listing
+
+STATE_FILTERS = ("unreceived", "received", "required", "needs_check", "goods_problem", "received_full", "received_short", "refund_only",
+                 "refund_missing", "overdue", "claims", "cancelled", "not_required", "compensation", "waiting_inspection", "inspected")
+DATE_TYPES = ("requested", "ordered", "cancelled", "received", "imported")
 
 
-def reopen_inspection(db: Session, ctx: Ctx, c: ReturnCase) -> None:
-    require_status(c, "inspected", action="mở lại kiểm đếm")
-    if any(i.restocked_qty > 0 for i in c.items):
-        fail("Không thể mở lại kiểm đếm vì đã có hàng được nhập lại kho.", status=409)
-    c.status, c.inspected_at, c.inspected_by = "inspecting", None, None
-    for it in c.items:
-        it.disposition = "pending"
-    bump(c)
-    log(db, ctx, c, "inspect_reopen", "Mở lại kiểm đếm.")
+def _has_claim(*cond):
+    return exists().where(ReturnClaim.case_id == ReturnCase.id, *cond)
 
 
-def add_item(db: Session, ctx: Ctx, c: ReturnCase, code: str, variation: str, qty_expected: int) -> ReturnItem:
-    require_status(c, "expected", "received", "inspecting", action="thêm dòng hàng")
-    code = code.strip().upper()
-    if not code:
-        fail("Mã sản phẩm không được để trống.")
-    if qty_expected < 0:
-        fail("Số lượng dự kiến không được âm.")
-    if any(i.product_code == code and norm(i.variation) == norm(variation) for i in c.items) and qty_expected > 0:
-        fail(f"Dòng {code} đã có trong hồ sơ.", status=409)
-    it = ReturnItem(workspace_id=c.workspace_id, position=len(c.items), product_code=code, variation=variation.strip(), qty_expected=qty_expected)
-    c.items.append(it)
-    bump(c)
-    log(db, ctx, c, "item_add", f"Thêm dòng hàng {code}.", {"product_code": code, "variation": variation, "qty_expected": qty_expected})
-    return it
+def _redelivered():
+    """Cancelled / failed orders confirmed as delivered to the customer again (V25 "phát lại hàng thành công")."""
+    from ..models_returns_v25 import ReturnCaseExtras
+    return exists().where(ReturnCaseExtras.case_id == ReturnCase.id, ReturnCaseExtras.redelivery_confirmed.is_(True))
 
 
-def remove_item(db: Session, ctx: Ctx, c: ReturnCase, item_id: int) -> None:
-    require_status(c, "expected", "received", "inspecting", action="xóa dòng hàng")
-    it = _items_by_id(c).get(item_id)
-    if it is None:
-        raise HTTPException(404, "Không tìm thấy dòng hàng.")
-    if it.qty_expected > 0:
-        fail("Dòng có số lượng dự kiến không thể xóa (chỉ xóa được dòng thêm tay tại bàn kiểm). Hãy ghi nhận thực nhận = 0.", status=409)
-    c.items.remove(it)
-    bump(c)
-    log(db, ctx, c, "item_remove", f"Xóa dòng hàng {it.product_code}.", {"product_code": it.product_code})
+def state_condition(state: str):
+    no_return = or_(ReturnCase.no_physical_return, ReturnCase.obligation == "not_required")
+    if state.startswith("primary:"):
+        return ReturnCase.primary_state == state[8:]
+    table = {
+        "unreceived": lambda: and_(~ReturnCase.has_receipt, ~no_return),
+        "received": lambda: ReturnCase.has_receipt,
+        "required": lambda: and_(ReturnCase.obligation == "required", ~no_return),
+        "needs_check": lambda: ReturnCase.primary_state.in_(facts.NEEDS_CHECK_STATES),
+        "goods_problem": lambda: ReturnCase.goods_problem,
+        "received_full": lambda: ReturnCase.received_full,
+        "received_short": lambda: and_(ReturnCase.has_receipt, ReturnCase.quantity_known, ReturnCase.received_qty < ReturnCase.expected_qty),
+        "refund_only": lambda: ReturnCase.refund_only,
+        "refund_missing": lambda: and_(ReturnCase.refund_paid, ReturnCase.refund_amount > 0, ~ReturnCase.has_receipt, ~no_return),
+        "overdue": lambda: overdue_condition(today_local()),
+        "claims": lambda: _has_claim(ReturnClaim.status.in_(eng.OPEN_CLAIMS)),
+        "cancelled": lambda: ReturnCase.source_cancelled,
+        "not_required": lambda: no_return,
+        "compensation": lambda: _has_claim(ReturnClaim.received > 0, ReturnClaim.received_on.is_not(None)),
+        "waiting_inspection": lambda: and_(ReturnCase.has_receipt, or_(ReturnCase.inspection_status == "pending",
+                                                                       ReturnCase.inspection_partial, ReturnCase.inspection_stale)),
+        "inspected": lambda: and_(ReturnCase.inspection_status != "pending", ~ReturnCase.inspection_partial, ~ReturnCase.inspection_stale),
+        "redelivered": _redelivered,
+    }
+    if state in table:
+        return table[state]()
+    if state in facts.PRIMARY_STATE_LABEL:
+        return ReturnCase.primary_state == state
+    fail("Bộ lọc trạng thái không hợp lệ.")
 
 
-# ----------------------------------------------------------------------------- aftercare
+def case_conditions(ctx: Ctx, f: dict[str, Any]) -> list:
+    where = [ReturnCase.workspace_id == ctx.workspace_id]
+    if not f.get("include_inactive"):
+        where.append(~ReturnCase.source_inactive)
+    if is_staff(ctx):
+        where.append(own_case_condition(ctx.user.id))
+    for key, col in (("workflow", ReturnCase.workflow), ("channel", ReturnCase.order_channel), ("shop", ReturnCase.shop),
+                     ("warehouse_id", ReturnCase.warehouse_id), ("assigned_to", ReturnCase.assigned_to),
+                     ("processing_status", ReturnCase.processing_status), ("reason_group", ReturnCase.reason_group),
+                     ("source", ReturnCase.source), ("carrier", ReturnCase.carrier)):
+        if f.get(key) not in (None, ""):
+            where.append(col == f[key])
+    if f.get("state"):
+        where.append(state_condition(f["state"]))
+    if f.get("claim") == "open":
+        where.append(_has_claim(ReturnClaim.status.in_(eng.OPEN_CLAIMS)))
+    elif f.get("claim") == "resolved":
+        where.append(_has_claim(ReturnClaim.status.in_(eng.ENDED_CLAIMS)))
+    d_from, d_to = f.get("date_from"), f.get("date_to")
+    if d_from or d_to:
+        kind = f.get("date_type") or "requested"
+        if kind not in DATE_TYPES:
+            fail("Loại ngày không hợp lệ.")
+        a = date.fromisoformat(d_from) if d_from else date(2000, 1, 1)
+        b = date.fromisoformat(d_to) if d_to else date(2100, 1, 1)
+        if a > b:
+            fail("Ngày bắt đầu phải trước ngày kết thúc.")
+        if kind == "requested":
+            where += [ReturnCase.return_date >= a, ReturnCase.return_date <= b]
+        else:
+            start, end = day_bounds(a, b)
+            col = {"ordered": ReturnCase.ordered_at, "cancelled": ReturnCase.cancelled_at, "received": ReturnCase.received_at,
+                   "imported": ReturnCase.created_at}[kind]
+            where += [col >= start, col < end]
+    q = (f.get("q") or "").strip()
+    if q:
+        like = f"%{q}%"
+        where.append(or_(ReturnCase.external_id.ilike(like), ReturnCase.order_number.ilike(like), ReturnCase.number.ilike(like),
+                         exists().where(ReturnParcel.case_id == ReturnCase.id, ReturnParcel.tracking_code.ilike(like)),
+                         exists().where(ReturnItem.case_id == ReturnCase.id,
+                                        or_(ReturnItem.product_code.ilike(like), ReturnItem.seller_sku.ilike(like)))))
+    return where
 
-def set_dispositions(db: Session, ctx: Ctx, c: ReturnCase, updates: list[dict]) -> None:
-    require_status(c, "inspected", action="chọn hướng xử lý")
-    conds = conditions_map(db, c.workspace_id)
-    by_id = _items_by_id(c)
-    errs = []
-    for u in updates:
-        it = by_id.get(u["id"])
-        if it is None:
-            errs.append(f"Dòng #{u['id']} không thuộc hồ sơ này.")
-            continue
-        e = eng.validate_disposition(item_dict(it, conds), u["disposition"], conds.get(it.condition_id) if it.condition_id else None)
-        if e:
-            errs.append(e)
-    if errs:
-        fail("Hướng xử lý không hợp lệ.", errs)
-    for u in updates:
-        it = by_id[u["id"]]
-        it.disposition = u["disposition"]
-        if u.get("note") is not None:
-            it.note = u["note"]
-    bump(c)
-    log(db, ctx, c, "disposition", "Cập nhật hướng xử lý.", {"items": [{"id": u["id"], "disposition": u["disposition"]} for u in updates]})
+
+ORDERING = {
+    "recent": lambda: (ReturnCase.created_at.desc(), ReturnCase.number.desc()),
+    "date": lambda: (ReturnCase.return_date.desc(), ReturnCase.number),
+    "oldest": lambda: (ReturnCase.return_date.asc(), ReturnCase.created_at.asc()),
+    "oldest_received": lambda: (ReturnCase.received_at.asc().nulls_last(), ReturnCase.created_at.asc()),
+    "carrier": lambda: (ReturnCase.carrier.asc(), ReturnCase.return_date.asc()),
+    "value": lambda: (ReturnCase.goods_value.desc().nulls_last(), ReturnCase.return_date.asc()),
+    "overdue": lambda: (ReturnCase.expected_at.asc().nulls_last(), ReturnCase.return_date.asc()),
+}
+
+
+def list_cases(db: Session, ctx: Ctx, filters: dict[str, Any], *, limit: int = 100, offset: int = 0, order: str = "recent") -> tuple[int, list[ReturnCase]]:
+    where = case_conditions(ctx, filters)
+    total = db.scalar(select(func.count()).select_from(ReturnCase).where(*where)) or 0
+    rows = list(db.scalars(select(ReturnCase).where(*where).order_by(*ORDERING[order]()).limit(limit).offset(offset)))
+    return total, rows
+
+
+def state_counts(db: Session, ctx: Ctx) -> dict[str, int]:
+    out = {s: 0 for s in facts.PRIMARY_STATE_LABEL}
+    for state, n in db.execute(select(ReturnCase.primary_state, func.count()).where(*case_conditions(ctx, {})).group_by(ReturnCase.primary_state)):
+        out[state] = n
+    return out
+
+
+# ----------------------------------------------------------------------------- creation
+
+def next_numbers(db: Session, ws: uuid.UUID, count: int) -> list[str]:
+    """Case numbers RT-YYYYMMDD-### (callers hold lock_returns)."""
+    prefix = f"RT-{today_local():%Y%m%d}-"
+    n = db.scalar(select(func.count()).select_from(ReturnCase).where(ReturnCase.workspace_id == ws, ReturnCase.number.like(prefix + "%"))) or 0
+    return [f"{prefix}{n + 1 + i:03d}" for i in range(count)]
+
+
+def blank_case(ctx: Ctx, **kw: Any) -> ReturnCase:
+    base = dict(id=uuid.uuid4(), workspace_id=ctx.workspace_id, order_channel="", shop="", workflow="customer_return", order_number="",
+                carrier="", warehouse_id=None, source="manual", platform_status="", platform_substatus="", return_type="",
+                reason_id=None, reason_text="", reason_group="other", return_date=today_local(), obligation="verify",
+                obligation_verified=False, obligation_conflict=False, shipping_state="unknown", refund_paid=False, refund_only=False,
+                source_cancelled=False, financial_conflict=False, source_rows=[], source_hash="", source_inactive=False,
+                processing_status="pending", no_physical_return=False, location="", verification_status="pending", verification_result="",
+                inspection_status="pending", inspection_partial=False, inspection_stale=False, primary_state="verify", has_receipt=False,
+                data_conflict=False, quantity_known=False, received_full=False, goods_problem=False, expected_qty=0, received_qty=0,
+                parcel_count=0, received_parcels=0, note="", version=1, created_by=ctx.user.id)
+    base.update(kw)
+    return ReturnCase(**base)
+
+
+def new_item(ctx: Ctx, position: int, *, item_key: str, product_code: str, qty_expected: int, **kw: Any) -> ReturnItem:
+    base = dict(workspace_id=ctx.workspace_id, position=position, item_key=item_key, product_code=product_code[:100].strip().upper() or "KHONG-RO-MA",
+                sku_id="", seller_sku="", name="", variation="", color="", size="", unit_amount=None, qty_expected=qty_expected,
+                qty_received=None, qty_good=0, qty_damaged=0, qty_missing=0, condition_code="", disposition="pending", restocked_qty=0,
+                active=True, note="")
+    base.update(kw)
+    return ReturnItem(**base)
 
 
 def sku_family_map(db: Session, ws: uuid.UUID) -> dict[str, str]:
@@ -514,7 +547,7 @@ def sku_family_map(db: Session, ws: uuid.UUID) -> dict[str, str]:
     return out
 
 
-def _unit_cost(db: Session, ws: uuid.UUID, code: str, variation: str, fam_map: dict[str, str] | None = None) -> int | None:
+def unit_cost(db: Session, ws: uuid.UUID, code: str, variation: str, fam_map: dict[str, str] | None = None) -> int | None:
     """Cost of one sale unit (same resolution as Retail); falls back to the product family when a SKU code has no cost of its own."""
     from ..routers.retail import resolve_line
     tried = []
@@ -531,181 +564,7 @@ def _unit_cost(db: Session, ws: uuid.UUID, code: str, variation: str, fam_map: d
     return None
 
 
-def restock_item(db: Session, ctx: Ctx, c: ReturnCase, item_id: int, qty: int | None, warehouse_id: int | None = None) -> dict:
-    """Move good units of one line back into the stock ledger. Idempotent through the movement ref_key and never above qty_good."""
-    require_status(c, "inspected", action="nhập lại kho")
-    it = _items_by_id(c).get(item_id)
-    if it is None:
-        raise HTTPException(404, "Không tìm thấy dòng hàng.")
-    conds = conditions_map(db, c.workspace_id)
-    cond = conds.get(it.condition_id) if it.condition_id else None
-    if it.disposition not in ("restock", "pending"):
-        fail(f"Dòng {it.product_code} đang chọn hướng “{eng.DISPOSITION_LABEL[it.disposition]}”, hãy đổi sang “Nhập lại kho” trước.", status=409)
-    e = eng.validate_disposition(item_dict(it, conds), "restock", cond)
-    if e:
-        fail(e)
-    remaining = eng.restock_remaining({"qty_good": it.qty_good, "restocked_qty": it.restocked_qty})
-    if remaining <= 0:
-        fail(f"Dòng {it.product_code} đã nhập kho đủ {it.restocked_qty}/{it.qty_good}.", status=409)
-    q = remaining if qty is None else int(qty)
-    if q <= 0:
-        fail("Số lượng nhập kho phải lớn hơn 0.")
-    if q > remaining:
-        fail(f"Chỉ còn {remaining} hàng tốt có thể nhập kho (đã nhập {it.restocked_qty}/{it.qty_good}).")
-    check_warehouse(db, c.workspace_id, warehouse_id)
-    if warehouse_id:
-        c.warehouse_id = warehouse_id
-    new_total = it.restocked_qty + q
-    key = f"return_restock:{it.id}:{new_total}"
-    already = db.scalar(select(StockMovement.id).where(StockMovement.workspace_id == c.workspace_id, StockMovement.ref_key == key))
-    mv = None
-    if not already:
-        mv = inv.add_movement(db, c.workspace_id, it.product_code, q, "return_restock", warehouse_id=c.warehouse_id, variation=it.variation,
-                              ref_type="return_case", ref_id=str(c.id), ref_key=key, unit_cost=_unit_cost(db, c.workspace_id, it.product_code, it.variation),
-                              note=f"Nhập lại kho từ hồ sơ hoàn {c.number}", user_id=ctx.user.id)
-    it.restocked_qty = new_total
-    it.disposition = "restock"
-    bump(c)
-    log(db, ctx, c, "restock", f"Nhập lại kho {q} × {it.product_code}.", {"item_id": it.id, "qty": q, "restocked_total": new_total, "ref_key": key,
-                                                                         "idempotent_replay": bool(already)})
-    return {"qty": q, "restocked_total": new_total, "ref_key": key, "movement_id": mv.id if mv is not None and mv.id else None}
+def carriers_catalog(db: Session, ws: uuid.UUID) -> list[dict]:
+    from .wms import carriers_for_inference
+    return carriers_for_inference(db, ws)
 
-
-def resolve_case(db: Session, ctx: Ctx, c: ReturnCase) -> None:
-    require_status(c, "inspected", action="đánh dấu đã xử lý")
-    errs = eng.validate_resolve([item_dict(i, conditions_map(db, c.workspace_id)) for i in c.items])
-    if errs:
-        fail("Chưa thể đánh dấu đã xử lý.", errs)
-    c.status, c.resolved_at = "resolved", now()
-    bump(c)
-    log(db, ctx, c, "resolve", "Đánh dấu đã xử lý xong.")
-
-
-def close_case(db: Session, ctx: Ctx, c: ReturnCase) -> None:
-    require_status(c, "resolved", action="đóng hồ sơ")
-    if c.claim_status in ("filed", "approved"):
-        fail("Khiếu nại đơn vị vận chuyển chưa kết thúc (chờ duyệt hoặc chờ bồi thường). Hoàn tất khiếu nại trước khi đóng hồ sơ.", status=409)
-    c.status, c.closed_at = "closed", now()
-    bump(c)
-    log(db, ctx, c, "close", "Đóng hồ sơ (không thể sửa nữa).")
-
-
-def reopen_case(db: Session, ctx: Ctx, c: ReturnCase) -> None:
-    require_status(c, "resolved", action="mở lại hồ sơ")
-    c.status, c.resolved_at = "inspected", None
-    bump(c)
-    log(db, ctx, c, "reopen", "Mở lại hồ sơ đã xử lý.")
-
-
-def cancel_case(db: Session, ctx: Ctx, c: ReturnCase, note: str) -> None:
-    require_status(c, "expected", "received", "inspecting", action="hủy hồ sơ")
-    if not note or len(note.strip()) < 3:
-        fail("Cần ghi lý do hủy hồ sơ.")
-    if any(i.restocked_qty > 0 for i in c.items):
-        fail("Hồ sơ đã có hàng nhập lại kho nên không thể hủy.", status=409)
-    c.status = "cancelled"
-    c.note = (c.note + "\n" if c.note else "") + f"Hủy: {note.strip()}"
-    bump(c)
-    log(db, ctx, c, "cancel", f"Hủy hồ sơ: {note.strip()}", {"note": note.strip()})
-
-
-def update_header(db: Session, ctx: Ctx, c: ReturnCase, fields: dict[str, Any]) -> None:
-    require_status(c, "expected", "received", "inspecting", "inspected", "resolved", action="sửa thông tin hồ sơ")
-    if "reason_id" in fields:
-        check_reason(db, c.workspace_id, fields["reason_id"])
-        c.reason_id = fields["reason_id"]
-    if "warehouse_id" in fields:
-        check_warehouse(db, c.workspace_id, fields["warehouse_id"])
-        c.warehouse_id = fields["warehouse_id"]
-    for k in ("reason_text", "carrier", "note", "order_channel", "order_number"):
-        if fields.get(k) is not None:
-            setattr(c, k, fields[k].strip() if k != "note" else fields[k])
-    if fields.get("tracking_code") is not None:
-        if c.status != "expected":
-            fail("Chỉ sửa được mã vận đơn khi hồ sơ còn ở trạng thái dự kiến.", status=409)
-        c.tracking_code = clean_code(fields["tracking_code"])
-    if fields.get("return_date"):
-        c.return_date = date.fromisoformat(fields["return_date"])
-    bump(c)
-    log(db, ctx, c, "update", "Cập nhật thông tin hồ sơ.", {"fields": sorted(k for k, v in fields.items() if v is not None or k in ("reason_id", "warehouse_id"))})
-
-
-# ----------------------------------------------------------------------------- claims
-
-def claim_file(db: Session, ctx: Ctx, c: ReturnCase, amount: int, note: str, evidence: str) -> None:
-    require_status(c, "expected", "received", "inspecting", "inspected", "resolved", action="gửi khiếu nại")
-    if "filed" not in eng.CLAIM_TRANSITIONS.get(c.claim_status, set()):
-        fail(f"Khiếu nại đang ở trạng thái “{eng.CLAIM_LABEL[c.claim_status]}”, không thể gửi lại.", status=409)
-    errs = eng.validate_claim(amount, note)
-    if errs:
-        fail("Khiếu nại không hợp lệ.", errs)
-    c.claim_status, c.claim_amount, c.claim_note, c.claim_evidence = "filed", amount, note.strip(), evidence.strip()
-    c.claim_paid_amount = 0
-    bump(c)
-    log(db, ctx, c, "claim_file", f"Gửi khiếu nại đơn vị vận chuyển {amount:,} đ.".replace(",", "."), {"amount": amount, "note": note, "evidence": evidence})
-
-
-def claim_decide(db: Session, ctx: Ctx, c: ReturnCase, decision: str, note: str) -> None:
-    require_status(c, "expected", "received", "inspecting", "inspected", "resolved", action="ghi nhận kết quả khiếu nại")
-    if decision not in eng.CLAIM_TRANSITIONS.get(c.claim_status, set()) or decision not in ("approved", "rejected"):
-        fail(f"Không thể chuyển khiếu nại từ “{eng.CLAIM_LABEL[c.claim_status]}” sang “{eng.CLAIM_LABEL.get(decision, decision)}”.", status=409)
-    c.claim_status = decision
-    if note:
-        c.claim_note = (c.claim_note + "\n" if c.claim_note else "") + note.strip()
-    bump(c)
-    log(db, ctx, c, f"claim_{decision}", "Đơn vị vận chuyển chấp nhận khiếu nại." if decision == "approved" else "Đơn vị vận chuyển từ chối khiếu nại.",
-        {"note": note})
-
-
-def claim_paid(db: Session, ctx: Ctx, c: ReturnCase, paid_amount: int | None) -> None:
-    require_status(c, "expected", "received", "inspecting", "inspected", "resolved", action="ghi nhận bồi thường")
-    if "paid" not in eng.CLAIM_TRANSITIONS.get(c.claim_status, set()):
-        fail(f"Khiếu nại phải được chấp nhận trước khi ghi nhận bồi thường (hiện: “{eng.CLAIM_LABEL[c.claim_status]}”).", status=409)
-    amt = c.claim_amount if paid_amount is None else paid_amount
-    if amt <= 0:
-        fail("Số tiền bồi thường phải lớn hơn 0.")
-    c.claim_status, c.claim_paid_amount = "paid", amt
-    bump(c)
-    log(db, ctx, c, "claim_paid", f"Ghi nhận bồi thường {amt:,} đ.".replace(",", "."), {"paid_amount": amt})
-
-
-# ----------------------------------------------------------------------------- listing
-
-def list_cases(db: Session, ws: uuid.UUID, *, status: str | None = None, q: str | None = None, source: str | None = None, channel: str | None = None,
-               carrier: str | None = None, date_from: str | None = None, date_to: str | None = None, unmatched: bool | None = None,
-               claim_status: str | None = None, limit: int = 100, offset: int = 0, order: str = "recent") -> tuple[int, list[ReturnCase]]:
-    where = [ReturnCase.workspace_id == ws]
-    if status:
-        sts = [s for s in status.split(",") if s]
-        where.append(ReturnCase.status.in_(sts))
-    if source:
-        where.append(ReturnCase.source == source)
-    if channel:
-        where.append(ReturnCase.order_channel == channel)
-    if carrier:
-        where.append(ReturnCase.carrier.ilike(f"%{carrier}%"))
-    if unmatched is not None:
-        where.append(ReturnCase.unmatched == unmatched)
-    if claim_status:
-        where.append(ReturnCase.claim_status == claim_status)
-    if date_from:
-        where.append(ReturnCase.return_date >= date.fromisoformat(date_from))
-    if date_to:
-        where.append(ReturnCase.return_date <= date.fromisoformat(date_to))
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        where.append(ReturnCase.tracking_code.ilike(like) | ReturnCase.order_number.ilike(like) | ReturnCase.number.ilike(like)
-                     | exists().where(ReturnItem.case_id == ReturnCase.id, ReturnItem.product_code.ilike(like)))
-    total = db.scalar(select(func.count()).select_from(ReturnCase).where(*where)) or 0
-    ordering = {"recent": (ReturnCase.created_at.desc(), ReturnCase.number.desc()),
-                "oldest_received": (ReturnCase.received_at.asc().nulls_last(), ReturnCase.created_at.asc()),
-                "oldest": (ReturnCase.return_date.asc(), ReturnCase.created_at.asc())}[order]
-    rows = list(db.scalars(select(ReturnCase).where(*where).order_by(*ordering).limit(limit).offset(offset)))
-    return total, rows
-
-
-def status_counts(db: Session, ws: uuid.UUID) -> dict[str, int]:
-    out = {s: 0 for s in ("expected", "received", "inspecting", "inspected", "resolved", "closed", "cancelled")}
-    for st, n in db.execute(select(ReturnCase.status, func.count()).where(ReturnCase.workspace_id == ws).group_by(ReturnCase.status)):
-        out[st] = n
-    return out

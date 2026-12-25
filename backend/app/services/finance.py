@@ -156,6 +156,15 @@ def order_dict(o: m.RetailOrder) -> dict:
     return d
 
 
+def without_finance(order: dict) -> dict:
+    """A retail order for someone who may follow orders but has no finance access: no cost, profit or customer contact."""
+    a = order["amounts"]
+    return {**order, "finance_hidden": True, "phone": "", "address": "", "shipping_cost": None, "other_cost": None,
+            "lines": [{**ln, "unit_cost": None, "cost_key": "", "cost_origin": "", "cost_note": ""} for ln in order["lines"]],
+            "amounts": {**a, "cogs": None, "missing_cost": False, "direct_other": None, "profit_before_allocation": None,
+                        "allocated_expense": None, "profit": None, "lines": [{**x, "cogs": None} for x in a["lines"]]}}
+
+
 def retail_report(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> dict:
     orders = list(db.scalars(select(m.RetailOrder).where(m.RetailOrder.workspace_id == ws, m.RetailOrder.date >= date.fromisoformat(d_from),
                                                           m.RetailOrder.date <= date.fromisoformat(d_to))))

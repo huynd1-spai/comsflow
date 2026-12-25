@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, del, get, post } from '../lib/api'
 import { fmtNum } from '../lib/format'
-import { Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Button, Card, Empty, ErrorBox, Field, Modal, Notice, Spinner, Table, Td, Copyable, useConfirm } from './ui'
 import { HandoverStatusBadge, MutationError, OrderCell, ReadOnlyNotice, useWmsAccess } from './wms-ui'
-import { beep, fmtDateTime, lsGet, type Handover, type HandoverScanResponse } from './wms-model'
+import { fmtDateTime, lsGet, type Handover, type HandoverScanResponse } from './wms-model'
+import { playSound } from './wms-scanner'
 
 const SCAN_TONE = {
   ok: 'bg-emerald-600 text-white', duplicate: 'bg-amber-400 text-ink-900', rejected: 'bg-rose-600 text-white', not_found: 'bg-rose-600 text-white',
@@ -14,8 +15,9 @@ const SCAN_TONE = {
 const SCAN_TITLE = { ok: 'ĐÃ THÊM VÀO PHIẾU', duplicate: 'ĐÃ CÓ TRONG PHIẾU', rejected: 'KHÔNG THÊM ĐƯỢC', not_found: 'KHÔNG TÌM THẤY' } as const
 
 export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
+  const [ask, askDialog] = useConfirm()
   const qc = useQueryClient()
-  const { canWrite } = useWmsAccess()
+  const { canManage: canWrite } = useWmsAccess()
   const detail = useQuery({ queryKey: ['wms', 'handover', id], queryFn: () => get<Handover>(`/wms/handovers/${id}`) })
   const h = detail.data
   const [code, setCode] = useState('')
@@ -40,11 +42,11 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
         try {
           const r = await post<HandoverScanResponse>(`/wms/handovers/${id}/scan`, { code: c })
           setResult(r)
-          if (sound) beep(r.result === 'ok' ? 'ok' : r.result === 'duplicate' ? 'warn' : 'error')
+          if (sound) playSound(r.result === 'ok' ? 'success' : r.result === 'duplicate' ? 'duplicate' : 'error')
           await qc.invalidateQueries({ queryKey: ['wms', 'handover', id] })
         } catch (e) {
           setResult({ result: 'error', code: c, message: e instanceof ApiError ? e.message : 'Không kết nối được máy chủ.' })
-          if (sound) beep('error')
+          if (sound) playSound('error')
           if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['wms', 'handover', id] })
         }
       }
@@ -61,12 +63,12 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
   }
 
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['wms'] }) }
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã gỡ kiện khỏi phiếu bàn giao.' },
     mutationFn: (sid: string) => del(`/wms/handovers/${id}/shipments/${sid}`),
     onSuccess: refresh,
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
   })
-  const cancel = useMutation({
+  const cancel = useMutation({ meta: { success: 'Đã hủy phiếu bàn giao.' },
     mutationFn: () => post(`/wms/handovers/${id}/cancel`, { version: h!.version, reason }),
     onSuccess: () => { setCancelling(false); setReason(''); refresh() },
     onError: (e) => { if (e instanceof ApiError && e.status === 409) refresh() },
@@ -99,14 +101,15 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
               {h.status === 'confirmed' && (
                 <div className="mt-3 grid gap-2 rounded-lg bg-ink-50 p-3 text-sm sm:grid-cols-4">
                   <div>Đã quét<div className="num text-lg font-bold">{fmtNum(h.expected_count)}</div></div>
-                  <div>Vận chuyển thực nhận<div className="num text-lg font-bold">{fmtNum(h.carrier_count)}</div></div>
-                  <div>Chênh lệch<div className={`num text-lg font-bold ${h.discrepancy ? 'text-rose-600' : 'text-emerald-600'}`}>{(h.discrepancy ?? 0) > 0 ? '+' : ''}{fmtNum(h.discrepancy)}</div></div>
+                  <div>Vận chuyển thực nhận<div className="num text-lg font-bold">{h.carrier_count == null ? 'Không đếm' : fmtNum(h.carrier_count)}</div></div>
+                  <div>Chênh lệch<div className={`num text-lg font-bold ${h.discrepancy ? 'text-rose-600' : h.discrepancy === 0 ? 'text-emerald-600' : ''}`}>{h.discrepancy == null ? '—' : `${h.discrepancy > 0 ? '+' : ''}${fmtNum(h.discrepancy)}`}</div></div>
                   <div>Xác nhận<div className="font-medium">{h.confirmed_by_name || '—'} · {fmtDateTime(h.confirmed_at)}</div></div>
                   {h.confirm_note && <div className="sm:col-span-4">Ghi chú xác nhận: <span className="whitespace-pre-line">{h.confirm_note}</span></div>}
                 </div>
               )}
             </Card>
 
+            {h.status === 'cancelled' && h.cancel_reason && <Notice tone="info">Lý do hủy: {h.cancel_reason}</Notice>}
             {h.status !== 'open' && <Notice tone={h.status === 'confirmed' ? 'success' : 'warning'}>{h.status === 'confirmed' ? 'Phiếu đã xác nhận và không thể chỉnh sửa. Lịch sử được giữ nguyên.' : 'Phiếu đã hủy; các vận đơn đã được trả về trạng thái "Đã quét xuất kho".'}</Notice>}
             {open && !canWrite && <ReadOnlyNotice />}
 
@@ -144,12 +147,12 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
                     {ships.map((s, i) => (
                       <tr key={s.id}>
                         <Td right>{i + 1}</Td>
-                        <Td className="font-mono"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(s.tracking_code)}`}>{s.tracking_code}</Link></Td>
+                        <Td className="font-mono"><Copyable value={s.tracking_code} label="mã vận đơn"><Link className="text-brand-700 hover:underline" to={`/wms/shipments?q=${encodeURIComponent(s.tracking_code)}`}>{s.tracking_code}</Link></Copyable></Td>
                         <Td><OrderCell s={s} /></Td>
                         <Td>{s.carrier_name || '—'}</Td>
                         <Td className="num whitespace-nowrap">{fmtDateTime(s.scanned_at)}</Td>
                         <Td>{s.scanned_by_name || '—'}</Td>
-                        <Td>{open && canWrite && <button className="rounded p-1 text-rose-600 hover:bg-rose-50" aria-label={`Gỡ ${s.tracking_code} khỏi phiếu`} onClick={() => remove.mutate(s.id)}><Trash2 className="h-4 w-4" /></button>}</Td>
+                        <Td>{open && canWrite && <button className="rounded p-1 text-rose-600 hover:bg-rose-50" aria-label={`Gỡ ${s.tracking_code} khỏi phiếu`} onClick={() => ask({ title: 'Gỡ kiện khỏi phiếu?', confirmLabel: 'Gỡ kiện', variant: 'danger', body: <>Vận đơn <b>{s.tracking_code}</b> sẽ ra khỏi phiếu bàn giao này. Lượt quét vẫn được giữ.</>, onConfirm: () => remove.mutate(s.id) })}><Trash2 className="h-4 w-4" /></button>}</Td>
                       </tr>
                     ))}
                   </Table>
@@ -164,27 +167,29 @@ export function HandoverWorkspace({ id, onBack }: { id: string; onBack: () => vo
 
           {confirming && <ConfirmDialog h={h} count={ships.length} onClose={() => setConfirming(false)} onDone={() => { setConfirming(false); refresh() }} />}
           <Modal open={cancelling} title="Hủy phiếu bàn giao" onClose={() => setCancelling(false)}
-            footer={<><Button variant="secondary" onClick={() => setCancelling(false)}>Không hủy</Button><Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>Xác nhận hủy phiếu</Button></>}>
+            footer={<><Button variant="secondary" onClick={() => setCancelling(false)}>Không hủy</Button><Button variant="danger" loading={cancel.isPending} disabled={reason.trim().length < 8} onClick={() => cancel.mutate()}>Xác nhận hủy phiếu</Button></>}>
             <div className="space-y-3 text-sm">
-              <p>Phiếu <b>{h.number}</b> chuyển sang <b>Đã hủy</b>. <b>{fmtNum(ships.length)}</b> kiện trong phiếu được giải phóng và quay về "Đã quét xuất kho" (không bị hủy); phiếu đã hủy không mở lại được.</p>
-              <Field label="Lý do (không bắt buộc)"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+              <p>Phiếu <b>{h.number}</b> chuyển sang <b>Đã hủy</b>. <b>{fmtNum(ships.length)}</b> kiện trong phiếu được giải phóng và quay về "Đã tít đơn" (không bị hủy); phiếu đã hủy không mở lại được.</p>
+              <Field label="Lý do (ít nhất 8 ký tự) *"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
               <MutationError error={cancel.error} />
             </div>
           </Modal>
         </>
       )}
+      {askDialog}
     </div>
   )
 }
 
 function ConfirmDialog({ h, count, onClose, onDone }: { h: Handover; count: number; onClose: () => void; onDone: () => void }) {
-  const [carrierCount, setCarrierCount] = useState(String(count))
+  const [carrierCount, setCarrierCount] = useState('')
   const [note, setNote] = useState('')
+  const given = carrierCount.trim() !== ''
   const n = Number(carrierCount)
-  const valid = carrierCount.trim() !== '' && Number.isInteger(n) && n >= 0
-  const diff = valid ? n - count : 0
+  const valid = !given || (Number.isInteger(n) && n >= 0)
+  const diff = given && valid ? n - count : 0
   const save = useMutation({
-    mutationFn: () => post(`/wms/handovers/${h.id}/confirm`, { version: h.version, carrier_count: n, note }),
+    mutationFn: () => post(`/wms/handovers/${h.id}/confirm`, { version: h.version, carrier_count: given ? n : null, note }),
     onSuccess: onDone,
     onError: (e) => { if (e instanceof ApiError && e.status === 409) onDone() },
   })
@@ -196,12 +201,12 @@ function ConfirmDialog({ h, count, onClose, onDone }: { h: Handover; count: numb
         <Notice tone="warning">Sau khi xác nhận, phiếu <b>không thể sửa</b> và {fmtNum(count)} kiện chuyển sang "Đã bàn giao". Hãy đếm lại cùng nhân viên vận chuyển trước khi xác nhận.</Notice>
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg bg-ink-50 p-3">Đã quét trong phiếu<div className="num text-2xl font-bold">{fmtNum(count)}</div></div>
-          <Field label="Số kiện vận chuyển thực nhận *">
+          <Field label="Số kiện vận chuyển thực nhận (nên đếm)">
             <input type="number" min={0} autoFocus value={carrierCount} onChange={(e) => setCarrierCount(e.target.value)} className="!text-lg" />
           </Field>
         </div>
-        <div aria-live="polite" className={`rounded-lg p-3 font-medium ${diff === 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
-          {valid ? (diff === 0 ? 'Khớp số kiện.' : `Chênh lệch ${diff > 0 ? '+' : ''}${diff} kiện (${diff < 0 ? 'vận chuyển nhận thiếu' : 'vận chuyển nhận dư'}). Bắt buộc ghi chú lý do.`) : 'Nhập số nguyên không âm.'}
+        <div aria-live="polite" className={`rounded-lg p-3 font-medium ${!given ? 'bg-ink-50 text-ink-700' : valid && diff === 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
+          {!given ? 'Chưa nhập số đếm của vận chuyển: phiếu được xác nhận theo danh sách kiện.' : valid ? (diff === 0 ? 'Khớp số kiện.' : `Chênh lệch ${diff > 0 ? '+' : ''}${diff} kiện (${diff < 0 ? 'vận chuyển nhận thiếu' : 'vận chuyển nhận dư'}). Bắt buộc ghi chú lý do.`) : 'Nhập số nguyên không âm.'}
         </div>
         <Field label={diff !== 0 ? 'Ghi chú chênh lệch *' : 'Ghi chú (không bắt buộc)'} hint="Hệ thống chỉ ghi nhận số lượng chênh lệch; chưa chỉ rõ kiện nào thiếu/dư.">
           <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -234,7 +239,7 @@ function HandoverPrint({ h }: { h: Handover }) {
         <p style={{ textAlign: 'center' }}>Số: <b>{h.number}</b>{h.status !== 'confirmed' && <b> — {h.status === 'open' ? 'BẢN NHÁP (CHƯA XÁC NHẬN)' : 'ĐÃ HỦY'}</b>}</p>
         <p>Đơn vị vận chuyển: <b>{h.carrier_name}</b> &nbsp;|&nbsp; Kho: {h.warehouse_name ?? '—'} &nbsp;|&nbsp; Ngày tạo: {fmtDateTime(h.created_at)}</p>
         <p>Số kiện đã quét: <b>{h.status === 'confirmed' ? h.expected_count : ships.length}</b>
-          {h.status === 'confirmed' && <> &nbsp;|&nbsp; Vận chuyển thực nhận: <b>{h.carrier_count}</b> &nbsp;|&nbsp; Chênh lệch: <b>{(h.discrepancy ?? 0) > 0 ? '+' : ''}{h.discrepancy}</b></>}</p>
+          {h.status === 'confirmed' && h.carrier_count != null && <> &nbsp;|&nbsp; Vận chuyển thực nhận: <b>{h.carrier_count}</b> &nbsp;|&nbsp; Chênh lệch: <b>{(h.discrepancy ?? 0) > 0 ? '+' : ''}{h.discrepancy}</b></>}</p>
         {h.note && <p>Ghi chú: {h.note}</p>}
         {h.confirm_note && <p>Ghi chú xác nhận: {h.confirm_note}</p>}
         <table>

@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
 import { useAuth } from '../context/AuthContext'
-import { Badge, Button, ErrorBox, Modal, Notice } from './ui'
+import { Badge, Notice } from './ui'
+export { ConfirmDialog } from './ui'
 import type { MasterStatus } from './master-model'
 
 /** Only roles with `can.master_write` may create/edit/delete Master Data (server enforces it as well). */
@@ -25,26 +25,6 @@ export function StatusSelect({ value, onChange, label = 'Trạng thái' }: { val
         <option value="inactive">Ngừng dùng</option>
       </select>
     </label>
-  )
-}
-
-export function ConfirmDialog({ title, children, confirmLabel = 'Xóa', loading, error, onConfirm, onClose }:
-  { title: string; children: ReactNode; confirmLabel?: string; loading?: boolean; error?: unknown; onConfirm: () => void; onClose: () => void }) {
-  return (
-    <Modal
-      open title={title} onClose={onClose}
-      footer={(
-        <>
-          <Button variant="ghost" onClick={onClose}>Hủy</Button>
-          <Button variant="danger" loading={loading} onClick={onConfirm}>{confirmLabel}</Button>
-        </>
-      )}
-    >
-      <div className="space-y-3 text-sm">
-        <div>{children}</div>
-        <ErrorBox error={error} />
-      </div>
-    </Modal>
   )
 }
 

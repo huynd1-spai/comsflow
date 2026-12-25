@@ -3,19 +3,21 @@ import { RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ReadOnlyNotice, today, toInt, useCanWrite, useLookups } from '../../components/production-parts'
 import { REASON_LABEL, fmtDateTime, type StockLevel, type StockMovement } from '../../components/production-model'
-import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, Table, Td, Toast } from '../../components/ui'
+import { StockInSettingCard } from '../../components/production-stock-in-setting'
 import { usePeriod } from '../../context/PeriodContext'
 import { get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 export default function ProductionStock() {
   const qc = useQueryClient()
   const canWrite = useCanWrite()
   const lk = useLookups()
   const { from, to } = usePeriod()
-  const [wh, setWh] = useState('')
-  const [search, setSearch] = useState('')
-  const [onlyIssues, setOnlyIssues] = useState(false)
+  const [wh, setWh] = useKept('ProductionStock.wh', '')
+  const [search, setSearch] = useKept('ProductionStock.search', '')
+  const [onlyIssues, setOnlyIssues] = useKept('ProductionStock.onlyIssues', false)
   const [mvCode, setMvCode] = useState('')
   const [mvReason, setMvReason] = useState('')
   const [mvFrom, setMvFrom] = useState('')
@@ -43,13 +45,16 @@ export default function ProductionStock() {
 
   return (
     <>
-      <PageHeader title="Tồn kho" subtitle="Sổ kho dùng chung: tồn hiện tại = tổng các dòng nhập/xuất. Phiếu nhập từ sản xuất, hoàn hàng và đồng bộ xuất bán đều ghi vào sổ này."
+      <PageHeader title="Sổ kho ERP" subtitle="Sổ kho dùng chung với Kho vận / Hàng hoàn: tồn = tổng các dòng nhập/xuất theo mã sản phẩm. Dự kiến sản xuất KHÔNG dùng sổ này."
         actions={canWrite ? <><Button variant="secondary" onClick={() => { sync.reset(); setSyncOpen(true) }}><RefreshCw className="h-4 w-4" />Đồng bộ xuất bán từ đơn hàng</Button>
           <Button onClick={() => setAdjust({ code: '' })}><SlidersHorizontal className="h-4 w-4" />Điều chỉnh tồn</Button></> : undefined} />
-      <div className="space-y-4">
+      <div className="space-y-6">
         <ReadOnlyNotice />
-        {flash && <Notice tone="success">{flash}</Notice>}
+        <Toast message={flash} />
+        <Notice tone="info">Nhận hàng theo lệnh sản xuất không ghi vào sổ này. Hàng chỉ vào sổ khi duyệt QC và đã bật thiết lập “Nhập kho khi duyệt QC” bên dưới. Tồn dùng để dự kiến sản xuất là tồn khai báo theo mã · màu · size ở trang Dự kiến sản xuất. Cần nhập kho vào sổ thì dùng "Điều chỉnh tồn" (loại "Nhập kho tay").</Notice>
         <Notice tone="warning">Tồn kho chỉ giảm theo doanh số khi bạn bấm "Đồng bộ xuất bán từ đơn hàng". Đơn TikTok/Shopee lấy từ file đã nhập (chưa có kết nối API), nên chưa nhập file thì chưa trừ tồn. Số âm nghĩa là đã bán nhiều hơn tồn ghi sổ.</Notice>
+
+        <StockInSettingCard />
 
         <Card title="Tồn hiện tại" padded={false}>
           <div className="flex flex-wrap items-end gap-3 p-4 pb-2">
@@ -61,7 +66,7 @@ export default function ProductionStock() {
           <ErrorBox error={levels.error} />
           {levels.isLoading && <Spinner />}
           {levels.data && (rows.length === 0 ? <div className="p-4"><Empty>Không có sản phẩm nào.</Empty></div> : (
-            <Table head={[{ label: 'Sản phẩm' }, { label: 'Tồn', right: true }, { label: 'Ghi chú' }, { label: '', right: true }]}>
+            <Table paginate unit="sản phẩm" head={[{ label: 'Sản phẩm' }, { label: 'Tồn', right: true }, { label: 'Ghi chú' }, { label: '', right: true }]}>
               {rows.map((r) => (
                 <tr key={r.product_code}><Td><b>{r.product_code}</b><div className="text-xs text-ink-500">{r.name}</div></Td>
                   <Td right className={r.on_hand < 0 ? 'font-semibold text-rose-600' : r.on_hand === 0 ? 'text-ink-500' : ''}>{fmtNum(r.on_hand)}</Td>
@@ -83,7 +88,7 @@ export default function ProductionStock() {
           <ErrorBox error={moves.error} />
           {moves.isLoading && <Spinner />}
           {moves.data && (moves.data.length === 0 ? <div className="p-4"><Empty>Chưa có dòng sổ kho phù hợp.</Empty></div> : (
-            <Table head={[{ label: 'Thời điểm' }, { label: 'Sản phẩm' }, { label: 'Lý do' }, { label: 'Số lượng', right: true }, { label: 'Đơn giá', right: true }, { label: 'Kho' }, { label: 'Tham chiếu / ghi chú' }]}>
+            <Table paginate unit="dòng" pageParam="p88" head={[{ label: 'Thời điểm' }, { label: 'Sản phẩm' }, { label: 'Lý do' }, { label: 'Số lượng', right: true }, { label: 'Đơn giá', right: true }, { label: 'Kho' }, { label: 'Tham chiếu / ghi chú' }]}>
               {moves.data.map((m) => (
                 <tr key={m.id}><Td className="whitespace-nowrap">{fmtDateTime(m.at)}</Td><Td>{m.product_code}</Td><Td>{REASON_LABEL[m.reason] ?? m.reason}</Td>
                   <Td right className={m.qty < 0 ? 'text-rose-600' : 'text-emerald-600'}>{m.qty > 0 ? '+' : ''}{fmtNum(m.qty)}</Td><Td right>{m.unit_cost ? fmtVnd(m.unit_cost) : '—'}</Td>
@@ -131,7 +136,7 @@ function AdjustModal({ code, onClose, onDone }: { code: string; onClose: () => v
   }
   return (
     <Modal open title="Điều chỉnh tồn kho" onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button><Button type="submit" form="adj-form" loading={save.isPending}>Ghi điều chỉnh</Button></>}>
-      <form id="adj-form" onSubmit={submit} className="space-y-3" noValidate>
+      <form id="adj-form" onSubmit={submit} className="space-y-3">
         <Notice tone="warning">Điều chỉnh tạo một dòng mới trong sổ kho (không sửa dòng cũ) và được ghi nhật ký. Dùng cho kiểm kê, hàng hỏng, nhập đầu kỳ.</Notice>
         <datalist id="adj-products">{lk.data?.products.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</datalist>
         <label className="field block"><span>Mã sản phẩm</span><input list="adj-products" autoFocus={!code} value={c} onChange={(e) => setC(e.target.value)} /></label>

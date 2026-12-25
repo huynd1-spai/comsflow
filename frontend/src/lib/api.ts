@@ -4,9 +4,15 @@ const WS_KEY = 'comsflow.workspace'
 export const session = {
   get token() { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } },
   set token(v: string | null) { try { v ? localStorage.setItem(TOKEN_KEY, v) : localStorage.removeItem(TOKEN_KEY) } catch { /* private mode */ } },
-  get workspace() { try { return localStorage.getItem(WS_KEY) } catch { return null } },
-  set workspace(v: string | null) { try { v ? localStorage.setItem(WS_KEY, v) : localStorage.removeItem(WS_KEY) } catch { /* private mode */ } },
+  /** Per tab (sessionStorage) so switching workspace in one tab never redirects another tab's requests; localStorage only seeds new tabs. */
+  get workspace() { try { return sessionStorage.getItem(WS_KEY) ?? localStorage.getItem(WS_KEY) } catch { return null } },
+  set workspace(v: string | null) {
+    try {
+      if (v) { sessionStorage.setItem(WS_KEY, v); localStorage.setItem(WS_KEY, v) } else { sessionStorage.removeItem(WS_KEY); localStorage.removeItem(WS_KEY) }
+    } catch { /* private mode */ }
+  },
 }
+export const TOKEN_STORAGE_KEY = TOKEN_KEY
 
 export class ApiError extends Error {
   status: number
@@ -33,7 +39,7 @@ function messageOf(detail: unknown, status: number): string {
 type Query = Record<string, string | number | boolean | null | undefined>
 
 export async function api<T = unknown>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   opts: { body?: unknown; query?: Query; form?: FormData } = {},
 ): Promise<T> {
@@ -48,7 +54,9 @@ export async function api<T = unknown>(
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(opts.body)
   }
-  const res = await fetch(url, { method, headers, body })
+  let res: Response
+  try { res = await fetch(url, { method, headers, body }) }
+  catch { throw new ApiError(0, 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại; nội dung đang nhập vẫn được giữ.', null) }
   if (res.status === 204) return undefined as T
   const text = await res.text()
   let data: unknown = null
@@ -56,7 +64,9 @@ export async function api<T = unknown>(
   if (!res.ok) {
     const detail = data && typeof data === 'object' && 'detail' in data ? (data as { detail: unknown }).detail : data
     if (res.status === 401) { session.token = null; window.dispatchEvent(new Event('comsflow:unauthorized')) }
-    throw new ApiError(res.status, messageOf(detail, res.status), detail)
+    // A gateway or crash page is not a message for people.
+    const temporary = res.status >= 500 && (typeof detail !== 'object' || detail === null)
+    throw new ApiError(res.status, temporary ? `Máy chủ đang gặp lỗi tạm thời (mã ${res.status}). Vui lòng thử lại sau ít phút.` : messageOf(detail, res.status), detail)
   }
   return data as T
 }
@@ -64,5 +74,6 @@ export async function api<T = unknown>(
 export const get = <T,>(path: string, query?: Query) => api<T>('GET', path, { query })
 export const post = <T,>(path: string, body?: unknown, query?: Query) => api<T>('POST', path, { body, query })
 export const put = <T,>(path: string, body?: unknown) => api<T>('PUT', path, { body })
+export const patch = <T,>(path: string, body?: unknown) => api<T>('PATCH', path, { body })
 export const del = <T,>(path: string, query?: Query) => api<T>('DELETE', path, { query })
 export const upload = <T,>(path: string, form: FormData) => api<T>('POST', path, { form })

@@ -1,5 +1,6 @@
 // Marketing / KOC module: API payload types, labels and small helpers. Shapes mirror backend/app/routers/marketing.py and services/marketing*.py.
 import { session } from '../lib/api'
+import type { SampleRow } from './marketing-ref-model'
 
 export type Tone = 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'brand'
 
@@ -18,16 +19,11 @@ export const CAMPAIGN_TONE: Record<string, Tone> = { draft: 'amber', active: 'gr
 export const CAMPAIGN_NEXT: Record<CampaignStatus, CampaignStatus[]> = { draft: ['active', 'closed'], active: ['closed'], closed: [] }
 
 export const BOOKING_LABEL: Record<string, string> = {
-  draft: 'Nháp', confirmed: 'Đã chốt', in_progress: 'Đang thực hiện', delivered: 'Đã giao', settled: 'Đã tất toán', cancelled: 'Đã hủy',
+  draft: 'Chờ xác nhận', confirmed: 'Đã xác nhận', in_progress: 'Đang triển khai', delivered: 'Hoàn thành', settled: 'Đã tất toán', cancelled: 'Đã hủy',
 }
 export const BOOKING_TONE: Record<string, Tone> = { draft: 'amber', confirmed: 'blue', in_progress: 'brand', delivered: 'green', settled: 'gray', cancelled: 'red' }
-export const BOOKING_NEXT: Record<BookingStatus, BookingStatus[]> = {
-  draft: ['confirmed', 'cancelled'], confirmed: ['in_progress', 'draft', 'cancelled'], in_progress: ['delivered', 'cancelled'],
-  delivered: ['settled', 'in_progress', 'cancelled'], settled: [], cancelled: [],
-}
-export const BOOKING_ACTION: Record<string, string> = {
-  confirmed: 'Chốt booking', in_progress: 'Bắt đầu thực hiện', delivered: 'Đánh dấu đã giao', settled: 'Tất toán', draft: 'Về Nháp', cancelled: 'Hủy booking',
-}
+/** Any status may follow any other; only the optional "Đã tất toán" has conditions (checked by the server). */
+export const BOOKING_STATUS_LIST: BookingStatus[] = ['draft', 'confirmed', 'in_progress', 'delivered', 'cancelled', 'settled']
 export const BOOKING_LIVE: BookingStatus[] = ['confirmed', 'in_progress', 'delivered']
 
 export const CONTENT_TYPE_LABEL: Record<string, string> = { video: 'Video', live: 'LIVE', followup: 'Follow-up' }
@@ -50,20 +46,25 @@ export interface KocRow {
 export interface AgencyRow {
   id: string; code: string; name: string; phone: string; email: string; status: 'active' | 'inactive'; note: string; bookings: number; kocs: number
   committed: number; total_due: number; paid: number; outstanding: number; gmv: number; orders: number; roi: number | null; open_bookings: number
+  booking_fee: number; agency_fee: number; sample_cost: number; recorded_cost: number; member_kocs: number
+  contact_name: string; owner_name: string; coop_status: string; reference_fee: number | null; contract: string; profile_version: number
 }
 export interface Campaign {
   id: string; code: string; name: string; start_date: string; end_date: string; budget: number; status: CampaignStatus; status_label: string; goal: string
   product_codes: string[]; note: string; version: number
   bookings_count: number; cancelled_bookings: number; committed: number; accrued: number; spent: number; gmv: number; orders: number; roi: number | null
+  agency_fee: number; sample_cost: number; recorded_cost: number
   has_budget: boolean; remaining: number | null; used_pct: number | null; over_committed: boolean; over_spent: boolean; over_budget: boolean
-  bookings?: Booking[]; sample_cost?: number
+  bookings?: Booking[]
 }
 export interface Money {
   fixed_fee: number; commission_percent: number; verified_gmv: number; commission_due: number; bonus: number; total_due: number; paid: number; outstanding: number; overpaid: number
 }
 export interface Deliverables { videos: number; lives: number; followups: number }
 export interface Booking {
-  id: string; campaign_id: string; campaign_code: string | null; campaign_name: string | null; koc_partner_id: string; koc_code: string | null; koc_name: string | null
+  campaign_label: string; booking_type: 'SHOP' | 'AGENCY'; agency_fee: number; owner_name: string; start_date: string | null; end_date: string | null
+  attribution_approved: boolean; sample_cost: number; recorded_cost: number; warnings?: string[]
+  id: string; campaign_id: string | null; campaign_code: string | null; campaign_name: string | null; koc_partner_id: string; koc_code: string | null; koc_name: string | null
   account_id: string | null; handle: string | null; agency_partner_id: string | null; agency_name: string | null; status: BookingStatus; status_label: string
   deliverables: Deliverables; delivered: Deliverables; fixed_fee: number; fee_committed: number; commission_percent: number; booked_at: string; due_date: string | null
   delivered_at: string | null; settled_at: string | null; cancel_reason: string; note: string; version: number; money: Money
@@ -85,7 +86,7 @@ export interface Payment {
   koc_partner_id?: string; koc_name?: string | null; campaign_id?: string; campaign_code?: string | null; booking_status?: BookingStatus; warnings?: string[]
 }
 export interface PaymentList { items: Payment[]; totals: { pending: number; paid: number; overdue: number; overdue_count: number } }
-export interface BookingDetail { booking: Booking; content: ContentItem[]; payments: Payment[]; samples: SampleLink[]; campaign: Campaign }
+export interface BookingDetail { booking: Booking; content: ContentItem[]; payments: Payment[]; samples: SampleRow[]; campaign: Campaign | null }
 
 export interface ReconcileItem {
   booking_id: string; koc_partner_id: string; koc_name: string | null; handle: string | null; campaign_id: string; campaign_code: string | null; agency_name: string | null
@@ -98,15 +99,10 @@ export interface Reconcile {
   kocs: ({ koc_partner_id: string; koc_name: string | null; bookings: number } & ReconcileTotals)[]
 }
 
-export interface SampleOrder {
-  id: string; number: string; date: string; status: string; status_label: string; purpose: string; customer_name: string; qty: number; cogs: number
-  missing_cost: boolean; codes: string[]; lines: { product_code: string; variation: string; quantity: number; unit_cost: number | null }[]
-}
-export interface SampleLink { id: string; booking_id: string; order_id: string; koc_name: string | null; campaign_code: string | null; booking_status: BookingStatus | null; order: SampleOrder | null }
-export interface SampleList { items: SampleLink[]; totals: { links: number; qty: number; cogs: number; missing_cost: number }; note: string }
+export interface SampleOrder { id: string; number: string; date: string; status: string; status_label: string; purpose: string; customer_name: string; qty: number; cogs: number; missing_cost: boolean; codes: string[] }
 
 export interface PerfGroup {
-  key: string; name: string; bookings: number; committed: number; total_due: number; paid: number; outstanding: number; content: number; imported: number
+  key: string; name: string; bookings: number; committed: number; recorded_cost: number; total_due: number; paid: number; outstanding: number; content: number; imported: number
   spend: number; gmv: number; orders: number; views: number; likes: number; comments: number; shares: number; roi: number | null; cpo: number | null; engagement: number | null
 }
 export interface Kpis {

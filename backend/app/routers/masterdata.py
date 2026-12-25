@@ -15,6 +15,7 @@ from .. import models as m
 from ..core.db import get_db
 from ..core.deps import Ctx, audit, master_read, master_write
 from ..core.deps import role_ctx
+from ..services.production_base import drop_grant
 
 router = APIRouter(prefix="/master", tags=["master-data"])
 Status = Literal["active", "inactive"]
@@ -401,6 +402,8 @@ def set_role(user_id: uuid.UUID, body: RoleIn, ctx: Ctx = Depends(role_ctx("owne
         owners = db.scalar(select(func.count()).select_from(m.Member).where(m.Member.workspace_id == ctx.workspace_id, m.Member.role == "owner"))
         if owners <= 1:
             raise HTTPException(409, "Workspace phải còn ít nhất một Owner.")
+    if mem.role != body.role:
+        drop_grant(db, ctx.workspace_id, user_id)
     mem.role = body.role
     audit(db, ctx, "member.role", "member", user_id, {"role": body.role})
     db.commit()
@@ -417,5 +420,6 @@ def remove_member(user_id: uuid.UUID, ctx: Ctx = Depends(role_ctx("owner", "admi
     if user_id == ctx.user.id:
         raise HTTPException(409, "Không thể tự gỡ chính mình.")
     audit(db, ctx, "member.remove", "member", user_id)
+    drop_grant(db, ctx.workspace_id, user_id)
     db.delete(mem)
     db.commit()

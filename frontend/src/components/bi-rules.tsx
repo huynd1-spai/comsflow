@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2, Power } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Table, Td } from './ui'
+import { Badge, Button, Empty, ErrorBox, Field, Modal, Notice, Table, Td, ActionMenu } from './ui'
 import { fmtKpi, type CatalogKpi, type Rule, type RuleResult } from './bi-model'
 import { currentMonth } from './bi-model'
 import { del, get, post, put } from '../lib/api'
@@ -30,18 +30,18 @@ export function RulesPanel({ rules: results, canWrite }: { rules: RuleResult[]; 
   const [deleting, setDeleting] = useState<Rule | null>(null)
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['bi'] }) }
   const num = (s: string) => (s.trim() === '' ? null : Number(s))
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã lưu quy tắc cảnh báo.' },
     mutationFn: (f: Form) => {
       const body = { name: f.name, kpi_key: f.kpi_key.trim(), mode: f.mode, operator: f.operator, warn_threshold: num(f.warn), danger_threshold: num(f.danger), enabled: f.enabled, note: f.note, version: f.version }
       return f.id ? put<Rule>(`/bi/alerts/rules/${f.id}`, body) : post<Rule>('/bi/alerts/rules', body)
     },
     onSuccess: () => { setForm(null); refresh() },
   })
-  const toggle = useMutation({
+  const toggle = useMutation({ meta: { success: 'Đã đổi trạng thái quy tắc.' },
     mutationFn: (r: Rule) => put<Rule>(`/bi/alerts/rules/${r.id}`, { name: r.name, kpi_key: r.kpi_key, mode: r.mode, operator: r.operator, warn_threshold: r.warn_threshold, danger_threshold: r.danger_threshold, enabled: !r.enabled, note: r.note, version: r.version }),
     onSuccess: refresh,
   })
-  const remove = useMutation({ mutationFn: (id: string) => del(`/bi/alerts/rules/${id}`), onSuccess: () => { setDeleting(null); refresh() } })
+  const remove = useMutation({ meta: { success: 'Đã xóa quy tắc cảnh báo.' }, mutationFn: (id: string) => del(`/bi/alerts/rules/${id}`), onSuccess: () => { setDeleting(null); refresh() } })
   const result = (id: string) => results.find((x) => x.rule_id === id)
   const kpis = catalog.data?.kpis ?? []
 
@@ -73,9 +73,11 @@ export function RulesPanel({ rules: results, canWrite }: { rules: RuleResult[]; 
                 <Td className="whitespace-nowrap text-right">
                   {canWrite && (
                     <>
-                      <Button size="sm" variant="ghost" onClick={() => toggle.mutate(r)}>{r.enabled ? 'Tắt' : 'Bật'}</Button>
-                      <Button size="sm" variant="ghost" aria-label={`Sửa quy tắc ${r.name}`} onClick={() => setForm({ id: r.id, version: r.version, name: r.name, kpi_key: r.kpi_key, mode: r.mode, operator: r.operator, warn: r.warn_threshold == null ? '' : String(r.warn_threshold), danger: r.danger_threshold == null ? '' : String(r.danger_threshold), enabled: r.enabled, note: r.note })}><Pencil className="h-4 w-4" /></Button>
-                      <Button size="sm" variant="ghost" aria-label={`Xóa quy tắc ${r.name}`} onClick={() => setDeleting(r)}><Trash2 className="h-4 w-4" /></Button>
+                      <ActionMenu label={`Thao tác với quy tắc ${r.name}`} actions={[
+                        { label: r.enabled ? 'Tắt quy tắc' : 'Bật quy tắc', icon: Power, disabled: toggle.isPending, onSelect: () => toggle.mutate(r) },
+                        { label: 'Sửa', icon: Pencil, onSelect: () => setForm({ id: r.id, version: r.version, name: r.name, kpi_key: r.kpi_key, mode: r.mode, operator: r.operator, warn: r.warn_threshold == null ? '' : String(r.warn_threshold), danger: r.danger_threshold == null ? '' : String(r.danger_threshold), enabled: r.enabled, note: r.note }) },
+                        { label: 'Xóa quy tắc', icon: Trash2, danger: true, onSelect: () => setDeleting(r) },
+                      ]} />
                     </>
                   )}
                 </Td>

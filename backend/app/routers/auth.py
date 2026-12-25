@@ -10,6 +10,7 @@ from ..core.config import get_settings
 from ..core.db import get_db
 from ..core.deps import current_user
 from ..core.security import create_token, hash_password, verify_password
+from ..services.production_base import drop_grant
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -90,6 +91,8 @@ def add_member(workspace_id: uuid.UUID, body: MemberIn, user: m.User = Depends(c
         owners = db.scalar(select(func.count()).select_from(m.Member).where(m.Member.workspace_id == workspace_id, m.Member.role == "owner"))
         if owners <= 1:
             raise HTTPException(409, "Workspace phải còn ít nhất một Owner.")
+    if not existing or existing.role != body.role:
+        drop_grant(db, workspace_id, target.id)
     if existing:
         existing.role = body.role
     else:

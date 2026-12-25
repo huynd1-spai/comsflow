@@ -1,13 +1,13 @@
-"""WMS dispatch reconcile, statistics and KPI provider with hand-computed numbers."""
+"""WMS dashboard, dispatch reconcile, statistics and KPI provider with hand-computed numbers."""
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import update
 
 from app.models import FactRow
-from app.models_wms import Shipment
+from app.models_wms import ScanLog, Shipment
 from app.services import kpi_registry, wms_kpis
-from tests.test_wms import B, backdate, hscan, mk_carrier, mk_wh, new_ship, open_handover, scan
+from tests.test_wms import (B, adjust, backdate, find, floor, hscan, mk_carrier, mk_wh, new_ship, open_handover, scan, ship_and_scan)
 
 VN = timezone(timedelta(hours=7))
 TODAY = datetime.now(VN).date()
@@ -79,11 +79,13 @@ def test_reconcile_orders_vs_shipments(client, auth, db_session):
     tiktok(db_session, auth, "TT3", d(0), gmv=0)                                               # no revenue -> cancelled in the unified view
     shopee(db_session, auth, "SP1", d(2), tracking="SPXTRACK1")                                # matched through the Shopee tracking column
     shopee(db_session, auth, "SP2", d(2), tracking="SPXTRACK2")                                # tracking known, parcel never scanned
+    wh = floor(client, auth)
     new_ship(client, auth, "PENDING1", order_ref="TT1")
-    scan(client, auth, "WSHIP1", order_ref=w_shipped["number"].lower())                        # case-insensitive link by order number
-    scan(client, auth, "TTSHIP2", order_ref="TT2")
-    scan(client, auth, "SPXTRACK1")                                                            # no order link at all
-    scan(client, auth, "LOOSE1")                                                               # no link, unknown tracking -> unmatched
+    ship_and_scan(client, auth, "WSHIP001", wh, order_ref=w_shipped["number"].lower())         # case-insensitive link by order number
+    ship_and_scan(client, auth, "TTSHIP02", wh, order_ref="TT2")
+    ship_and_scan(client, auth, "SPXTRACK1", wh)                                               # no order link at all
+    ship_and_scan(client, auth, "LOOSE001", wh)                                                # no link, unknown tracking -> unmatched
+    assert scan(client, auth, "SPXTRACK2", wh)["result"] == "pending"                          # a pending scan ships nothing
 
     r = rec(client, auth)
     s = r["summary"]
@@ -97,7 +99,8 @@ def test_reconcile_orders_vs_shipments(client, auth, db_session):
     assert un[w_missing["number"]]["age_hours"] > 72 and un["SP2"]["age_hours"] > 48
     assert s["orders_unshipped_over_48h"] == 2
     assert s["scanned_in_period"] == 4 and s["handed_over_in_period"] == 0 and s["handover_rate"] == 0.0
-    assert [x["tracking_code"] for x in r["unmatched_shipments"]] == ["LOOSE1"]
+    assert [x["tracking_code"] for x in r["unmatched_shipments"]] == ["LOOSE001"]
+    assert (s["pending_scans"], s["pending_codes"], s["pending_stale_codes"]) == (1, 1, 0)
     assert s["unmatched_scans"] == 1 and s["unmatched_rate"] == 0.25
 
 
@@ -109,15 +112,15 @@ def test_reconcile_channel_filter_and_other_workspace_is_ignored(client, auth, d
     assert only["summary"]["orders_expected"] == 1 and only["unshipped_orders"][0]["number"] == o["number"]
     r2 = client.post("/api/auth/register", json={"email": "rival@example.com", "password": "another-pass-1"}).json()
     h2 = {"Authorization": f"Bearer {r2['token']}", "X-Workspace-Id": r2["me"]["workspaces"][0]["id"]}
-    scan(client, h2, "RIVAL1", order_ref=o["number"])                                          # same order number in another workspace
+    ship_and_scan(client, h2, "RIVAL001", floor(client, h2), order_ref=o["number"])            # same order number in another workspace
     assert rec(client, auth)["summary"]["orders_shipped"] == 0
     assert client.get(f"{B}/reconcile", headers=h2, params=RANGE).json()["summary"]["scanned_in_period"] == 1
 
 
 def test_reconcile_stale_backlog_threshold(client, auth, db_session):
-    scan(client, auth, "OLD1")
-    scan(client, auth, "OLD2")
-    scan(client, auth, "FRESH")
+    wh = floor(client, auth)
+    for c in ("OLD1", "OLD2", "FRESH"):
+        ship_and_scan(client, auth, c, wh)
     backdate(db_session, "OLD1", 50)
     backdate(db_session, "OLD2", 30)
     r = rec(client, auth)
@@ -136,18 +139,19 @@ def test_reconcile_stale_backlog_threshold(client, auth, db_session):
 
 def test_reconcile_handover_discrepancy_and_duplicates(client, auth):
     cid = mk_carrier(client, auth)
+    wh = floor(client, auth)
     for c in ("SPX1", "SPX2", "SPX3"):
-        scan(client, auth, c)
-    scan(client, auth, "SPX1")
-    scan(client, auth, "SPX1")
-    scan(client, auth, "SPX2")
-    scan(client, auth, "MISSING", create_if_missing=False)
+        ship_and_scan(client, auth, c, wh)
+    scan(client, auth, "SPX1", wh)
+    scan(client, auth, "SPX1", wh)
+    scan(client, auth, "SPX2", wh)
+    scan(client, auth, "MISSING1", wh)
     ho = open_handover(client, auth, cid)
     for c in ("SPX1", "SPX2", "SPX3"):
         v = hscan(client, auth, ho["id"], c)["handover"]["version"]
     client.post(f"{B}/handovers/{ho['id']}/confirm", headers=auth, json={"version": v, "carrier_count": 2, "note": "thiếu 1"})
     ok = open_handover(client, auth, cid)
-    scan(client, auth, "SPX4")
+    ship_and_scan(client, auth, "SPX4", wh)
     v = hscan(client, auth, ok["id"], "SPX4")["handover"]["version"]
     client.post(f"{B}/handovers/{ok['id']}/confirm", headers=auth, json={"version": v, "carrier_count": 1})
     r = rec(client, auth)
@@ -155,7 +159,7 @@ def test_reconcile_handover_discrepancy_and_duplicates(client, auth):
     assert [h["number"] for h in r["discrepancy_handovers"]] == [ho["number"]] and r["discrepancy_handovers"][0]["discrepancy"] == -1
     assert s["handovers_with_discrepancy"] == 1 and s["discrepancy_parcels"] == 1 and s["discrepancy_net"] == -1
     assert [(x["code"], x["count"]) for x in r["duplicate_scans"]] == [("SPX1", 2), ("SPX2", 1)]
-    # attempts: 3 ok_new + 3 duplicates + 1 not_found + 1 ok_new (SPX4) = 8; duplicates 3
+    # attempts: 3 ok + 3 duplicates + 1 pending + 1 ok (SPX4) = 8; duplicates 3
     assert s["scan_attempts"] == 8 and s["duplicate_scans"] == 3 and s["duplicate_rate"] == 0.375
     assert s["scanned_in_period"] == 4 and s["handed_over_in_period"] == 4 and s["handover_rate"] == 1.0
 
@@ -164,15 +168,23 @@ def test_stats_aggregations(client, auth, make_user, db_session):
     me = client.get("/api/auth/me", headers=auth).json()
     wh1, wh2 = mk_wh(client, auth), mk_wh(client, auth, "HCM", "Kho HCM")
     cid = mk_carrier(client, auth)
-    st = client.post(f"{B}/staff", headers=auth, json={"code": "NV1", "name": "An", "user_id": me["id"]}).json()
     sh = client.post(f"{B}/shifts", headers=auth, json={"name": "Cả ngày", "start_time": "00:00", "end_time": "23:59"}).json()
-    client.post(f"{B}/schedule", headers=auth, json={"date": TODAY.isoformat(), "staff_id": st["id"], "shift_id": sh["id"]})
-    kho = make_user("kho@example.com", "warehouse")                                              # no staff record -> falls back to the account
+
+    def assign(user_id, code, name, wid):
+        st = client.post(f"{B}/staff", headers=auth, json={"code": code, "name": name, "user_id": user_id}).json()
+        assert client.post(f"{B}/schedule", headers=auth, json={"date": TODAY.isoformat(), "staff_id": st["id"], "shift_id": sh["id"],
+                                                                "warehouse_id": wid}).status_code == 201
+
+    kho = make_user("kho@example.com", "warehouse")
+    assign(me["id"], "NV1", "An", wh1)
+    assign(client.get("/api/auth/me", headers=kho).json()["id"], "NV2", "Bình", wh2)
     for c in ("SPX1", "SPX2", "SPX3"):
-        scan(client, auth, c, warehouse_id=wh1)
-    scan(client, auth, "SPX1", warehouse_id=wh1)                                                   # duplicate by An
-    scan(client, kho, "GHN1", warehouse_id=wh2, order_ref="900")                                   # linked, no carrier prefix
-    scan(client, kho, "NEWX", create_if_missing=False)                                             # not_found -> counts as rejected bucket
+        ship_and_scan(client, auth, c, wh1)
+    scan(client, auth, "SPX1", wh1)                                                                # duplicate by An
+    new_ship(client, auth, "GHN00001", order_ref="900")                                            # linked, no carrier known
+    assert scan(client, kho, "GHN00001", wh2)["result"] == "ok"
+    assert scan(client, kho, "NEWX0001", wh2)["result"] == "pending"
+    assert scan(client, kho, "SAI MÃ", wh2)["result"] == "invalid"
     ho = open_handover(client, auth, cid)
     for c in ("SPX1", "SPX2"):
         v = hscan(client, auth, ho["id"], c)["handover"]["version"]
@@ -183,13 +195,14 @@ def test_stats_aggregations(client, auth, make_user, db_session):
         s.commit()
     j = client.get(f"{B}/stats", headers=auth, params=RANGE).json()
     t = j["totals"]
-    assert (t["accepted"], t["duplicate"], t["rejected"], t["total"]) == (4, 1, 1, 6) and t["duplicate_rate"] == 0.1667
+    assert (t["accepted"], t["duplicate"], t["pending"], t["rejected"], t["total"]) == (4, 1, 1, 1, 7) and t["duplicate_rate"] == 0.1429
     day = {x["date"]: x for x in j["per_day"]}
     assert len(j["per_day"]) == 11 and day[TODAY.isoformat()]["accepted"] == 4 and day[d(1)]["total"] == 0        # zero-filled series
     staff = {x["name"]: x for x in j["per_staff"]}
-    assert staff["An"]["accepted"] == 3 and staff["An"]["duplicate"] == 1 and staff["kho@example.com"]["accepted"] == 1 and staff["kho@example.com"]["rejected"] == 1
-    assert [(x["name"], x["accepted"]) for x in j["per_shift"] if x["name"] == "Cả ngày"] == [("Cả ngày", 3)]
-    assert {x["name"]: x["accepted"] for x in j["per_warehouse"]} == {"Kho Hà Nội": 3, "Kho HCM": 1, "Chưa chọn kho": 0}
+    assert staff["An"]["accepted"] == 3 and staff["An"]["duplicate"] == 1
+    assert (staff["Bình"]["accepted"], staff["Bình"]["pending"], staff["Bình"]["rejected"]) == (1, 1, 1)
+    assert [(x["name"], x["accepted"]) for x in j["per_shift"]] == [("Cả ngày", 4)]
+    assert {x["name"]: x["accepted"] for x in j["per_warehouse"]} == {"Kho Hà Nội": 3, "Kho HCM": 1}
     carriers = {x["name"]: x for x in j["per_carrier"]}
     assert carriers["SPX Express"] == {"name": "SPX Express", "scanned": 3, "handed_over": 2, "backlog": 1}
     assert carriers["Chưa rõ"]["scanned"] == 1
@@ -201,9 +214,9 @@ def test_stats_aggregations(client, auth, make_user, db_session):
 def test_stats_slowest_carrier_backlog(client, auth, db_session):
     mk_carrier(client, auth)
     mk_carrier(client, auth, "GHN", "GHN Express", ("GHN",))
-    scan(client, auth, "SPX1")
-    scan(client, auth, "SPX2")
-    scan(client, auth, "GHN1")
+    wh = floor(client, auth)
+    for c in ("SPX1", "SPX2", "GHN1"):
+        ship_and_scan(client, auth, c, wh)
     backdate(db_session, "SPX1", 50)
     backdate(db_session, "SPX2", 10)
     backdate(db_session, "GHN1", 20)
@@ -226,9 +239,10 @@ def test_kpis_and_alerts_provider(client, auth, db_session):
         assert all(k["value"] == 0 for k in empty) and wms_kpis.alerts(s, ws, RANGE["date_from"], RANGE["date_to"]) == []
     sales_order(client, auth, d(4))                                                               # unshipped > 48h
     cid = mk_carrier(client, auth)
+    wh = floor(client, auth)
     for c in ("SPX1", "SPX2", "SPX3", "SPX4"):
-        scan(client, auth, c)
-    scan(client, auth, "SPX1")
+        ship_and_scan(client, auth, c, wh)
+    scan(client, auth, "SPX1", wh)
     backdate(db_session, "SPX4", 80)
     ho = open_handover(client, auth, cid)
     for c in ("SPX1", "SPX2"):
@@ -247,8 +261,71 @@ def test_kpis_and_alerts_provider(client, auth, db_session):
     assert all(x["module"] == "wms" for x in k.values())
 
 
+def test_pending_scans_older_than_a_day_raise_an_alert(client, auth, db_session):
+    wh = floor(client, auth)
+    scan(client, auth, "WAIT0001", wh)
+    ws = uuid.UUID(auth["X-Workspace-Id"])
+    with db_session() as s:
+        assert wms_kpis.alerts(s, ws, RANGE["date_from"], RANGE["date_to"]) == []
+        s.execute(update(ScanLog).values(at=datetime.now(timezone.utc) - timedelta(hours=30)))
+        s.commit()
+    with db_session() as s:
+        a = wms_kpis.alerts(s, ws, RANGE["date_from"], RANGE["date_to"])
+    assert [x["code"] for x in a] == ["wms.pending_scans"] and "chờ file đối soát" in a[0]["message"]
+
+
+# ---------------------------------------------------------------- outbound dashboard (by the date parcels must ship)
+
+def test_dashboard_by_due_date(client, auth):
+    cid = mk_carrier(client, auth)
+    wh = floor(client, auth)
+    due = {"ship_date": TODAY.isoformat()}
+    tt = {**due, "order_channel": "tiktok", "carrier_id": cid}
+    sp = {**due, "order_channel": "shopee"}
+    new_ship(client, auth, "DASH0001", order_ref="1", **tt)
+    new_ship(client, auth, "DASH0002", order_ref="2", **tt)
+    new_ship(client, auth, "DASH0003", order_ref="3", **sp)
+    four = new_ship(client, auth, "DASH0004", order_ref="4", **sp)
+    five = new_ship(client, auth, "DASH0005", order_ref="5", **due, order_channel="tiktok")
+    new_ship(client, auth, "DASH0006", order_ref="6", ship_date=d(1))                          # another day
+    client.post(f"{B}/shipments/{four['id']}/cancel", headers=auth, json={"version": four["version"]})
+    adjust(client, auth, five, "blocked")
+    for code in ("DASH0001", "DASH0001", "DASH0002", "DASH0004", "NOPE0001"):
+        scan(client, auth, code, wh)
+    ho = open_handover(client, auth, cid, shipment_ids=[find(client, auth, "DASH0001")["id"]])
+    client.post(f"{B}/handovers/{ho['id']}/confirm", headers=auth, json={"version": ho["version"]})
+
+    def board(**kw):
+        r = client.get(f"{B}/dashboard", headers=auth, params={"date_from": d(0), "date_to": d(0), **kw})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    j = board()
+    assert j["totals"] == {"total": 5, "eligible": 3, "scanned": 2, "unscanned": 1, "waiting": 1, "handed": 1, "exceptions": 2,
+                           "scan_rate": 0.6667, "handover_rate": 0.3333}
+    assert j["attempts"] == {"success": 2, "duplicate": 1, "pending": 1, "error": 1}
+    channels = {x["name"]: x for x in j["channels"]}
+    assert (channels["tiktok"]["total"], channels["tiktok"]["eligible"], channels["tiktok"]["scan_rate"]) == (3, 2, 1.0)
+    assert (channels["shopee"]["total"], channels["shopee"]["eligible"], channels["shopee"]["scan_rate"]) == (2, 1, 0.0)
+    assert {x["name"]: x["total"] for x in j["carriers"]} == {"": 3, "SPX Express": 2}
+    me = j["staff"][0]
+    assert len(j["staff"]) == 1 and (me["success"], me["duplicate"], me["pending"], me["error"]) == (2, 1, 1, 1) and me["first"] <= me["last"]
+    assert len(j["hours"]) == 24 and sum(h["scanned"] for h in j["hours"]) == 2
+    assert j["days"] == [{"date": d(0), "expected": 3, "scanned": 2}]
+    only = board(channel="shopee")
+    assert only["totals"]["total"] == 2 and only["attempts"] == {"success": 0, "duplicate": 0, "pending": 0, "error": 1}
+    assert board(carrier_id=cid)["totals"]["total"] == 2 and board(warehouse_id=wh)["totals"]["total"] == 2
+    empty = client.get(f"{B}/dashboard", headers=auth, params={"date_from": d(30), "date_to": d(29)}).json()
+    assert empty["totals"]["total"] == 0 and empty["totals"]["scan_rate"] is None and len(empty["days"]) == 2
+    h2 = client.post("/api/auth/register", json={"email": "rival@example.com", "password": "another-pass-1"}).json()
+    other = client.get(f"{B}/dashboard", headers={"Authorization": f"Bearer {h2['token']}",
+                                                  "X-Workspace-Id": h2["me"]["workspaces"][0]["id"]},
+                       params={"date_from": d(0), "date_to": d(0)}).json()
+    assert other["totals"]["total"] == 0 and other["staff"] == []
+
+
 def test_bi_registry_collects_wms_provider_without_errors(client, auth, db_session):
-    scan(client, auth, "SPX1")
+    ship_and_scan(client, auth, "SPX1", floor(client, auth))
     ws = uuid.UUID(auth["X-Workspace-Id"])
     with db_session() as s:
         rows, errors = kpi_registry.collect_kpis(s, ws, RANGE["date_from"], RANGE["date_to"])

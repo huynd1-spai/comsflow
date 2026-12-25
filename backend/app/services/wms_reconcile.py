@@ -15,6 +15,7 @@ from ..engines.shopee import value as sp_value
 from ..models_wms import Handover, ScanLog, Shipment
 from . import orders as orders_svc
 from . import wms as svc
+from .wms_prescan import effective_result, with_effective
 
 SHOPEE_LOOKBACK_DAYS = 30
 CAP = 500
@@ -84,11 +85,18 @@ def reconcile(db: Session, ws: uuid.UUID, d_from: str, d_to: str, stale_hours: i
     hand = list(db.scalars(select(Handover).where(Handover.workspace_id == ws, Handover.status == "confirmed", Handover.discrepancy != 0,
                                                   Handover.confirmed_at >= start, Handover.confirmed_at < end).order_by(Handover.confirmed_at.desc())))
 
-    attempts = dict(db.execute(select(ScanLog.result, func.count()).where(ScanLog.workspace_id == ws, ScanLog.at >= start, ScanLog.at < end)
-                               .group_by(ScanLog.result)).all())
-    dup_rows = db.execute(select(ScanLog.code, func.count(), func.min(ScanLog.at), func.max(ScanLog.at))
-                          .where(ScanLog.workspace_id == ws, ScanLog.result == "duplicate", ScanLog.at >= start, ScanLog.at < end)
+    attempts = dict(db.execute(with_effective(select(effective_result, func.count()).select_from(ScanLog))
+                               .where(ScanLog.workspace_id == ws, ScanLog.at >= start, ScanLog.at < end)
+                               .group_by(effective_result)).all())
+    dup_rows = db.execute(with_effective(select(ScanLog.code, func.count(), func.min(ScanLog.at), func.max(ScanLog.at)).select_from(ScanLog))
+                          .where(ScanLog.workspace_id == ws, effective_result == "duplicate", ScanLog.at >= start, ScanLog.at < end)
                           .group_by(ScanLog.code).order_by(func.count().desc(), func.max(ScanLog.at).desc()).limit(CAP)).all()
+    # scans still waiting for a source file (current state): they do not count as shipped
+    pending_where = (ScanLog.workspace_id == ws, effective_result == "pending")
+    pending_total, pending_codes = db.execute(with_effective(select(func.count(), func.count(func.distinct(ScanLog.code)))
+                                                             .select_from(ScanLog)).where(*pending_where)).one()
+    pending_old = db.scalar(with_effective(select(func.count(func.distinct(ScanLog.code))).select_from(ScanLog))
+                            .where(*pending_where, ScanLog.at < cutoff)) or 0
     dup_total = attempts.get("duplicate", 0)
     attempts_total = sum(attempts.values())
 
@@ -107,6 +115,7 @@ def reconcile(db: Session, ws: uuid.UUID, d_from: str, d_to: str, stale_hours: i
         "stale_count": stale_total, "stale_hours": stale_hours,
         "handovers_with_discrepancy": len(hand), "discrepancy_parcels": sum(abs(h.discrepancy or 0) for h in hand),
         "discrepancy_net": sum(h.discrepancy or 0 for h in hand),
+        "pending_scans": pending_total, "pending_codes": pending_codes, "pending_stale_codes": pending_old,
         "scan_attempts": attempts_total, "duplicate_scans": dup_total, "duplicate_rate": eng.rate(dup_total, attempts_total),
     }
     return {

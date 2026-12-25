@@ -1,3 +1,4 @@
+import { fmtStamp } from '../lib/format'
 // BI module (Dashboard & Quản trị): API payload types, labels and small helpers.
 // Shapes mirror backend/app/routers/bi.py and backend/app/services/bi*.py.
 import { ApiError, session } from '../lib/api'
@@ -87,11 +88,7 @@ export function fmtKpi(v: number | null | undefined, unit: string): string {
   return Number.isInteger(v) ? fmtNum(v) : v.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
 }
 
-export const fmtDateTime = (iso: string | null | undefined): string => {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN')
-}
+export const fmtDateTime = fmtStamp
 
 export const currentMonth = (): string => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 export const prevMonth = (m: string): string => {

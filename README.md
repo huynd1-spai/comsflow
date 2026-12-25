@@ -1,5 +1,7 @@
 # COMS-FLOW ERP
 
+**Làm chung dự án:** đọc [CONTRIBUTING.md](CONTRIBUTING.md) (cài đặt, quy trình) và [AGENTS.md](AGENTS.md) (quy tắc cho AI). Logic từng phân hệ: [docs/README.md](docs/README.md).
+
 Web app rebuilt from the *ComsFlow Finance ERP* PRD/SRS V1.8.0 (`ComsFlow_PRD_SRS_V180.zip`) and the baseline source in the shared Drive folder
 (`legacy-tiktok-engine.js`, `shopee-provisional.js`, SQL 001/002).
 
@@ -72,7 +74,7 @@ uv run python scripts/seed_demo.py           # optional: demo@example.com / demo
 cd frontend && npm install && npm run dev
 ```
 
-Tests: `cd backend && uv run pytest` (needs `TEST_DATABASE_URL`; 384 tests: engines + API on real PostgreSQL).
+Tests: `cd backend && uv run pytest` (needs `TEST_DATABASE_URL`, a database with `test` in its name: every test empties it; engines + API on real PostgreSQL).
 `docker-compose.yml` was written but **not run** (Docker Desktop did not start in the build session); the embedded Postgres path was used and verified.
 Type-check/build the UI: `cd frontend && npm run build`.
 
@@ -106,7 +108,7 @@ Type-check/build the UI: `cd frontend && npm run build`.
 
 ## Not built yet
 
-A real marketplace/carrier API connection (everything is file import or manual entry); schema migrations — new tables appear on startup but
+A direct marketplace/carrier API connection (files or manual entry; the one exception is TikTok Shop read through the third-party TikToday service); schema migrations — new tables appear on startup but
 changed columns are NOT migrated (`create_all` never alters existing tables: reset or hand-migrate the dev DB after pulling model changes, add
 Alembic before production); Shopee “báo cáo đã xử lý” input (FR-SP-02 second branch); TikTok settled / returns / order-file parsers for
 full reconciliation (only payout↔bank matching exists); Alembic migrations (tables are created with `create_all` + SQL triggers at startup);

@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { TikTokSettlementModal } from '../../components/tiktok-settlement'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 interface Reconcile {
   source: string
@@ -19,15 +21,19 @@ interface Reconcile {
 
 export default function ReconcilePage() {
   const { from, to } = usePeriod()
-  const [source, setSource] = useState<'tiktok' | 'shopee'>('tiktok')
+  const [source, setSource] = useKept<'tiktok' | 'shopee'>('ReconcilePage.source', 'tiktok')
   const q = useQuery({ queryKey: ['reconcile', source, from, to], queryFn: () => get<Reconcile>('/reconcile', { date_from: from, date_to: to, source }) })
   const r = q.data
+  const [tiktok, setTiktok] = useState(false)
+  const shop = useQuery({ queryKey: ['tiktok-shop', 'status'], queryFn: () => get<{ ready: boolean }>('/tiktok-shop/status') })
   const noData = !!r && r.payout_rows === 0 && r.bank_rows === 0
 
   return (
     <>
-      <PageHeader title="Đối soát" subtitle="Ghép khoản rút tiền (payout) của sàn với sao kê ngân hàng trong kỳ đang chọn." />
-      <div className="space-y-5">
+      <PageHeader title="Đối soát" subtitle="Ghép khoản rút tiền (payout) của sàn với sao kê ngân hàng trong kỳ đang chọn."
+        actions={shop.data?.ready ? <Button variant="secondary" onClick={() => setTiktok(true)}>Xem quyết toán TikTok Shop</Button> : undefined} />
+      {tiktok && <TikTokSettlementModal onClose={() => setTiktok(false)} />}
+      <div className="space-y-6">
         <Notice tone="warning">
           <b>{r?.note ?? 'P&L tạm tính và P&L nhập tay không phải bằng chứng tiền đã về; chỉ payout/ngân hàng thực tế mới xác nhận.'}</b>
         </Notice>
@@ -48,7 +54,7 @@ export default function ReconcilePage() {
         {r && noData && <Empty>Chưa có dữ liệu payout hoặc sao kê cho {fmtDate(from)} → {fmtDate(to)}. <Link to="/finance/imports" className="font-medium text-brand-600 underline">Nhập file đối soát</Link>.</Empty>}
         {r && !noData && (
           <>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
               <Stat label="Dòng payout" value={fmtNum(r.payout_rows)} />
               <Stat label="Dòng sao kê" value={fmtNum(r.bank_rows)} />
               <Stat label="Giao dịch quyết toán" value={fmtNum(r.settlement_rows)} />

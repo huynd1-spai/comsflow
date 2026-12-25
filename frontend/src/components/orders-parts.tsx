@@ -3,8 +3,8 @@ import { CHANNEL_NAME, STATUS_NAME, statusTone, type OrderChannel } from './orde
 
 /** TikTok / Shopee / Bán lẻ reuse ChannelBadge; Sỉ and Nội bộ get their own badges. */
 export function OrderChannelBadge({ channel }: { channel: string }) {
-  if (channel === 'wholesale') return <Badge tone="amber">Sỉ</Badge>
-  if (channel === 'internal') return <Badge tone="gray">Nội bộ</Badge>
+  if (channel === 'wholesale') return <Badge icon={false}>Sỉ</Badge>
+  if (channel === 'internal') return <Badge icon={false}>Nội bộ</Badge>
   return <ChannelBadge channel={channel} />
 }
 

@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
-import { Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Table, Td } from '../../components/ui'
+import { Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table, Td, toastResult, Copyable, ActionMenu, problemOf } from '../../components/ui'
 import { CHANNEL_NAME, CHANNEL_OPTIONS, CODE_HINT, CODE_RE, normCode, type MasterStatus, type ShopChannel, type ShopDto } from '../../components/master-model'
 import { ConfirmDialog, ReadOnlyNotice, StatusBadge, StatusSelect, useMasterWrite } from '../../components/master-ui'
+import { TikTokShopsCard } from '../../components/tiktok-shops'
+import { useAuth } from '../../context/AuthContext'
 import { del, get, post, put } from '../../lib/api'
+import { useKept } from '../../lib/kept'
 
 interface FormState { channel: ShopChannel; code: string; name: string; status: MasterStatus; note: string }
 
@@ -35,7 +38,7 @@ function ShopFormModal({ shop, onClose, onSaved }: { shop: ShopDto | null; onClo
       open title={shop ? `Sửa shop: ${shop.code}` : 'Thêm shop / kênh bán'} onClose={onClose}
       footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button type="submit" form={formId} loading={save.isPending}>{shop ? 'Lưu thay đổi' : 'Tạo shop'}</Button></>)}
     >
-      <form id={formId} onSubmit={submit} className="space-y-3" noValidate>
+      <form id={formId} onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Kênh bán *">
             <select value={f.channel} onChange={(e) => set('channel', e.target.value as ShopChannel)}>
@@ -43,8 +46,8 @@ function ShopFormModal({ shop, onClose, onSaved }: { shop: ShopDto | null; onClo
             </select>
           </Field>
           <StatusSelect value={f.status} onChange={(v) => set('status', v)} />
-          <Field label="Mã shop *" hint={CODE_HINT}><input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" /></Field>
-          <Field label="Tên shop *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required /></Field>
+          <Field error={problemOf(problems, 'Mã shop')} label="Mã shop *" hint={CODE_HINT}><input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" /></Field>
+          <Field error={problemOf(problems, 'Tên shop')} label="Tên shop *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required /></Field>
         </div>
         <Field label="Ghi chú"><textarea rows={2} value={f.note} onChange={(e) => set('note', e.target.value)} /></Field>
         {problems.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><ul className="list-disc pl-5">{problems.map((p) => <li key={p}>{p}</li>)}</ul></div>}
@@ -56,11 +59,12 @@ function ShopFormModal({ shop, onClose, onSaved }: { shop: ShopDto | null; onClo
 
 export default function Shops() {
   const canWrite = useMasterWrite()
+  const canFinance = !!useAuth().workspace?.can.finance
   const qc = useQueryClient()
-  const [channel, setChannel] = useState('')
+  const [channel, setChannel] = useKept('Shops.channel', '')
   const [form, setForm] = useState<{ shop: ShopDto | null } | null>(null)
   const [confirmDel, setConfirmDel] = useState<ShopDto | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
 
   const list = useQuery({ queryKey: ['master', 'shops'], queryFn: () => get<ShopDto[]>('/master/shops') })
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['master'] }) }
@@ -80,9 +84,9 @@ export default function Shops() {
         subtitle="Các gian hàng và kênh bán của workspace: TikTok Shop, Shopee, bán lẻ, bán sỉ, nội bộ."
         actions={canWrite ? <Button onClick={() => { setFlash(''); setForm({ shop: null }) }}><Plus className="h-4 w-4" />Thêm shop</Button> : undefined}
       />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNotice />}
-        {flash && <Notice tone="success">{flash}</Notice>}
+        {canFinance && <TikTokShopsCard />}
         <Card
           title={`Danh sách shop${list.data ? ` (${rows.length})` : ''}`} padded={false}
           actions={(
@@ -105,16 +109,16 @@ export default function Shops() {
                 <Table head={[{ label: 'Mã' }, { label: 'Tên shop' }, { label: 'Trạng thái' }, { label: 'Ghi chú' }, ...(canWrite ? [{ label: 'Thao tác', right: true }] : [])]}>
                   {g.items.map((s) => (
                     <tr key={s.id}>
-                      <Td className="whitespace-nowrap font-mono text-xs font-medium">{s.code}</Td>
+                      <Td className="whitespace-nowrap font-mono text-xs font-medium"><Copyable value={s.code} label="mã shop">{s.code}</Copyable></Td>
                       <Td className="font-medium">{s.name}</Td>
                       <Td><StatusBadge status={s.status} /></Td>
                       <Td className="max-w-xs truncate text-xs text-ink-500" >{s.note || '—'}</Td>
                       {canWrite && (
                         <Td right>
-                          <div className="flex justify-end gap-1">
-                            <Button size="sm" variant="ghost" aria-label={`Sửa ${s.code}`} onClick={() => { setFlash(''); setForm({ shop: s }) }}><Pencil className="h-4 w-4" /><span className="hidden xl:inline">Sửa</span></Button>
-                            <Button size="sm" variant="ghost" aria-label={`Xóa ${s.code}`} onClick={() => { remove.reset(); setConfirmDel(s) }}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
-                          </div>
+                          <ActionMenu label={`Thao tác với ${s.code}`} actions={[
+                            { label: 'Sửa', icon: Pencil, onSelect: () => { setFlash(''); setForm({ shop: s }) } },
+                            { label: 'Xóa shop', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setConfirmDel(s) } },
+                          ]} />
                         </Td>
                       )}
                     </tr>

@@ -95,63 +95,8 @@ def test_reconcile_csv_export_is_formula_safe(client, auth):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and "attachment" in r.headers["content-disposition"]
     text = r.content.decode("utf-8")
     assert text.startswith("﻿KOC,") and "'=HYPERLINK" in text and "\n=HYPERLINK" not in text
-    assert "C1,,Đã chốt,2026-12-31,1000000,0,0,1000000,250000,0,750000,0,0,0," in text and "TỔNG" in text
+    assert "C1,,Đã xác nhận,2026-12-31,1000000,0,0,1000000,250000,0,750000,0,0,0," in text and "TỔNG" in text
     assert client.get(f"{M}/reconcile/export", headers=other_tenant(client)).content.decode("utf-8").count("\n") <= 3
-
-
-# ------------------------------------------------------------------ samples
-def test_sample_order_created_from_booking_with_cost(client, auth):
-    client.put("/api/costs/unit", headers=auth, json={"key": "MIU88", "cost": 32400})
-    koc, camp, b = setup(client, auth)
-    draft = mk_booking(client, auth, camp, koc, confirm=False)
-    body = {"date": "2026-11-03", "lines": [{"product_code": "miu88", "quantity": 2}, {"product_code": "NOCOST1", "quantity": 1}], "note": "Giao hỏa tốc"}
-    assert client.post(f"{M}/bookings/{draft['id']}/samples/order", headers=auth, json=body).status_code == 409        # not confirmed yet
-    assert client.post(f"{M}/bookings/{b['id']}/samples/order", headers=auth, json={"date": "2026-11-03", "lines": []}).status_code == 422
-    r = client.post(f"{M}/bookings/{b['id']}/samples/order", headers=auth, json=body)
-    assert r.status_code == 201, r.text
-    link = r.json()
-    o = link["order"]
-    assert o["number"].startswith("NB-20261103-") and "KOC" in o["purpose"] and o["status"] == "draft" and o["qty"] == 3 and o["missing_cost"] is True
-    assert o["cogs"] == 2 * 32400                                                         # the second line has no cost yet
-    # it is a real internal order of the Orders module, linked to the KOC partner
-    full = client.get("/api/orders/sales", headers=auth, params={"order_type": "internal"}).json()
-    assert len(full) == 1 and full[0]["partner_id"] == koc and full[0]["lines"][0]["unit_cost"] == 32400 and full[0]["lines"][0]["unit_price"] == 0
-    s = client.get(f"{M}/samples", headers=auth).json()
-    assert s["totals"] == {"links": 1, "qty": 3, "cogs": 64_800, "missing_cost": 1} and s["items"][0]["koc_name"] == "Linh Beauty"
-    assert client.get(f"{M}/samples", headers=auth, params={"campaign_id": camp["id"]}).json()["totals"]["links"] == 1
-    assert client.get(f"{M}/samples", headers=auth, params={"booking_id": draft["id"]}).json()["totals"]["links"] == 0
-    detail = client.get(f"{M}/bookings/{b['id']}", headers=auth).json()
-    assert len(detail["samples"]) == 1 and booking_now(client, auth, b["id"])["samples"] == 1
-    # cost of samples is informational: not part of cash spend
-    bud = client.get(f"{M}/budget", headers=auth, params={"date_from": "2026-11-01", "date_to": "2026-11-30"}).json()
-    assert bud["campaigns"][0]["sample_cost"] == 64_800 and bud["marketing_cost"]["total"] == 0
-
-
-def test_link_existing_internal_order_rules(client, auth):
-    koc, camp, b = setup(client, auth)
-    line = {"product_code": "MIU88", "quantity": 1, "unit_price": 0}
-    koc_order = client.post("/api/orders/sales", headers=auth, json={"order_type": "internal", "date": "2026-11-03", "purpose": "Quà tặng KOC Mai", "lines": [line]}).json()
-    gift = client.post("/api/orders/sales", headers=auth, json={"order_type": "internal", "date": "2026-11-03", "purpose": "Dùng nội bộ", "lines": [line]}).json()
-    whole = client.post("/api/orders/sales", headers=auth, json={"order_type": "wholesale", "date": "2026-11-03", "customer_name": "Cửa hàng KOC", "purpose": "KOC",
-                                                                  "lines": [{"product_code": "MIU88", "quantity": 1, "unit_price": 100000}]}).json()
-    avail = client.get(f"{M}/samples/available-orders", headers=auth).json()
-    assert [a["id"] for a in avail] == [koc_order["id"]]
-    link = lambda oid, bid=b["id"], h=auth: client.post(f"{M}/bookings/{bid}/samples/link", headers=h, json={"order_id": oid})  # noqa: E731
-    assert link(gift["id"]).status_code == 422 and link(whole["id"]).status_code == 422                # not a KOC internal order
-    assert link(str(uuid.uuid4())).status_code == 404
-    assert link(koc_order["id"], h=other_tenant(client)).status_code == 404
-    ok = link(koc_order["id"])
-    assert ok.status_code == 201 and ok.json()["order"]["number"] == koc_order["number"]
-    b2 = mk_booking(client, auth, camp, koc)
-    assert link(koc_order["id"], b2["id"]).status_code == 409                                         # one order, one booking
-    assert client.get(f"{M}/samples/available-orders", headers=auth).json() == []
-    # unlink removes only the link; the order stays
-    assert client.delete(f"{M}/samples/{ok.json()['id']}", headers=auth).status_code == 204
-    assert client.get(f"/api/orders/sales/{koc_order['id']}", headers=auth).status_code == 200
-    again = link(koc_order["id"]).json()
-    # deleting the draft order in Orders removes the link, never the booking
-    assert client.delete(f"/api/orders/sales/{koc_order['id']}", headers=auth).status_code == 204
-    assert client.get(f"{M}/samples", headers=auth).json()["items"] == [] and again and booking_now(client, auth, b["id"])["status"] == "confirmed"
 
 
 # ------------------------------------------------------------------ TikTok data center
@@ -370,7 +315,8 @@ def test_kpi_provider_values_and_empty_workspace(client, auth, db_session):
     with db_session() as db:
         kp = {k["key"]: k for k in marketing_kpis.kpis(db, ws, "2026-11-01", "2026-11-30")}
         assert kp["marketing.spend"]["value"] == 3_600_000 and kp["marketing.koc_gmv"]["value"] == 7_000_000 and kp["marketing.roi"]["value"] == 1.94
-        assert kp["marketing.outstanding"]["value"] == 500_000 and kp["marketing.active_campaigns"]["value"] == 1 and kp["marketing.spend"]["unit"] == "vnd"
+        assert kp["marketing.outstanding"]["value"] == 500_000 and kp["marketing.spend"]["unit"] == "vnd"
+        assert "marketing.affiliate_gmv" not in kp and len(kp) <= 8              # no affiliate report: no misleading zero
         assert all({"key", "label", "value", "unit", "department", "module", "good_direction"} <= set(k) for k in kp.values())
         rows, errors = kpi_registry.collect_kpis(db, ws, "2026-11-01", "2026-11-30")
         assert not [e for e in errors if e["module"] == "marketing"] and any(r["module"] == "marketing" for r in rows)

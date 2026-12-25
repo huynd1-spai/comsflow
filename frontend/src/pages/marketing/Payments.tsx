@@ -8,13 +8,14 @@ import { Flash, ReadOnlyNote, StatusTag, useBookingList, useCampaignList, useFla
 import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
 import { get } from '../../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 function PaymentsTab({ canWrite }: { canWrite: boolean }) {
   const invalidate = useInvalidateMk()
   const flash = useFlash()
   const bookings = useBookingList({})
   const kocs = usePartnerList('koc')
-  const [f, setF] = useState({ status: '', kind: '', koc_id: '', overdue: false })
+  const [f, setF] = useKept('PaymentsTab.f', { status: '', kind: '', koc_id: '', overdue: false })
   const set = (k: keyof typeof f, v: string | boolean) => setF((s) => ({ ...s, [k]: v }))
   const list = useQuery({
     queryKey: ['marketing', 'payments', f],
@@ -26,7 +27,7 @@ function PaymentsTab({ canWrite }: { canWrite: boolean }) {
   return (
     <div className="space-y-4">
       <Flash items={flash.items} />
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-3">
         <Stat label="Chờ trả (đã lên lịch)" value={fmtVnd(t?.pending ?? 0)} /><Stat label="Đã trả (net, theo bộ lọc)" value={fmtVnd(t?.paid ?? 0)} />
         <Stat label="Quá hạn" value={fmtVnd(t?.overdue ?? 0)} tone={t?.overdue_count ? 'bad' : undefined} sub={`${t?.overdue_count ?? 0} khoản`} />
       </div>
@@ -50,14 +51,14 @@ function PaymentsTab({ canWrite }: { canWrite: boolean }) {
 
 function ReconcileTab() {
   const camps = useCampaignList()
-  const [campaign, setCampaign] = useState('')
-  const [issues, setIssues] = useState(false)
+  const [campaign, setCampaign] = useKept('ReconcileTab.campaign', '')
+  const [issues, setIssues] = useKept('ReconcileTab.issues', false)
   const rec = useQuery({ queryKey: ['marketing', 'reconcile', campaign, issues], queryFn: () => get<Reconcile>('/marketing/reconcile', { campaign_id: campaign || undefined, only_issues: issues || undefined }) })
   const exp = useMutation({ mutationFn: () => downloadCsv('/marketing/reconcile/export', { campaign_id: campaign || undefined, only_issues: issues ? 'true' : undefined }, 'doi-soat-koc.csv') })
   const d = rec.data
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <Stat label="Tổng phải trả" value={fmtVnd(d?.totals.total_due ?? 0)} sub="Phí cố định + hoa hồng + thưởng" /><Stat label="Đã trả" value={fmtVnd(d?.totals.paid ?? 0)} />
         <Stat label="Còn lại" value={fmtVnd(d?.totals.outstanding ?? 0)} sub={`Chờ trả đã lên lịch ${fmtVnd(d?.totals.pending ?? 0)}`} />
         <Stat label="Trả thừa" value={fmtVnd(d?.totals.overpaid ?? 0)} tone={d?.totals.overpaid ? 'bad' : undefined} />
@@ -73,7 +74,7 @@ function ReconcileTab() {
         <div className="px-4 pb-3"><ErrorBox error={rec.error} onRetry={() => rec.refetch()} /></div>
         {d && d.items.length === 0 && <div className="p-4"><Empty>Không có booking nào cần đối soát.</Empty></div>}
         {d && d.items.length > 0 && (
-          <Table head={[{ label: 'KOC' }, { label: 'Chiến dịch' }, { label: 'Trạng thái' }, { label: 'Phải trả', right: true }, { label: 'Đã trả', right: true }, { label: 'Chờ trả', right: true }, { label: 'Chưa lên lịch', right: true }, { label: 'Còn lại', right: true }, { label: 'Quá hạn', right: true }, { label: 'Vấn đề' }]}>
+          <Table paginate unit="dòng" head={[{ label: 'KOC' }, { label: 'Chiến dịch' }, { label: 'Trạng thái' }, { label: 'Phải trả', right: true }, { label: 'Đã trả', right: true }, { label: 'Chờ trả', right: true }, { label: 'Chưa lên lịch', right: true }, { label: 'Còn lại', right: true }, { label: 'Quá hạn', right: true }, { label: 'Vấn đề' }]}>
             {d.items.map((i) => (
               <tr key={i.booking_id}>
                 <Td><div className="font-medium">{i.koc_name}</div><div className="text-xs text-ink-500">{i.handle ? `@${i.handle}` : ''}{i.agency_name ? ` · ${i.agency_name}` : ''}</div></Td>
@@ -90,7 +91,7 @@ function ReconcileTab() {
       </Card>
       {d && d.kocs.length > 0 && (
         <Card title="Tổng hợp theo KOC" padded={false}>
-          <Table head={[{ label: 'KOC' }, { label: 'Booking', right: true }, { label: 'Phải trả', right: true }, { label: 'Đã trả', right: true }, { label: 'Còn lại', right: true }, { label: 'Trả thừa', right: true }, { label: 'Quá hạn', right: true }]}>
+          <Table paginate unit="KOC" pageParam="p94" head={[{ label: 'KOC' }, { label: 'Booking', right: true }, { label: 'Phải trả', right: true }, { label: 'Đã trả', right: true }, { label: 'Còn lại', right: true }, { label: 'Trả thừa', right: true }, { label: 'Quá hạn', right: true }]}>
             {d.kocs.map((k) => <tr key={k.koc_partner_id}><Td>{k.koc_name}</Td><Td right>{k.bookings}</Td><Td right>{fmtNum(k.total_due)}</Td><Td right>{fmtNum(k.paid)}</Td><Td right>{fmtNum(k.outstanding)}</Td><Td right>{fmtNum(k.overpaid)}</Td><Td right>{fmtNum(k.overdue_amount)}</Td></tr>)}
           </Table>
         </Card>
@@ -102,11 +103,11 @@ function ReconcileTab() {
 
 export default function Payments() {
   const canWrite = useMkWrite()
-  const [tab, setTab] = useState<'pay' | 'rec'>('pay')
+  const [tab, setTab] = useKept<'pay' | 'rec'>('Payments.tab', 'pay')
   return (
     <>
       <PageHeader title="Đối soát & thanh toán" subtitle="Phải trả, đã trả và còn lại theo từng KOC / booking; ghi nhận thanh toán và phát hiện quá hạn, trả thừa." />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <div role="tablist" aria-label="Đối soát và thanh toán" className="flex overflow-x-auto border-b border-ink-100">
           {([['pay', 'Thanh toán'], ['rec', 'Đối soát công nợ']] as const).map(([k, label]) => (

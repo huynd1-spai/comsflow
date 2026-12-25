@@ -39,6 +39,10 @@ def alerts(db: Session, ws: uuid.UUID, d_from: str, d_to: str) -> list[dict]:
         out.append({"severity": "danger" if oldest > 72 else "warning", "module": "wms", "code": "wms.backlog",
                     "message": f"{s['stale_count']} vận đơn đã quét nhưng chưa bàn giao quá {STALE_HOURS} giờ (lâu nhất ~{int(oldest)} giờ).",
                     "link": "/wms/reconcile"})
+    if s["pending_stale_codes"]:
+        out.append({"severity": "warning", "module": "wms", "code": "wms.pending_scans",
+                    "message": f"{s['pending_stale_codes']} mã đã quét hơn {STALE_HOURS} giờ vẫn chờ file đối soát (chưa tính là đã tít).",
+                    "link": "/wms/reconcile"})
     if s["handovers_with_discrepancy"]:
         out.append({"severity": "warning", "module": "wms", "code": "wms.discrepancy",
                     "message": f"{s['handovers_with_discrepancy']} phiếu bàn giao có chênh lệch ({s['discrepancy_parcels']} kiện) trong kỳ.",

@@ -3,7 +3,7 @@ import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { ApiError, get, post, put } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd, profitClass } from '../lib/format'
-import { Badge, Button, ErrorBox, Field, Modal, Notice } from './ui'
+import { Badge, Button, ErrorBox, Field, Modal, Notice, problemOf } from './ui'
 import {
   localToday, onlyDecimal, onlyDigits, previewTotals, toNum,
   type CostMode, type DiscountType, type OrderStatus, type ResolveCostResult, type RetailOrder,
@@ -282,8 +282,8 @@ export function RetailOrderForm({ order, periodFrom, periodTo, onClose, onSaved 
         )}
 
         <section aria-label="Thông tin đơn" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="Ngày bán *"><input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} required /></Field>
-          <Field label="Tên khách *"><input value={form.customer_name} maxLength={150} onChange={(e) => set('customer_name', e.target.value)} required autoComplete="off" /></Field>
+          <Field error={problemOf(problems, 'ngày bán')} label="Ngày bán *"><input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} required /></Field>
+          <Field error={problemOf(problems, 'Tên khách phải')} label="Tên khách *"><input value={form.customer_name} maxLength={150} onChange={(e) => set('customer_name', e.target.value)} required autoComplete="off" /></Field>
           <Field label="Số điện thoại" hint="Giữ nguyên số 0 đầu.">
             <input type="tel" inputMode="tel" value={form.phone} maxLength={30} onChange={(e) => set('phone', e.target.value.replace(/[^\d+\s.-]/g, ''))} autoComplete="off" />
           </Field>
@@ -313,19 +313,19 @@ export function RetailOrderForm({ order, periodFrom, periodTo, onClose, onSaved 
               <fieldset key={l.uid} className="min-w-0 rounded-lg border border-ink-100 p-3">
                 <legend className="px-1 text-xs font-semibold text-ink-700">Dòng {i + 1}</legend>
                 <div className="grid gap-3 sm:grid-cols-4">
-                  <Field label="Mã sản phẩm *"><input value={l.product_code} onChange={(e) => setLine(l.uid, { product_code: e.target.value })} onBlur={() => onCodeBlur(l)} placeholder="VD: MIU25" autoComplete="off" /></Field>
+                  <Field error={problemOf(problems, `Dòng ${i + 1}: thiếu mã sản phẩm`)} label="Mã sản phẩm *"><input value={l.product_code} onChange={(e) => setLine(l.uid, { product_code: e.target.value })} onBlur={() => onCodeBlur(l)} placeholder="VD: MIU25" autoComplete="off" /></Field>
                   <Field label="Tên sản phẩm" className="sm:col-span-3"><input value={l.product_name} onChange={(e) => setLine(l.uid, { product_name: e.target.value })} /></Field>
                   <Field label="Phân loại / SKU" hint="Dùng để khớp giá vốn (VD: Set bộ, Lẻ quần, 2 Áo Dài tay)." className="sm:col-span-4">
                     <input value={l.variation} onChange={(e) => setLine(l.uid, { variation: e.target.value })} onBlur={() => onCodeBlur(l)} autoComplete="off" />
                   </Field>
-                  <Field label="Số lượng *"><input inputMode="numeric" value={l.quantity} onChange={(e) => setLine(l.uid, { quantity: onlyDigits(e.target.value) })} /></Field>
-                  <Field label="Đơn giá bán (₫) *"><input inputMode="numeric" value={l.unit_price} onChange={(e) => setLine(l.uid, { unit_price: onlyDigits(e.target.value) })} /></Field>
+                  <Field error={problemOf(problems, `Dòng ${i + 1}: số lượng`)} label="Số lượng *"><input inputMode="numeric" value={l.quantity} onChange={(e) => setLine(l.uid, { quantity: onlyDigits(e.target.value) })} /></Field>
+                  <Field error={problemOf(problems, `Dòng ${i + 1}: thiếu đơn giá`)} label="Đơn giá bán (₫) *"><input inputMode="numeric" value={l.unit_price} onChange={(e) => setLine(l.uid, { unit_price: onlyDigits(e.target.value) })} /></Field>
                   <Field label="Giảm giá dòng">
                     <select value={l.discount_type} onChange={(e) => setLine(l.uid, { discount_type: e.target.value as DiscountType | '' })}>
                       <option value="">Không giảm</option><option value="amount">Giảm số tiền (₫)</option><option value="percent">Giảm theo %</option>
                     </select>
                   </Field>
-                  <Field label={l.discount_type === 'percent' ? 'Mức giảm (%)' : 'Mức giảm (₫)'}>
+                  <Field error={problemOf(problems, `Dòng ${i + 1}: giảm giá`)} label={l.discount_type === 'percent' ? 'Mức giảm (%)' : 'Mức giảm (₫)'}>
                     <input inputMode="decimal" value={l.discount_value} disabled={!l.discount_type} onChange={(e) => setLine(l.uid, { discount_value: l.discount_type === 'percent' ? onlyDecimal(e.target.value) : onlyDigits(e.target.value) })} />
                   </Field>
                 </div>
@@ -345,7 +345,7 @@ export function RetailOrderForm({ order, periodFrom, periodTo, onClose, onSaved 
                         : <input readOnly aria-readonly="true" className="bg-ink-50" value={l.unit_cost === '' ? '' : fmtNum(Number(l.unit_cost))} placeholder="Nhập mã sản phẩm rồi rời ô để tra giá" />}
                     </Field>
                     {manual
-                      ? <Field label="Nguồn giá vốn nhập tay *" hint="Bắt buộc, VD: báo giá xưởng 12/11."><input value={l.cost_note} onChange={(e) => setLine(l.uid, { cost_note: e.target.value })} /></Field>
+                      ? <Field error={problemOf(problems, `Dòng ${i + 1}: giá vốn nhập tay`)} label="Nguồn giá vốn nhập tay *" hint="Bắt buộc, VD: báo giá xưởng 12/11."><input value={l.cost_note} onChange={(e) => setLine(l.uid, { cost_note: e.target.value })} /></Field>
                       : (
                         <div className="text-sm">
                           <div className="mb-1 text-xs font-medium text-ink-500">Kết quả tra giá</div>
@@ -387,13 +387,13 @@ export function RetailOrderForm({ order, periodFrom, periodTo, onClose, onSaved 
                 <option value="">Không giảm</option><option value="amount">Giảm số tiền (₫)</option><option value="percent">Giảm theo %</option>
               </select>
             </Field>
-            <Field label={form.discount_type === 'percent' ? 'Mức giảm (%)' : 'Mức giảm (₫)'}>
+            <Field error={problemOf(problems, 'Giảm giá toàn đơn')} label={form.discount_type === 'percent' ? 'Mức giảm (%)' : 'Mức giảm (₫)'}>
               <input inputMode="decimal" value={form.discount_value} disabled={!form.discount_type} onChange={(e) => set('discount_value', form.discount_type === 'percent' ? onlyDecimal(e.target.value) : onlyDigits(e.target.value))} />
             </Field>
             <Field label="Phí vận chuyển thu khách (₫)" hint="Cộng vào doanh thu đơn."><input inputMode="numeric" value={form.shipping_charged} onChange={(e) => set('shipping_charged', onlyDigits(e.target.value))} /></Field>
             <Field label="Chi phí vận chuyển thực tế (₫)" hint="Tiền ship mình trả cho đơn vị vận chuyển."><input inputMode="numeric" value={form.shipping_cost} onChange={(e) => set('shipping_cost', onlyDigits(e.target.value))} /></Field>
             <Field label="Chi phí khác (₫)" hint="Đóng gói, phí thanh toán…"><input inputMode="numeric" value={form.other_cost} onChange={(e) => set('other_cost', onlyDigits(e.target.value))} /></Field>
-            <Field label="Khách đã trả (₫)"><input inputMode="numeric" value={form.paid_amount} onChange={(e) => set('paid_amount', onlyDigits(e.target.value))} /></Field>
+            <Field error={problemOf(problems, 'Tiền đã trả')} label="Khách đã trả (₫)"><input inputMode="numeric" value={form.paid_amount} onChange={(e) => set('paid_amount', onlyDigits(e.target.value))} /></Field>
           </section>
 
           <section aria-label="Tổng hợp tạm tính" className="rounded-lg border border-ink-100 bg-ink-50 p-3">

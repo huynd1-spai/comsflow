@@ -49,16 +49,22 @@ def _open_bookings_by_koc(db: Session, ws: uuid.UUID, campaign_id: uuid.UUID | N
     stmt = select(B, C).join(C, C.id == B.campaign_id).where(B.workspace_id == ws, B.status.in_(eng.BOOKING_LIVE))
     if campaign_id:
         stmt = stmt.where(B.campaign_id == campaign_id)
+    terms = svc.terms_map(db, ws)
     out: dict[uuid.UUID, list[dict]] = {}
     for b, c in db.execute(stmt):
-        out.setdefault(b.koc_partner_id, []).append({"id": b.id, "account_id": b.account_id, "campaign_code": c.code,
-                                                     "campaign_start": c.start_date.isoformat(), "campaign_end": c.end_date.isoformat(), "status": b.status})
+        code, start, end = c.code, c.start_date, c.end_date
+        if svc.is_placeholder(c):  # no campaign: use the booking's own period
+            t = terms.get(b.id)
+            code = (t.campaign_label if t else "") or "Booking không chiến dịch"
+            start, end = (t.start_date if t else None) or b.booked_at, (t.end_date if t else None) or date.max
+        out.setdefault(b.koc_partner_id, []).append({"id": b.id, "account_id": b.account_id, "campaign_code": code,
+                                                     "campaign_start": start.isoformat(), "campaign_end": end.isoformat(), "status": b.status})
     return out
 
 
 def build_plan(db: Session, ws: uuid.UUID, filename: str, data: bytes, campaign_id: uuid.UUID | None = None) -> dict:
     if campaign_id:
-        svc.own(db, mk.Campaign, campaign_id, ws, "chiến dịch")
+        svc.own_campaign(db, campaign_id, ws)
     parsed = read_rows(data, filename)
     recs, errors = parsed["records"], list(parsed["errors"])
     # last row wins for repeated (type, id) inside one file

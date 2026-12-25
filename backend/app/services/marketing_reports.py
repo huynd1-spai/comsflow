@@ -17,6 +17,7 @@ from .. import models as m
 from .. import models_marketing as mk
 from ..engines import marketing as eng
 from . import marketing as svc
+from . import marketing_koc as svc_koc
 from . import orders as orders_svc
 
 DATA_NOTE = "Số liệu hiệu quả (lượt xem, đơn, GMV) từ dữ liệu nhập / nhập tay, chỉ tính nội dung đã đăng hoặc đã xác minh; chưa có kết nối API TikTok."
@@ -67,11 +68,12 @@ def _fold(rows: list[dict], keyfn, namefn) -> list[dict]:
     groups: dict[str, dict] = {}
     for r in rows:
         k = keyfn(r)
-        g = groups.setdefault(str(k), {"key": k, "name": namefn(r), "bookings": 0, "committed": 0, "total_due": 0, "paid": 0, "outstanding": 0,
-                                       "content": 0, "imported": 0, **_zero_perf()})
+        g = groups.setdefault(str(k), {"key": k, "name": namefn(r), "bookings": 0, "committed": 0, "recorded_cost": 0, "total_due": 0, "paid": 0,
+                                       "outstanding": 0, "content": 0, "imported": 0, **_zero_perf()})
         p = r["p"]
         g["bookings"] += 1
         g["committed"] += r["fixed_fee"]
+        g["recorded_cost"] += r["recorded_cost"]
         g["total_due"] += r["money"]["total_due"]
         g["paid"] += r["money"]["paid"]
         g["outstanding"] += r["money"]["outstanding"]
@@ -88,12 +90,16 @@ def _fold(rows: list[dict], keyfn, namefn) -> list[dict]:
     return out
 
 
+def campaign_title(r: dict) -> str:
+    return f"{r['campaign_code']} · {r['campaign_name']}" if r["campaign_id"] else "Không thuộc chiến dịch"
+
+
 def performance(db: Session, ws: uuid.UUID, group: str, d_from: date | None, d_to: date | None, today: date | None = None) -> dict:
     rows = booking_perf(db, ws, d_from, d_to, today)
     if group == "koc":
         out = _fold(rows, lambda r: r["koc_partner_id"], lambda r: r["koc_name"])
     elif group == "campaign":
-        out = _fold(rows, lambda r: r["campaign_id"], lambda r: f"{r['campaign_code']} · {r['campaign_name']}")
+        out = _fold(rows, lambda r: r["campaign_id"] or "", campaign_title)
     else:
         out = _fold(rows, lambda r: r["agency_partner_id"] or "", lambda r: r["agency_name"] or "Không qua agency")
     out.sort(key=lambda g: (-g["gmv"], g["name"] or ""))
@@ -113,7 +119,8 @@ def kpi_values(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: date
     overdue_amt = sum(r["overdue_amount"] for r in rows)
     due = [r for r in rows if r["status"] in ("delivered", "settled") and r["due_date"] and d_from.isoformat() <= r["due_date"] <= d_to.isoformat()]
     on_time = [r for r in due if r["delivered_at"] and r["delivered_at"] <= r["due_date"]]
-    active = db.scalar(select(func.count()).select_from(mk.Campaign).where(mk.Campaign.workspace_id == ws, mk.Campaign.status == "active")) or 0
+    active = db.scalar(select(func.count()).select_from(mk.Campaign).where(mk.Campaign.workspace_id == ws, mk.Campaign.status == "active",
+                                                                           mk.Campaign.code != eng.NO_CAMPAIGN_CODE)) or 0
     return {"active_campaigns": int(active), "spend": spend, "gmv": gmv, "orders": orders, "roi": eng.ratio(gmv, spend), "cpo": eng.perf_metrics(spend, gmv, orders, 0, 0, 0, 0)["cpo"],
             "outstanding_payables": payables, "overdue_payments": overdue_n, "overdue_amount": overdue_amt, "on_time_total": len(due),
             "on_time": len(on_time), "on_time_rate": eng.ratio(len(on_time), len(due))}
@@ -143,7 +150,7 @@ def _trend(db: Session, ws: uuid.UUID, d_from: date, d_to: date) -> dict:
 def overview(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: date | None = None) -> dict:
     rows = booking_perf(db, ws, d_from, d_to, today)
     kocs = _fold(rows, lambda r: r["koc_partner_id"], lambda r: r["koc_name"])
-    camps = _fold(rows, lambda r: r["campaign_id"], lambda r: f"{r['campaign_code']} · {r['campaign_name']}")
+    camps = _fold(rows, lambda r: r["campaign_id"] or "", campaign_title)
     agencies = _fold([r for r in rows if r["agency_partner_id"]], lambda r: r["agency_partner_id"], lambda r: r["agency_name"])
     with_roi = [k for k in kocs if k["roi"] is not None]
     top_roi = sorted([k for k in with_roi if k["spend"] > 0], key=lambda k: -k["roi"])[:5]
@@ -158,29 +165,16 @@ def overview(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: date |
 
 
 # ================================================================== budget & costs
-def sample_costs(db: Session, ws: uuid.UUID) -> tuple[dict[uuid.UUID, int], dict[uuid.UUID, int]]:
-    """COGS of non-cancelled linked sample orders per booking and per campaign (informational, not a cash cost)."""
-    by_b: dict[uuid.UUID, int] = defaultdict(int)
-    by_c: dict[uuid.UUID, int] = defaultdict(int)
-    rows = db.execute(select(mk.SampleLink.booking_id, m.SalesOrder, mk.Booking.campaign_id).join(
-        m.SalesOrder, m.SalesOrder.id == mk.SampleLink.order_id).join(mk.Booking, mk.Booking.id == mk.SampleLink.booking_id).where(
-        mk.SampleLink.workspace_id == ws, m.SalesOrder.status != "cancelled")).all()
-    for bid, o, cid in rows:
-        cogs = int(orders_svc.sales_dict(o)["amounts"]["cogs"])
-        by_b[bid] += cogs
-        by_c[cid] += cogs
-    return by_b, by_c
-
-
 def budget_report(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: date | None = None) -> dict:
-    campaigns = list(db.scalars(select(mk.Campaign).where(mk.Campaign.workspace_id == ws).order_by(mk.Campaign.start_date.desc())))
+    campaigns = list(db.scalars(select(mk.Campaign).where(mk.Campaign.workspace_id == ws, mk.Campaign.code != eng.NO_CAMPAIGN_CODE)
+                                .order_by(mk.Campaign.start_date.desc())))
     stats = svc.campaign_stats(db, ws, campaigns)
-    _, by_camp_sample = sample_costs(db, ws)
+    terms = svc.terms_map(db, ws)
+    agency_fee = {bid: int(t.agency_fee) for bid, t in terms.items()}
     camp_rows = []
     for c in campaigns:
         if c.status != "closed" or (c.start_date <= d_to and c.end_date >= d_from):
             v = svc.campaign_view(c, stats.get(c.id))
-            v["sample_cost"] = by_camp_sample.get(c.id, 0)
             camp_rows.append(v)
     months = eng.month_keys(d_from, d_to)
     m_budget = {k: 0 for k in months}
@@ -190,11 +184,11 @@ def budget_report(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: d
                 m_budget[k] += v
     B = mk.Booking
     m_committed = {k: 0 for k in months}
-    for booked_at, fee in db.execute(select(B.booked_at, B.fixed_fee).where(B.workspace_id == ws, B.status.in_(("draft",) + LIVE_STATUSES),
-                                                                           B.booked_at >= d_from.replace(day=1), B.booked_at <= d_to)):
+    for bid, booked_at, fee in db.execute(select(B.id, B.booked_at, B.fixed_fee).where(B.workspace_id == ws, B.status.in_(("draft",) + LIVE_STATUSES),
+                                                                                       B.booked_at >= d_from.replace(day=1), B.booked_at <= d_to)):
         k = booked_at.isoformat()[:7]
         if k in m_committed:
-            m_committed[k] += fee
+            m_committed[k] += fee + agency_fee.get(bid, 0)
     P = mk.KocPayment
     m_spent = {k: 0 for k in months}
     by_kind: dict[str, int] = defaultdict(int)
@@ -219,7 +213,7 @@ def budget_report(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: d
 
     for b in bookings.values():
         in_period = d_from <= b.booked_at <= d_to and b.status in ("draft",) + LIVE_STATUSES
-        committed = b.fixed_fee if in_period else 0
+        committed = b.fixed_fee + agency_fee.get(b.id, 0) if in_period else 0
         spent = spent_by_booking.get(b.id, 0)
         if not committed and not spent:
             continue
@@ -234,12 +228,13 @@ def budget_report(db: Session, ws: uuid.UUID, d_from: date, d_to: date, today: d
             "by_koc": sorted(agg["koc"].values(), key=lambda g: -(g["spent"] + g["committed"]))[:50],
             "marketing_cost": {"total": total_spent, "by_kind": {k: by_kind.get(k, 0) for k in eng.PAY_KINDS}, "hint": COST_HINT,
                                "payments": len(pay_rows)},
-            "warnings": [f"Chiến dịch {c['code']} vượt ngân sách (cam kết {c['committed']:,} ₫ / đã chi {c['spent']:,} ₫ trên ngân sách {c['budget']:,} ₫).".replace(",", ".")
+            "warnings": [f"Chiến dịch {c['code']} vượt ngân sách (chi phí ghi nhận {c['recorded_cost']:,} ₫ / đã chi {c['spent']:,} ₫ trên ngân sách {c['budget']:,} ₫).".replace(",", ".")
                          for c in camp_rows if c["over_budget"] and c["status"] != "closed"],
-            "notes": ["Ngân sách tháng = ngân sách chiến dịch phân bổ theo số ngày chiến dịch rơi vào tháng.",
-                      "Cam kết = tổng phí cố định của booking (không hủy); đã chi = thanh toán đã trả trừ hoàn lại. Hoa hồng tính sau khi nội dung được xác minh.",
+            "notes": ["So ngân sách bằng chi phí ghi nhận (booking fee + agency fee + chi phí đơn mẫu gắn booking) hoặc số đã trả.",
+                      "Ngân sách tháng = ngân sách chiến dịch phân bổ theo số ngày chiến dịch rơi vào tháng.",
+                      "Cam kết theo tháng / Agency / KOC = booking fee + agency fee của booking không hủy; đã chi = thanh toán đã trả trừ hoàn lại.",
                       "Theo Agency/KOC: cam kết là booking tạo trong kỳ, đã chi là thanh toán trả trong kỳ.",
-                      "Giá vốn hàng mẫu (đơn nội bộ) chỉ hiển thị tham khảo, không nằm trong ngân sách tiền mặt."]}
+                      "Chi phí đơn mẫu không gắn booking thuộc chiến dịch chỉ xuất hiện ở báo cáo chi phí ghi nhận."]}
 
 
 # ================================================================== payment reconciliation
@@ -302,7 +297,7 @@ def _koc_item(p: m.Partner, accs: list[mk.KocAccount], pf: dict) -> dict:
     return {"id": str(p.id), "code": p.code, "name": p.name, "phone": p.phone, "email": p.email, "status": p.status, "note": p.note,
             "default_commission_percent": (p.extra or {}).get("commission_percent"), "tiktok_handle_in_master": (p.extra or {}).get("tiktok_handle"),
             "accounts": [svc.account_dict(a, p) for a in accs], "followers": sum(a.followers for a in accs if a.status == "active"),
-            "stats": {"bookings": pf.get("bookings", 0), "committed": pf.get("committed", 0), "total_due": pf.get("total_due", 0), "paid": pf.get("paid", 0),
+            "stats": {"bookings": pf.get("bookings", 0), "committed": pf.get("committed", 0), "recorded_cost": pf.get("recorded_cost", 0), "total_due": pf.get("total_due", 0), "paid": pf.get("paid", 0),
                       "outstanding": pf.get("outstanding", 0), "gmv": pf.get("gmv", 0), "orders": pf.get("orders", 0), "roi": pf.get("roi"),
                       "content": pf.get("content", 0)}}
 
@@ -332,12 +327,25 @@ def agency_list(db: Session, ws: uuid.UUID, q: str | None = None, today: date | 
     for r in rows:
         if r["agency_partner_id"]:
             by_agency[r["agency_partner_id"]].append(r)
+    profiles = {a.partner_id: a for a in db.scalars(select(mk.AgencyProfile).where(mk.AgencyProfile.workspace_id == ws))}
+    # reference cost: every non-cancelled booking of the agency (including "Chờ xác nhận"), paid or not
+    recorded: dict[str, dict] = defaultdict(lambda: {"booking_fee": 0, "agency_fee": 0, "sample_cost": 0, "recorded_cost": 0})
+    for r in svc.booking_rows(db, ws, today=today):
+        if r["agency_partner_id"] and r["status"] != "cancelled":
+            c = recorded[r["agency_partner_id"]]
+            for key, value in (("booking_fee", r["fixed_fee"]), ("agency_fee", r["agency_fee"]), ("sample_cost", r["sample_cost"]),
+                               ("recorded_cost", r["recorded_cost"])):
+                c[key] += value
+    members = dict(db.execute(select(mk.KocProfile.agency_partner_id, func.count()).where(mk.KocProfile.workspace_id == ws,
+                                                                                         mk.KocProfile.agency_partner_id.is_not(None))
+                              .group_by(mk.KocProfile.agency_partner_id)).all())
     out = []
     for p in db.scalars(stmt.order_by(m.Partner.code).limit(500)):
         rs = by_agency.get(str(p.id), [])
         f = _fold(rs, lambda r: "x", lambda r: p.name)
         g = f[0] if f else {"committed": 0, "total_due": 0, "paid": 0, "outstanding": 0, "gmv": 0, "orders": 0, "roi": None, "bookings": 0}
-        out.append({"id": str(p.id), "code": p.code, "name": p.name, "phone": p.phone, "email": p.email, "status": p.status, "note": p.note,
+        out.append({**svc_koc.agency_profile_dict(profiles.get(p.id)), **recorded[str(p.id)], "member_kocs": int(members.get(p.id, 0)),
+                    "id": str(p.id), "code": p.code, "name": p.name, "phone": p.phone, "email": p.email, "status": p.status, "note": p.note,
                     "bookings": g["bookings"], "kocs": len({r["koc_partner_id"] for r in rs}), "committed": g["committed"], "total_due": g["total_due"],
                     "paid": g["paid"], "outstanding": g["outstanding"], "gmv": g["gmv"], "orders": g["orders"], "roi": g["roi"],
                     "open_bookings": sum(1 for r in rs if r["status"] in eng.BOOKING_LIVE)})

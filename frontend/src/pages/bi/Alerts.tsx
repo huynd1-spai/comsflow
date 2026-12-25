@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { BellOff, Check, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Stat, Table, Td, Pagination } from '../../components/ui'
 import { RulesPanel } from '../../components/bi-rules'
 import { SeverityBadge, moduleName } from '../../components/bi-parts'
 import { fmtDateTime, type AckInfo, type AlertItem, type AlertsResponse, type Severity } from '../../components/bi-model'
@@ -11,6 +11,8 @@ import { useAuth } from '../../context/AuthContext'
 import { usePeriod } from '../../context/PeriodContext'
 import { del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
+import { usePageSize } from '../../lib/prefs'
 
 type Tab = 'alerts' | 'rules' | 'history'
 const SNOOZE = [['', 'Không hẹn lại (ẩn cho tới khi điều kiện thay đổi)'], ['1', 'Hoãn 1 ngày'], ['3', 'Hoãn 3 ngày'], ['7', 'Hoãn 7 ngày'], ['30', 'Hoãn 30 ngày']] as const
@@ -19,7 +21,7 @@ function AckModal({ alert, from, to, onClose }: { alert: AlertItem | null; from:
   const qc = useQueryClient()
   const [note, setNote] = useState('')
   const [snooze, setSnooze] = useState('')
-  const save = useMutation({
+  const save = useMutation({ meta: { success: 'Đã xác nhận cảnh báo.' },
     mutationFn: () => post('/bi/alerts/ack', { module: alert!.module, code: alert!.code, fingerprint: alert!.fingerprint, date_from: from, date_to: to, note, snooze_days: snooze ? Number(snooze) : null }),
     onSuccess: () => { setNote(''); setSnooze(''); void qc.invalidateQueries({ queryKey: ['bi'] }); onClose() },
   })
@@ -41,9 +43,10 @@ function AckModal({ alert, from, to, onClose }: { alert: AlertItem | null; from:
 
 function AckHistory() {
   const qc = useQueryClient()
-  const [offset, setOffset] = useState(0)
-  const q = useQuery({ queryKey: ['bi', 'acks', offset], queryFn: () => get<{ total: number; items: AckInfo[] }>('/bi/alerts/acks', { limit: 20, offset }) })
-  const undo = useMutation({ mutationFn: (id: number) => del(`/bi/alerts/ack/${id}`), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['bi'] }) } })
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = usePageSize()
+  const q = useQuery({ queryKey: ['bi', 'acks', page, pageSize], queryFn: () => get<{ total: number; items: AckInfo[] }>('/bi/alerts/acks', { limit: pageSize, offset: (page - 1) * pageSize }) })
+  const undo = useMutation({ meta: { success: 'Đã hoàn tác xác nhận cảnh báo.' }, mutationFn: (id: number) => del(`/bi/alerts/ack/${id}`), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['bi'] }) } })
   const { workspace } = useAuth()
   const canAck = !!workspace?.can.master_write
   if (q.isLoading) return <Spinner />
@@ -66,13 +69,7 @@ function AckHistory() {
               </tr>
             ))}
           </Table>
-          <div className="flex items-center justify-between text-sm text-ink-500">
-            <span>{fmtNum(q.data!.total)} bản ghi</span>
-            <span className="flex gap-2">
-              <Button size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 20))}>Trước</Button>
-              <Button size="sm" variant="secondary" disabled={offset + 20 >= q.data!.total} onClick={() => setOffset(offset + 20)}>Sau</Button>
-            </span>
-          </div>
+          <Pagination page={page} pageSize={pageSize} total={q.data!.total} unit="bản ghi" busy={q.isFetching} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1) }} />
         </>
       )}
     </div>
@@ -83,20 +80,20 @@ export default function BiAlerts() {
   const { from, to } = usePeriod()
   const { workspace } = useAuth()
   const can = workspace?.can
-  const [tab, setTab] = useState<Tab>('alerts')
-  const [showAll, setShowAll] = useState(false)
-  const [sev, setSev] = useState<Severity | ''>('')
+  const [tab, setTab] = useKept<Tab>('tab', 'alerts')
+  const [showAll, setShowAll] = useKept('showAll', false)
+  const [sev, setSev] = useKept<Severity | ''>('BiAlerts.sev', '')
   const [acking, setAcking] = useState<AlertItem | null>(null)
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['bi', 'alerts', from, to, showAll], queryFn: () => get<AlertsResponse>('/bi/alerts', { date_from: from, date_to: to, show: showAll ? 'all' : 'active' }) })
-  const undo = useMutation({ mutationFn: (id: number) => del(`/bi/alerts/ack/${id}`), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['bi'] }) } })
+  const undo = useMutation({ meta: { success: 'Đã hoàn tác xác nhận cảnh báo.' }, mutationFn: (id: number) => del(`/bi/alerts/ack/${id}`), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['bi'] }) } })
   const d = q.data
   const items = (d?.alerts ?? []).filter((a) => !sev || a.severity === sev)
 
   return (
     <>
       <PageHeader title="Cảnh báo bất thường" subtitle={`Kỳ ${fmtDate(from)} – ${fmtDate(to)}. Gộp cảnh báo của các phân hệ với quy tắc bất thường do bạn đặt.`} />
-      <div className="space-y-5">
+      <div className="space-y-6">
         <div role="tablist" aria-label="Mục cảnh báo" className="flex gap-1 border-b border-ink-100">
           {([['alerts', 'Cảnh báo'], ['rules', 'Quy tắc bất thường'], ['history', 'Lịch sử xác nhận']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
@@ -144,7 +141,7 @@ export default function BiAlerts() {
                             <div className="flex items-center gap-2">
                               {a.link && <Link className="text-xs font-medium text-brand-600 hover:underline" to={a.link}>Mở</Link>}
                               {can?.master_write && !acked && <Button size="sm" variant="secondary" onClick={() => setAcking(a)}><Check className="h-3.5 w-3.5" />Xác nhận</Button>}
-                              {can?.master_write && acked && a.ack && <Button size="sm" variant="ghost" onClick={() => undo.mutate(a.ack!.id)}><RotateCcw className="h-3.5 w-3.5" />Hoàn tác</Button>}
+                              {can?.master_write && acked && a.ack && <Button size="sm" variant="ghost" loading={undo.isPending && undo.variables === a.ack.id} disabled={undo.isPending} onClick={() => undo.mutate(a.ack!.id)}><RotateCcw className="h-3.5 w-3.5" />Hoàn tác</Button>}
                             </div>
                           </div>
                         </li>

@@ -1,0 +1,48 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:  # a throwaway database that exists only while the job runs
+          POSTGRES_USER: comsflow
+          POSTGRES_PASSWORD: comsflow
+          POSTGRES_DB: comsflow_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U comsflow" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install uv
+      - run: uv sync --frozen --python 3.12
+      - run: uv run --python 3.12 pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://comsflow:comsflow@localhost:5432/comsflow_test
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MapPin, Pencil, Plus, Trash2, Warehouse as WarehouseIcon } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner } from '../../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, toastResult, problemOf } from '../../components/ui'
 import { CODE_HINT, CODE_RE, normCode, rowKey, type MasterStatus, type WarehouseDto } from '../../components/master-model'
 import { ConfirmDialog, InUseHint, ReadOnlyNotice, StatusBadge, StatusSelect, useMasterWrite } from '../../components/master-ui'
 import { del, get, post, put } from '../../lib/api'
@@ -51,10 +51,10 @@ function WarehouseFormModal({ wh, onClose, onSaved }: { wh: WarehouseDto | null;
       open wide title={wh ? `Sửa kho: ${wh.code}` : 'Thêm kho'} onClose={onClose}
       footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button type="submit" form={formId} loading={save.isPending}>{wh ? 'Lưu thay đổi' : 'Tạo kho'}</Button></>)}
     >
-      <form id={formId} onSubmit={submit} className="space-y-4" noValidate>
+      <form id={formId} onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Mã kho *" hint={CODE_HINT}><input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" /></Field>
-          <Field label="Tên kho *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required /></Field>
+          <Field error={problemOf(problems, 'Mã kho không')} label="Mã kho *" hint={CODE_HINT}><input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" /></Field>
+          <Field error={problemOf(problems, 'Tên kho')} label="Tên kho *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required /></Field>
           <Field label="Địa chỉ" className="sm:col-span-2"><input value={f.address} onChange={(e) => set('address', e.target.value)} maxLength={400} /></Field>
           <StatusSelect value={f.status} onChange={(v) => set('status', v)} />
           <Field label="Ghi chú"><input value={f.note} onChange={(e) => set('note', e.target.value)} /></Field>
@@ -69,7 +69,7 @@ function WarehouseFormModal({ wh, onClose, onSaved }: { wh: WarehouseDto | null;
           <div className="space-y-2">
             {f.locations.map((l, i) => (
               <div key={l.key} className="grid grid-cols-1 gap-2 rounded-lg border border-ink-100 p-2 sm:grid-cols-[1fr_1.4fr_1.4fr_auto] sm:items-end">
-                <Field label="Mã vị trí *"><input value={l.code} onChange={(e) => setLoc(l.key, { code: normCode(e.target.value) })} maxLength={60} autoComplete="off" aria-label={`Mã vị trí dòng ${i + 1}`} /></Field>
+                <Field error={problemOf(problems, `Vị trí dòng ${i + 1}:`) ?? (l.code.trim() ? problemOf(problems, `"${l.code.trim().toUpperCase()}" bị lặp`) : undefined)} label="Mã vị trí *"><input value={l.code} onChange={(e) => setLoc(l.key, { code: normCode(e.target.value) })} maxLength={60} autoComplete="off" aria-label={`Mã vị trí dòng ${i + 1}`} /></Field>
                 <Field label="Tên"><input value={l.name} onChange={(e) => setLoc(l.key, { name: e.target.value })} maxLength={200} aria-label={`Tên vị trí dòng ${i + 1}`} /></Field>
                 <Field label="Ghi chú"><input value={l.note} onChange={(e) => setLoc(l.key, { note: e.target.value })} maxLength={300} aria-label={`Ghi chú vị trí dòng ${i + 1}`} /></Field>
                 <div className="flex justify-end">
@@ -92,7 +92,7 @@ export default function Warehouses() {
   const qc = useQueryClient()
   const [form, setForm] = useState<{ wh: WarehouseDto | null } | null>(null)
   const [confirmDel, setConfirmDel] = useState<WarehouseDto | null>(null)
-  const [flash, setFlash] = useState('')
+  const setFlash = toastResult
 
   const list = useQuery({ queryKey: ['master', 'warehouses'], queryFn: () => get<WarehouseDto[]>('/master/warehouses') })
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['master'] }) }
@@ -109,9 +109,8 @@ export default function Warehouses() {
         subtitle="Kho hàng và các vị trí (kệ, khu) bên trong. Đơn sỉ/nội bộ chọn kho xuất từ danh sách này."
         actions={canWrite ? <Button onClick={() => { setFlash(''); setForm({ wh: null }) }}><Plus className="h-4 w-4" />Thêm kho</Button> : undefined}
       />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNotice />}
-        {flash && <Notice tone="success">{flash}</Notice>}
         {list.isLoading && <Spinner />}
         <ErrorBox error={list.error} onRetry={() => list.refetch()} />
         {list.data && rows.length === 0 && <Empty>Chưa có kho nào.{canWrite && ' Bấm "Thêm kho" để bắt đầu.'}</Empty>}

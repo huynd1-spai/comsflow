@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Button, Card, ErrorBox, Field, Notice, PageHeader, Spinner } from '../../components/ui'
+import { Button, Card, ErrorBox, Field, Notice, PageHeader, Spinner, problemOf } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { get, post, put } from '../../lib/api'
 
@@ -45,7 +45,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Thiết lập" subtitle="Giả định tính P&L cho từng kênh và quản lý thành viên. Thay đổi áp dụng cho mọi báo cáo tính lại sau đó." />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {q.isLoading && <Spinner />}
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         {q.data && (
@@ -105,7 +105,7 @@ function Group({ id, title, fields, values }: { id: string; title: string; field
         <ErrorBox error={save.error} />
         <div className="grid gap-4 sm:grid-cols-2">
           {fields.map((f) => (
-            <Field key={f.key} label={f.type === 'number' ? `${f.label} (${f.unit})` : f.label} hint={f.help}>
+            <Field error={problemOf(problems, `${f.label}:`)} key={f.key} label={f.type === 'number' ? `${f.label} (${f.unit})` : f.label} hint={f.help}>
               {f.type === 'number'
                 ? <input inputMode="decimal" value={draft[f.key]} onChange={(e) => { setSaved(false); setDraft({ ...draft, [f.key]: e.target.value.replace(/[^0-9.,]/g, '') }) }} />
                 : <select value={draft[f.key]} onChange={(e) => { setSaved(false); setDraft({ ...draft, [f.key]: e.target.value }) }}>{f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}

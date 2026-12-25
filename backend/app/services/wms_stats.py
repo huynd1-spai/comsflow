@@ -12,20 +12,25 @@ from .. import models as m
 from ..engines import wms as eng
 from ..models_wms import Handover, ScanLog, Shipment, WmsShift, WmsStaff
 from . import wms as svc
+from .wms_prescan import effective_result, with_effective
+
+
+BUCKETS = ("accepted", "duplicate", "pending", "rejected", "total")
 
 
 def _bucket() -> dict:
-    return {"accepted": 0, "duplicate": 0, "rejected": 0, "total": 0}
+    return {k: 0 for k in BUCKETS}
 
 
 def _add(b: dict, result: str, n: int) -> None:
     b["total"] += n
-    b["accepted" if result in ("ok", "ok_new") else "duplicate" if result == "duplicate" else "rejected"] += n
+    b["accepted" if result in eng.ACCEPTED_RESULTS else result if result in ("duplicate", "pending") else "rejected"] += n
 
 
 def _grouped(db: Session, ws: uuid.UUID, start: datetime, end: datetime, *cols) -> dict[tuple, dict]:
     out: dict[tuple, dict] = defaultdict(_bucket)
-    q = select(*cols, ScanLog.result, func.count()).where(ScanLog.workspace_id == ws, ScanLog.at >= start, ScanLog.at < end).group_by(*cols, ScanLog.result)
+    q = (with_effective(select(*cols, effective_result, func.count()).select_from(ScanLog))
+         .where(ScanLog.workspace_id == ws, ScanLog.at >= start, ScanLog.at < end).group_by(*cols, effective_result))
     for *key, result, n in db.execute(q):
         _add(out[tuple(key)], result, n)
     return out
@@ -52,7 +57,7 @@ def stats(db: Session, ws: uuid.UUID, d_from: str, d_to: str, now: datetime | No
     for (sid, uid), bk in staff_raw.items():
         label = staff_names.get(sid) or user_names.get(uid) or "Không rõ"
         tgt = merged.setdefault(label, {"name": label, **_bucket()})
-        for k in ("accepted", "duplicate", "rejected", "total"):
+        for k in BUCKETS:
             tgt[k] += bk[k]
     per_staff = sorted(merged.values(), key=lambda r: -r["accepted"])
 

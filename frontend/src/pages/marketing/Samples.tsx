@@ -1,145 +1,118 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link2, Plus, Trash2, Unlink } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { Link2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BOOKING_LIVE, isoToday, toInt, type SampleList, type SampleOrder } from '../../components/marketing-model'
-import { NumField, ConfirmModal, DataNote, Flash, ReadOnlyNote, bookingLabel, useBookingList, useCampaignList, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
-import { del, get, post } from '../../lib/api'
-import { fmtDate, fmtNum, fmtVnd } from '../../lib/format'
+import { useQuery } from '@tanstack/react-query'
+import { ExportReportButton, EMPTY_FILTERS, KocSummaryTable, ReportCharts, ReportFilterBar, ReportKpis, ReportWarnings, useSampleReport, type ReportFilters } from '../../components/marketing-report'
+import { SAMPLE_STATUSES, SOURCE_LABEL, sampleTone, type SampleListData, type SampleRow } from '../../components/marketing-ref-model'
+import { LinkOrderModal, SampleFormModal } from '../../components/marketing-sample-form'
+import { ConfirmModal, Flash, ReadOnlyNote, useFlash, useInvalidateMk, useMkWrite } from '../../components/marketing-ui'
+import { Badge, Button, Card, Empty, ErrorBox, Notice, PageHeader, Spinner, Table, Td, ActionMenu, useConfirm } from '../../components/ui'
+import { ApiError, del, get, post } from '../../lib/api'
+import { fmtDate, fmtNum } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
-interface Line { code: string; variation: string; qty: string; price: string }
-const emptyLine = (): Line => ({ code: '', variation: '', qty: '1', price: '' })
-
-function CreateOrderModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const id = useId()
-  const bookings = useBookingList({})
-  const products = useQuery({ queryKey: ['marketing', 'pickers', 'products'], queryFn: () => get<{ code: string; name: string }[]>('/master/products'), staleTime: 60_000 })
-  const warehouses = useQuery({ queryKey: ['marketing', 'pickers', 'warehouses'], queryFn: () => get<{ id: number; name: string }[]>('/master/warehouses'), staleTime: 60_000 })
-  const [booking, setBooking] = useState('')
-  const [date, setDate] = useState(isoToday())
-  const [wh, setWh] = useState('')
-  const [phone, setPhone] = useState('')
-  const [address, setAddress] = useState('')
-  const [note, setNote] = useState('')
-  const [lines, setLines] = useState<Line[]>([emptyLine()])
-  const live = (bookings.data ?? []).filter((b) => (BOOKING_LIVE as string[]).includes(b.status))
-  const save = useMutation({
-    mutationFn: () => post(`/marketing/bookings/${booking}/samples/order`, {
-      date, warehouse_id: wh ? Number(wh) : null, phone: phone.trim(), address: address.trim(), note: note.trim(),
-      lines: lines.filter((l) => l.code.trim()).map((l) => ({ product_code: l.code.trim(), variation: l.variation.trim(), quantity: toInt(l.qty), unit_price: toInt(l.price) })),
-    }),
-    onSuccess: onSaved,
-  })
-  const setLine = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)))
-  return (
-    <Modal open wide title="Tạo đơn hàng mẫu cho KOC" onClose={onClose}
-      footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button type="submit" form={id} loading={save.isPending} disabled={!booking}>Tạo đơn nội bộ</Button></>)}>
-      <form id={id} onSubmit={(e) => { e.preventDefault(); save.mutate() }} className="space-y-4">
-        <Notice tone="info">Hệ thống tạo một <strong>đơn nội bộ (Nháp)</strong> trong Đơn hàng, mục đích "Gửi mẫu KOC …", giá vốn lấy theo bảng giá vốn hiện có. Xác nhận / hoàn thành đơn ở Đơn hàng &gt; Đơn sỉ &amp; nội bộ.</Notice>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Booking *" hint="Chỉ booking Đã chốt / Đang thực hiện / Đã giao.">
-            <select value={booking} onChange={(e) => setBooking(e.target.value)} required><option value="">— Chọn booking —</option>{live.map((b) => <option key={b.id} value={b.id}>{bookingLabel(b)}</option>)}</select>
-          </Field>
-          <Field label="Ngày đơn *"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
-          <Field label="Kho xuất"><select value={wh} onChange={(e) => setWh(e.target.value)}><option value="">— Chưa chọn —</option>{(warehouses.data ?? []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field>
-          <Field label="SĐT nhận" hint="Để trống sẽ lấy SĐT của KOC."><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={40} /></Field>
-        </div>
-        <Field label="Địa chỉ nhận" hint="Để trống sẽ lấy địa chỉ của KOC."><input value={address} onChange={(e) => setAddress(e.target.value)} maxLength={400} /></Field>
-        <fieldset className="space-y-2 rounded-lg border border-ink-100 p-3">
-          <legend className="px-1 text-xs font-medium text-ink-500">Sản phẩm gửi mẫu</legend>
-          <datalist id={`${id}-products`}>{(products.data ?? []).map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</datalist>
-          {lines.map((l, i) => (
-            <div key={i} className="grid grid-cols-12 items-end gap-2">
-              <label className="field col-span-5 block sm:col-span-4"><span>Mã sản phẩm</span><input list={`${id}-products`} value={l.code} onChange={(e) => setLine(i, 'code', e.target.value.toUpperCase())} maxLength={60} aria-label={`Mã sản phẩm dòng ${i + 1}`} /></label>
-              <label className="field col-span-7 block sm:col-span-4"><span>Phân loại</span><input value={l.variation} onChange={(e) => setLine(i, 'variation', e.target.value)} placeholder="VD: Set bộ" aria-label={`Phân loại dòng ${i + 1}`} /></label>
-              <div className="col-span-4 sm:col-span-1"><NumField label="SL" value={l.qty} onChange={(v) => setLine(i, 'qty', v)} /></div>
-              <div className="col-span-6 sm:col-span-2"><NumField label="Đơn giá" value={l.price} onChange={(v) => setLine(i, 'price', v)} /></div>
-              <button type="button" className="col-span-2 mb-6 rounded p-2 text-rose-600 hover:bg-rose-50 sm:col-span-1" aria-label={`Xóa dòng ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button>
-            </div>
-          ))}
-          <Button type="button" size="sm" variant="secondary" onClick={() => setLines((ls) => [...ls, emptyLine()])} disabled={lines.length >= 20}><Plus className="h-3.5 w-3.5" />Thêm dòng</Button>
-        </fieldset>
-        <Field label="Ghi chú"><textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-        <ErrorBox error={save.error} />
-      </form>
-    </Modal>
-  )
-}
-
-function LinkOrderModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const bookings = useBookingList({})
-  const avail = useQuery({ queryKey: ['marketing', 'samples', 'available'], queryFn: () => get<SampleOrder[]>('/marketing/samples/available-orders') })
-  const [booking, setBooking] = useState('')
-  const [order, setOrder] = useState('')
-  const live = (bookings.data ?? []).filter((b) => (BOOKING_LIVE as string[]).includes(b.status))
-  const save = useMutation({ mutationFn: () => post(`/marketing/bookings/${booking}/samples/link`, { order_id: order }), onSuccess: onSaved })
-  return (
-    <Modal open title="Gắn đơn nội bộ có sẵn vào booking" onClose={onClose}
-      footer={(<><Button variant="ghost" onClick={onClose}>Hủy</Button><Button loading={save.isPending} disabled={!booking || !order} onClick={() => save.mutate()}>Gắn đơn</Button></>)}>
-      <div className="space-y-3">
-        <Notice tone="info">Chỉ gắn được đơn nội bộ chưa hủy có mục đích chứa "KOC" và chưa gắn booking khác.</Notice>
-        <Field label="Booking *"><select value={booking} onChange={(e) => setBooking(e.target.value)}><option value="">— Chọn booking —</option>{live.map((b) => <option key={b.id} value={b.id}>{bookingLabel(b)}</option>)}</select></Field>
-        <Field label="Đơn nội bộ *" hint={avail.data && avail.data.length === 0 ? 'Không có đơn nội bộ KOC nào chưa gắn. Tạo đơn ở Đơn hàng với mục đích "Gửi mẫu KOC …".' : undefined}>
-          <select value={order} onChange={(e) => setOrder(e.target.value)}><option value="">— Chọn đơn —</option>{(avail.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.number} · {fmtDate(o.date)} · {o.purpose}</option>)}</select>
-        </Field>
-        <ErrorBox error={save.error} />
-      </div>
-    </Modal>
-  )
-}
+type ColumnKey = 'code' | 'koc' | 'source' | 'status' | 'items' | 'tracking' | 'ship_cost' | 'total' | 'created' | 'agency' | 'carrier' | 'ship_date' | 'delivered' | 'extras' | 'booking' | 'order' | 'notes'
+const COLUMNS: [ColumnKey, string, (s: SampleRow) => React.ReactNode, boolean?][] = [
+  ['code', 'Mã đơn', (s) => <span className="font-medium">{s.code}</span>],
+  ['koc', 'KOC nhận', (s) => <><Link to={`/marketing/kocs/${s.koc_id}`} className="text-brand-700 hover:underline">{s.koc_name}</Link><div className="text-xs text-ink-500">{s.username ? `@${s.username}` : ''}</div></>],
+  ['source', 'Nguồn', (s) => SOURCE_LABEL[s.source_type]],
+  ['status', 'Trạng thái', () => null],
+  ['items', 'Sản phẩm', (s) => <div className="max-w-[14rem] text-xs">{s.items.map((i) => `${i.sku_code || i.product_code} × ${i.qty}`).join(', ')}</div>],
+  ['tracking', 'Mã vận đơn', (s) => s.tracking || '—'],
+  ['ship_cost', 'Phí ship', (s) => fmtNum(s.ship_cost), true],
+  ['total', 'Tổng tiền đơn', (s) => <>{fmtNum(s.total_cost)}{s.missing_cost && <div><Badge tone="amber">Thiếu giá vốn</Badge></div>}</>, true],
+  ['created', 'Ngày tạo', (s) => fmtDate(s.created_date)],
+  ['agency', 'Agency', (s) => s.agency_name || '—'],
+  ['carrier', 'Hãng vận chuyển', (s) => s.carrier || '—'],
+  ['ship_date', 'Ngày xuất kho', (s) => fmtDate(s.ship_date)],
+  ['delivered', 'Ngày giao', (s) => fmtDate(s.delivered_date)],
+  ['extras', 'Đóng gói + khác', (s) => fmtNum(s.packing_cost + s.other_cost), true],
+  ['booking', 'Booking', (s) => <span className="text-xs">{s.booking_label ?? '—'}</span>],
+  ['order', 'Đơn nội bộ', (s) => (s.order ? <Link to="/orders/sales" className="text-xs text-brand-700 underline">{s.order.number} · {s.order.status_label}</Link> : '—')],
+  ['notes', 'Ghi chú', (s) => <span className="text-xs">{s.notes || '—'}</span>],
+]
+const DEFAULT_COLUMNS: ColumnKey[] = ['code', 'koc', 'source', 'status', 'items', 'tracking', 'ship_cost', 'total', 'created']
 
 export default function Samples() {
+  const [ask, askDialog] = useConfirm()
   const canWrite = useMkWrite()
   const invalidate = useInvalidateMk()
   const flash = useFlash()
-  const camps = useCampaignList()
-  const [campaign, setCampaign] = useState('')
-  const list = useQuery({ queryKey: ['marketing', 'samples', campaign], queryFn: () => get<SampleList>('/marketing/samples', { campaign_id: campaign || undefined }) })
-  const [creating, setCreating] = useState(false)
+  const [filters, setFilters] = useKept<ReportFilters>('filters', EMPTY_FILTERS)
+  const report = useSampleReport(filters)
+  // the report rows carry no linked-order / booking labels: merge them from the sample list
+  const list = useQuery({ queryKey: ['marketing', 'samples'], queryFn: () => get<SampleListData>('/marketing/samples') })
+  const [view, setView] = useKept<'koc' | 'orders'>('view', 'orders')
+  const [columns, setColumns] = useState<Set<ColumnKey>>(new Set(DEFAULT_COLUMNS))
+  const [form, setForm] = useState<{ sample: SampleRow | null } | null>(null)
   const [linking, setLinking] = useState(false)
-  const [unlinkTarget, setUnlink] = useState<{ id: string; number: string } | null>(null)
-  const unlink = useMutation({ mutationFn: (id: string) => del(`/marketing/samples/${id}`), onSuccess: () => { setUnlink(null); flash.ok('Đã gỡ liên kết. Đơn nội bộ vẫn còn trong Đơn hàng.'); invalidate() } })
-  const t = list.data?.totals
+  const [archive, setArchive] = useState<SampleRow | null>(null)
+  const d = report.data
+  const extra = new Map((list.data?.items ?? []).map((s) => [s.id, s]))
+  const rows = (d?.rows ?? []).map((r) => ({ ...r, ...(extra.get(r.id) ?? {}) }))
+  const shown = COLUMNS.filter(([k]) => columns.has(k))
+
+  const saved = (s: SampleRow, msg: string) => { if (s.warnings?.length) flash.warn(`${msg} ${s.warnings.join(' ')}`); else flash.ok(msg); invalidate() }
+  const status = useMutation({ meta: { success: 'Đã đổi trạng thái đơn mẫu.' },
+    mutationFn: ({ s, to }: { s: SampleRow; to: string }) => post<SampleRow>(`/marketing/samples/${s.id}/status`, { status: to, version: s.version }),
+    onSuccess: (s) => saved(s, `${s.code} chuyển sang "${s.status}".`),
+    onError: (e) => { if (e instanceof ApiError && e.status === 409) invalidate() },
+  })
+  const remove = useMutation({ mutationFn: (s: SampleRow) => del(`/marketing/samples/${s.id}`), onSuccess: () => { setArchive(null); flash.ok('Đã lưu trữ đơn mẫu.'); invalidate() } })
+  const adopt = useMutation({ mutationFn: () => post<{ adopted: number; skipped: string[] }>('/marketing/samples/adopt-legacy'), onSuccess: (r) => { flash.ok(`Đã chuyển ${r.adopted} liên kết cũ thành đơn mẫu${r.skipped.length ? `, bỏ qua ${r.skipped.length}` : ''}.`); invalidate() } })
 
   return (
     <>
-      <PageHeader title="Đơn hàng mẫu" subtitle="Đơn nội bộ gửi mẫu cho KOC, gắn với booking để biết đã gửi gì và giá vốn bao nhiêu."
-        actions={canWrite ? <><Button variant="secondary" onClick={() => setLinking(true)}><Link2 className="h-4 w-4" />Gắn đơn có sẵn</Button><Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" />Tạo đơn mẫu</Button></> : undefined} />
-      <div className="space-y-4">
+      <PageHeader title="Đơn hàng mẫu" subtitle="Theo dõi hàng gửi KOC từ lúc tạo đến khi giao, chi phí và cơ cấu SKU. Booking không bắt buộc."
+        actions={<><ExportReportButton kind="samples" filters={filters} label="Xuất Excel (3 sheet)" />{canWrite && <><Button variant="secondary" onClick={() => setLinking(true)}><Link2 className="h-4 w-4" />Gắn đơn có sẵn</Button><Button onClick={() => setForm({ sample: null })}><Plus className="h-4 w-4" />Tạo đơn mẫu</Button></>}</>} />
+      <div className="space-y-6">
         {!canWrite && <ReadOnlyNote />}
         <Flash items={flash.items} />
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Stat label="Đơn mẫu" value={fmtNum(t?.links ?? 0)} /><Stat label="Số lượng sản phẩm" value={fmtNum(t?.qty ?? 0)} />
-          <Stat label="Giá vốn hàng mẫu" value={fmtVnd(t?.cogs ?? 0)} sub="Tham khảo; không nằm trong ngân sách tiền mặt" />
-          <Stat label="Đơn thiếu giá vốn" value={fmtNum(t?.missing_cost ?? 0)} tone={t?.missing_cost ? 'bad' : undefined} sub={t?.missing_cost ? 'Bổ sung giá vốn trong Tài chính > Giá vốn' : undefined} />
-        </div>
-        <Card padded={false}>
-          <div className="p-4"><label className="field block max-w-sm"><span>Chiến dịch</span><select value={campaign} onChange={(e) => setCampaign(e.target.value)}><option value="">Tất cả chiến dịch</option>{(camps.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label></div>
-          {list.isLoading && <Spinner />}
-          <div className="px-4 pb-3"><ErrorBox error={list.error} onRetry={() => list.refetch()} /></div>
-          {!list.isLoading && (list.data?.items.length ?? 0) === 0 && <div className="p-4"><Empty>Chưa có đơn mẫu nào gắn với booking.</Empty></div>}
-          {(list.data?.items.length ?? 0) > 0 && (
-            <Table head={[{ label: 'Số đơn' }, { label: 'Ngày' }, { label: 'KOC / chiến dịch' }, { label: 'Sản phẩm' }, { label: 'SL', right: true }, { label: 'Giá vốn', right: true }, { label: 'Trạng thái đơn' }, { label: 'Thao tác', right: true }]}>
-              {list.data!.items.map((s) => (
-                <tr key={s.id}>
-                  <Td><Link to="/orders/sales" className="font-medium text-brand-700 underline">{s.order?.number}</Link></Td><Td>{fmtDate(s.order?.date)}</Td>
-                  <Td><div className="font-medium">{s.koc_name}</div><div className="text-xs text-ink-500">{s.campaign_code}</div></Td>
-                  <Td><div className="max-w-[16rem] text-xs">{s.order?.lines.map((l) => `${l.product_code}${l.variation ? ` (${l.variation})` : ''} × ${l.quantity}`).join(', ')}</div></Td>
-                  <Td right>{fmtNum(s.order?.qty)}</Td>
-                  <Td right>{s.order?.missing_cost ? <Badge tone="amber">Thiếu giá vốn</Badge> : fmtNum(s.order?.cogs)}</Td>
-                  <Td><Badge tone={s.order?.status === 'completed' ? 'green' : s.order?.status === 'cancelled' ? 'gray' : s.order?.status === 'confirmed' ? 'blue' : 'amber'}>{s.order?.status_label}</Badge></Td>
-                  <Td right>{canWrite && <Button size="sm" variant="ghost" aria-label={`Gỡ liên kết ${s.order?.number}`} onClick={() => { unlink.reset(); setUnlink({ id: s.id, number: s.order?.number ?? '' }) }}><Unlink className="h-3.5 w-3.5" />Gỡ</Button>}</Td>
-                </tr>
-              ))}
-            </Table>
-          )}
-        </Card>
-        <DataNote>Đơn mẫu là đơn nội bộ của mô-đun Đơn hàng (chưa tính vào P&amp;L Tài chính trong phiên bản này). Giá vốn tính tại thời điểm tạo đơn từ bảng giá vốn.</DataNote>
+        {!!list.data?.legacy_pending && <Notice tone="warning">Còn {list.data.legacy_pending} đơn nội bộ gắn theo cách cũ chưa thành đơn mẫu nên chưa có trong báo cáo.{canWrite && <Button size="sm" variant="secondary" className="ml-2" loading={adopt.isPending} onClick={() => ask({ title: 'Chuyển thành đơn mẫu?', confirmLabel: 'Chuyển tất cả', body: <>Tạo đơn mẫu cho <b>{list.data?.legacy_pending}</b> đơn nội bộ đang gắn theo cách cũ. Các đơn này sẽ được tính vào báo cáo.</>, onConfirm: () => adopt.mutate() })}>Chuyển thành đơn mẫu</Button>}</Notice>}
+        <ErrorBox error={report.error ?? list.error ?? status.error ?? adopt.error} onRetry={() => { void report.refetch(); void list.refetch() }} />
+        <ReportFilterBar f={filters} onChange={setFilters} data={d} />
+        {report.isLoading && <Spinner />}
+        {d && (
+          <>
+            <ReportWarnings d={d} />
+            <ReportKpis d={d} />
+            <ReportCharts d={d} f={filters} onChange={setFilters} />
+            <Card padded={false} title={`Danh sách gửi mẫu (${rows.length} / ${d.total_samples} đơn)`}
+              actions={<><Button size="sm" variant={view === 'orders' ? 'primary' : 'ghost'} onClick={() => setView('orders')}>Theo từng đơn</Button><Button size="sm" variant={view === 'koc' ? 'primary' : 'ghost'} onClick={() => setView('koc')}>Theo KOC</Button></>}>
+              {view === 'koc' ? <KocSummaryTable rows={d.kocs} /> : (
+                <>
+                  <details className="px-4 py-2 text-sm"><summary className="cursor-pointer font-medium">Cột hiển thị ({shown.length})</summary>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{COLUMNS.map(([k, label]) => <label key={k} className="flex items-center gap-1.5"><input type="checkbox" checked={columns.has(k)} onChange={() => setColumns((s) => { const n = new Set(s); if (!n.has(k)) n.add(k); else if (n.size > 1) n.delete(k); return n })} />{label}</label>)}<Button size="sm" variant="ghost" onClick={() => setColumns(new Set(DEFAULT_COLUMNS))}>Mặc định</Button></div>
+                  </details>
+                  {rows.length === 0 ? <div className="p-4"><Empty>{d.total_samples ? 'Không có đơn khớp bộ lọc.' : 'Chưa có đơn mẫu.'}</Empty></div> : (
+                    <Table paginate unit="đơn" resetKey={JSON.stringify(filters)} head={[...shown.map(([, label, , right]) => ({ label, right })), ...(canWrite ? [{ label: 'Thao tác', right: true }] : [])]}>
+                      {rows.map((s) => (
+                        <tr key={s.id} className={s.status === 'Đã hủy' ? 'opacity-60' : ''}>
+                          {shown.map(([k, , render, right]) => <Td key={k} right={right}>{k !== 'status' ? render(s) : canWrite ? (
+                            <select className="!w-auto min-w-[10rem]" aria-label={`Trạng thái ${s.code}`} value={s.status} disabled={status.isPending} onChange={(e) => { const to = e.target.value; if (to !== 'Đã hủy') status.mutate({ s, to }); else ask({ title: `Hủy đơn mẫu ${s.code}?`, confirmLabel: 'Hủy đơn mẫu', variant: 'danger', body: 'Đơn chuyển sang Đã hủy và không còn tính vào chi phí gửi mẫu.', onConfirm: () => status.mutate({ s, to }) }) }}>{SAMPLE_STATUSES.map((x) => <option key={x}>{x}</option>)}</select>
+                          ) : <Badge tone={sampleTone(s.status)}>{s.status}</Badge>}</Td>)}
+                          {canWrite && <Td right><ActionMenu label={`Thao tác với đơn mẫu ${s.code}`} actions={[
+                            { label: 'Sửa đơn mẫu', icon: Pencil, onSelect: () => setForm({ sample: s }) },
+                            { label: 'Lưu trữ', icon: Trash2, danger: true, onSelect: () => { remove.reset(); setArchive(s) } },
+                          ]} /></Td>}
+                        </tr>
+                      ))}
+                    </Table>
+                  )}
+                </>
+              )}
+            </Card>
+            <Notice tone="info"><ul className="space-y-0.5">{d.notes.map((n) => <li key={n}>{n}</li>)}</ul></Notice>
+          </>
+        )}
       </div>
-      {creating && <CreateOrderModal onClose={() => setCreating(false)} onSaved={() => { setCreating(false); flash.ok('Đã tạo đơn nội bộ (Nháp) và gắn vào booking.'); invalidate() }} />}
-      {linking && <LinkOrderModal onClose={() => setLinking(false)} onSaved={() => { setLinking(false); flash.ok('Đã gắn đơn vào booking.'); invalidate() }} />}
-      {unlinkTarget && <ConfirmModal title="Gỡ liên kết đơn mẫu" confirmLabel="Gỡ liên kết" variant="danger" loading={unlink.isPending} error={unlink.error} onClose={() => setUnlink(null)} onConfirm={() => unlink.mutate(unlinkTarget.id)}>Gỡ đơn <strong>{unlinkTarget.number}</strong> khỏi booking. Đơn nội bộ và booking đều được giữ nguyên; chỉ mất liên kết theo dõi mẫu.</ConfirmModal>}
+      {form && <SampleFormModal sample={form.sample} onClose={() => setForm(null)} onSaved={(s) => { setForm(null); saved(s, `Đã lưu đơn mẫu ${s.code}.`) }} />}
+      {linking && <LinkOrderModal onClose={() => setLinking(false)} onSaved={(s) => { setLinking(false); saved(s, `Đã gắn đơn, tạo đơn mẫu ${s.code}.`) }} />}
+      {archive && <ConfirmModal title="Lưu trữ đơn mẫu" confirmLabel="Lưu trữ" variant="danger" loading={remove.isPending} error={remove.error} onClose={() => setArchive(null)} onConfirm={() => remove.mutate(archive)}>
+        Đơn mẫu <strong>{archive.code}</strong> sẽ ẩn khỏi mọi danh sách và báo cáo (lịch sử vẫn giữ). Đơn nội bộ do đơn mẫu tạo mà còn Nháp sẽ bị hủy; nếu hàng đã xuất, hãy chuyển sang "Đã hủy" trước. Đơn gắn từ Đơn hàng chỉ được gỡ liên kết.
+      </ConfirmModal>}
+      {askDialog}
     </>
   )
 }

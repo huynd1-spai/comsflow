@@ -45,6 +45,7 @@ export interface OrdersSummary {
   from: string
   to: string
   channels: OrdersChannelSummary[]
+  daily: { date: string; channel: OrderChannel; done: number; pending: number; closed: number; revenue: number }[]
   total_orders: number
   total_revenue: number
   unmapped_codes: UnmappedCode[]
@@ -123,7 +124,8 @@ export const PURPOSE_SUGGESTIONS = ['Gửi mẫu', 'Gửi KOC', 'Quà tặng', '
 
 export type OrderDetail =
   | { channel: 'tiktok' | 'shopee'; ref: string; source: 'imported'; date: string | null; rows: Record<string, unknown>[]; import_upload_id: string | null }
-  | { channel: 'retail'; ref: string; source: 'native'; order: RetailOrder }
+  // finance_hidden: the server blanked cost, profit and customer contact because this role has no finance access
+  | { channel: 'retail'; ref: string; source: 'native'; order: RetailOrder & { finance_hidden?: boolean } }
   | { channel: 'wholesale' | 'internal'; ref: string; source: 'native'; order: SalesOrder }
 
 // ---------------------------------------------------------------- CSV (client side)

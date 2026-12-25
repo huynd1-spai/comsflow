@@ -1,5 +1,7 @@
 # COMS-FLOW ERP — module build guide (for the agents building one module each)
 
+> Tài liệu cũ, dùng khi dựng các phân hệ lần đầu. Quy tắc hiện hành ở [AGENTS.md](../AGENTS.md); chỗ nào khác nhau thì theo AGENTS.md.
+
 Product: ERP for e-commerce operations (Vietnamese UI). Stack: FastAPI + SQLAlchemy 2 + PostgreSQL 16 (backend/), React 19 + Vite + TypeScript + Tailwind v4 + TanStack Query (frontend/).
 Already built and working: **Finance, Master Data, Orders**. You build ONE of: WMS, Marketing/KOC, Returns, Production, BI. The mindmap items given in your brief are the
 only "spec": design sensible, honest, testable features from them (no fake integrations: say clearly when data comes from imported files).

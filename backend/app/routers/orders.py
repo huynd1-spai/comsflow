@@ -33,8 +33,9 @@ def list_orders(date_from: str, date_to: str, channel: str | None = None, status
                 db: Session = Depends(get_db)):
     a, b = _period(date_from, date_to)
     rows = svc.collect(db, ctx.workspace_id, a, b, [c for c in (channel or "").split(",") if c] or None)
-    if status:
-        rows = [r for r in rows if r["status"] == status]
+    wanted = {x for x in (status or "").split(",") if x}  # one status or a comma-separated list
+    if wanted:
+        rows = [r for r in rows if r["status"] in wanted]
     if q:
         needle = q.strip().lower()
         rows = [r for r in rows if needle in r["number"].lower() or needle in (r["customer"] or "").lower()
@@ -64,7 +65,10 @@ def detail(channel: str, ref: str, ctx: Ctx = Depends(orders_read), db: Session 
         o = db.get(m.RetailOrder, oid)
         if not o or o.workspace_id != ws:
             raise HTTPException(404, "Không tìm thấy đơn.")
-        return {"channel": "retail", "ref": ref, "source": "native", "order": finance.order_dict(o)}
+        order = finance.order_dict(o)
+        if ctx.role not in m.FINANCE_ROLES:
+            order = finance.without_finance(order)
+        return {"channel": "retail", "ref": ref, "source": "native", "order": order}
     if channel in ("wholesale", "internal"):
         o = db.get(m.SalesOrder, oid)
         if not o or o.workspace_id != ws or o.order_type != channel:

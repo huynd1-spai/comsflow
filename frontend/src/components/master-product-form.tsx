@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { ApiError, post, put } from '../lib/api'
-import { Button, ErrorBox, Field, Modal } from './ui'
+import { Button, ErrorBox, Field, Modal, problemOf } from './ui'
 import { CODE_HINT, CODE_RE, normCode, rowKey, type MasterStatus, type ProductDto } from './master-model'
 import { StatusSelect } from './master-ui'
 
@@ -81,16 +81,16 @@ export function ProductFormModal({ product, onClose, onSaved }: { product: Produ
         </>
       )}
     >
-      <form id={formId} onSubmit={submit} className="space-y-4" noValidate>
+      <form id={formId} onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Mã sản phẩm *" hint={CODE_HINT}>
+          <Field error={problemOf(problems, 'Mã sản phẩm không hợp lệ')} label="Mã sản phẩm *" hint={CODE_HINT}>
             <input value={f.code} onChange={(e) => set('code', normCode(e.target.value))} maxLength={60} required autoFocus autoComplete="off" />
           </Field>
-          <Field label="Tên sản phẩm *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={300} required /></Field>
+          <Field error={problemOf(problems, 'Tên sản phẩm')} label="Tên sản phẩm *"><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={300} required /></Field>
           <Field label="Danh mục"><input value={f.category} onChange={(e) => set('category', e.target.value)} maxLength={100} placeholder="VD: Thời trang" /></Field>
           <Field label="Đơn vị tính"><input value={f.unit} onChange={(e) => set('unit', e.target.value)} maxLength={30} placeholder="cái" /></Field>
           <StatusSelect value={f.status} onChange={(v) => set('status', v)} />
-          <Field label="Mã cấu trúc giá vốn" hint="Mã cấu trúc giá vốn ở Tài chính > Giá vốn; để trống = dùng mã sản phẩm.">
+          <Field error={problemOf(problems, 'Mã cấu trúc giá vốn không hợp lệ')} label="Mã cấu trúc giá vốn" hint="Mã cấu trúc giá vốn ở Tài chính > Giá vốn; để trống = dùng mã sản phẩm.">
             <input value={f.cost_parent_code} onChange={(e) => set('cost_parent_code', normCode(e.target.value))} maxLength={60} placeholder={f.code || 'Mặc định = mã sản phẩm'} autoComplete="off" />
           </Field>
         </div>
@@ -105,11 +105,11 @@ export function ProductFormModal({ product, onClose, onSaved }: { product: Produ
           <div className="space-y-2">
             {f.skus.map((s, i) => (
               <div key={s.key} className="grid grid-cols-2 gap-2 rounded-lg border border-ink-100 p-2 sm:grid-cols-[1.3fr_1.3fr_1fr_1fr_0.9fr_auto] sm:items-end">
-                <Field label={i === 0 ? 'Mã SKU *' : 'Mã SKU'} className="col-span-2 sm:col-span-1">
+                <Field error={problemOf(problems, `SKU dòng ${i + 1}: mã`) ?? problemOf(problems, `"${s.sku_code.trim().toUpperCase()}" bị lặp`)} label={i === 0 ? 'Mã SKU *' : 'Mã SKU'} className="col-span-2 sm:col-span-1">
                   <input value={s.sku_code} onChange={(e) => setSku(s.key, { sku_code: normCode(e.target.value) })} maxLength={60} autoComplete="off" aria-label={`Mã SKU dòng ${i + 1}`} />
                 </Field>
                 <Field label="Phân loại" className="col-span-2 sm:col-span-1"><input value={s.variation} onChange={(e) => setSku(s.key, { variation: e.target.value })} maxLength={300} aria-label={`Phân loại dòng ${i + 1}`} /></Field>
-                <Field label="Giá niêm yết (₫)"><input inputMode="numeric" value={s.list_price} onChange={(e) => setSku(s.key, { list_price: e.target.value.replace(/\D/g, '') })} aria-label={`Giá niêm yết dòng ${i + 1}`} /></Field>
+                <Field error={problemOf(problems, `SKU dòng ${i + 1}: giá`)} label="Giá niêm yết (₫)"><input inputMode="numeric" value={s.list_price} onChange={(e) => setSku(s.key, { list_price: e.target.value.replace(/\D/g, '') })} aria-label={`Giá niêm yết dòng ${i + 1}`} /></Field>
                 <Field label="Barcode"><input value={s.barcode} onChange={(e) => setSku(s.key, { barcode: e.target.value })} maxLength={60} aria-label={`Barcode dòng ${i + 1}`} /></Field>
                 <Field label="Trạng thái">
                   <select value={s.status} onChange={(e) => setSku(s.key, { status: e.target.value as MasterStatus })} aria-label={`Trạng thái SKU dòng ${i + 1}`}>

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { get } from '../lib/api'
 import { fmtDate, fmtNum, fmtVnd } from '../lib/format'
-import { Badge, Button, ErrorBox, Modal, Notice, Spinner, Table, Td } from './ui'
+import { Badge, Button, CopyButton, Drawer, ErrorBox, Notice, Spinner, Table, Td } from './ui'
 import type { OrderDetail, SalesOrder, UnifiedOrder } from './orders-model'
 import { OrderChannelBadge, OrderStatusBadge, channelName } from './orders-parts'
 import type { RetailAmounts, RetailLineDto } from './retail-model'
@@ -48,10 +48,10 @@ function RawRow({ row, index, total }: { row: Record<string, unknown>; index: nu
 }
 
 /** Lines + amounts of a native order (retail / wholesale / internal). */
-export function OrderLinesView({ lines, amounts }: { lines: RetailLineDto[]; amounts: RetailAmounts }) {
+export function OrderLinesView({ lines, amounts, hideCost }: { lines: RetailLineDto[]; amounts: RetailAmounts; hideCost?: boolean }) {
   return (
     <div className="space-y-3">
-      <Table head={[{ label: 'Mã' }, { label: 'Sản phẩm / phân loại' }, { label: 'SL', right: true }, { label: 'Đơn giá', right: true }, { label: 'Giảm', right: true }, { label: 'Thành tiền', right: true }, { label: 'Giá vốn', right: true }]}>
+      <Table head={[{ label: 'Mã' }, { label: 'Sản phẩm / phân loại' }, { label: 'SL', right: true }, { label: 'Đơn giá', right: true }, { label: 'Giảm', right: true }, { label: 'Thành tiền', right: true }, ...(hideCost ? [] : [{ label: 'Giá vốn', right: true }])]}>
         {lines.map((l, i) => {
           const a = amounts.lines[i]
           return (
@@ -62,7 +62,7 @@ export function OrderLinesView({ lines, amounts }: { lines: RetailLineDto[]; amo
               <Td right>{fmtNum(l.unit_price)}</Td>
               <Td right>{a ? fmtNum(a.discount) : '—'}</Td>
               <Td right>{a ? fmtNum(a.net) : '—'}</Td>
-              <Td right>{a?.cogs == null ? <Badge tone="amber">Thiếu</Badge> : fmtNum(a.cogs)}</Td>
+              {!hideCost && <Td right>{a?.cogs == null ? <Badge tone="amber">Thiếu</Badge> : fmtNum(a.cogs)}</Td>}
             </tr>
           )
         })}
@@ -73,8 +73,10 @@ export function OrderLinesView({ lines, amounts }: { lines: RetailLineDto[]; amo
         <AmountRow label="Giảm toàn đơn" value={`− ${fmtVnd(amounts.order_discount)}`} />
         <AmountRow label="Phí vận chuyển thu khách" value={`+ ${fmtVnd(amounts.shipping_charged)}`} />
         <AmountRow label="Doanh thu đơn" value={fmtVnd(amounts.revenue)} strong />
-        <AmountRow label={amounts.missing_cost ? 'Giá vốn (còn dòng thiếu)' : 'Giá vốn'} value={`− ${fmtVnd(amounts.cogs)}`} />
-        <AmountRow label="Chi trực tiếp khác" value={`− ${fmtVnd(amounts.direct_other)}`} />
+        {!hideCost && <>
+          <AmountRow label={amounts.missing_cost ? 'Giá vốn (còn dòng thiếu)' : 'Giá vốn'} value={`− ${fmtVnd(amounts.cogs)}`} />
+          <AmountRow label="Chi trực tiếp khác" value={`− ${fmtVnd(amounts.direct_other)}`} />
+        </>}
         <AmountRow label="Còn phải trả" value={fmtVnd(amounts.remaining)} />
       </dl>
     </div>
@@ -106,7 +108,8 @@ export function OrderDetailModal({ order, onClose }: { order: UnifiedOrder; onCl
   })
 
   return (
-    <Modal open wide title={`Đơn ${order.number}`} onClose={onClose} footer={<Button variant="ghost" onClick={onClose}>Đóng</Button>}>
+    <Drawer open wide title={`Đơn ${order.number}`} subtitle={<span className="inline-flex items-center gap-1">Số đơn {order.number}<CopyButton value={order.number} label="số đơn" /></span>}
+      onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <OrderChannelBadge channel={order.channel} />
@@ -137,12 +140,15 @@ export function OrderDetailModal({ order, onClose }: { order: UnifiedOrder; onCl
           <>
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
               <Info label="Khách hàng" value={d.order.customer_name} />
-              <Info label="Điện thoại" value={d.order.phone} />
-              <Info label="Địa chỉ" value={d.order.address} />
+              {!d.order.finance_hidden && <>
+                <Info label="Điện thoại" value={d.order.phone} />
+                <Info label="Địa chỉ" value={d.order.address} />
+              </>}
               <Info label="Nguồn / thanh toán" value={[d.order.source, d.order.payment_method].filter(Boolean).join(' · ')} />
               <Info label="Ghi chú" value={d.order.note} />
             </dl>
-            <OrderLinesView lines={d.order.lines} amounts={d.order.amounts} />
+            <OrderLinesView lines={d.order.lines} amounts={d.order.amounts} hideCost={d.order.finance_hidden} />
+            {d.order.finance_hidden && <p className="text-sm text-ink-500">Giá vốn, chi phí và liên hệ của khách chỉ hiện với tài khoản có quyền Tài chính.</p>}
             {workspace?.can.finance
               ? <p className="text-sm">Sửa hoặc hủy đơn bán lẻ ở <Link to="/finance/retail" className="font-medium text-brand-600 underline">Tài chính &gt; Bán lẻ</Link>.</p>
               : <p className="text-sm text-ink-500">Đơn bán lẻ chỉ được sửa bởi tài khoản có quyền Tài chính.</p>}
@@ -164,7 +170,7 @@ export function OrderDetailModal({ order, onClose }: { order: UnifiedOrder; onCl
           </>
         )}
       </div>
-    </Modal>
+    </Drawer>
   )
 }
 

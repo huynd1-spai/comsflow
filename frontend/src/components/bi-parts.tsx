@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CheckCircle2, CircleSlash, XCircle } from 'lucide-react'
-import { Badge } from './ui'
+import { Badge, InfoTip } from './ui'
 import { MODULE_NAME, RAG_LABEL, RAG_TONE, SEVERITY_LABEL, SEVERITY_TONE, fmtKpi, type Kpi, type ModuleStatus, type Rag, type Severity } from './bi-model'
 
 const TONE_TEXT = { good: 'text-emerald-600', bad: 'text-rose-600', neutral: 'text-ink-500' } as const
@@ -11,7 +11,7 @@ export const moduleName = (m: string): string => MODULE_NAME[m] ?? m
 
 /** Arrow + % vs the previous period. Colour says good/bad for THIS KPI (a rising cost is red); words repeat it for non-colour users. */
 export function TrendChip({ kpi }: { kpi: Kpi }) {
-  if (kpi.trend == null || kpi.value == null) return <span className="text-xs text-ink-300">Chưa có kỳ trước để so sánh</span>
+  if (kpi.trend == null || kpi.value == null) return <span className="text-xs text-ink-500">Chưa có kỳ trước để so sánh</span>
   const Icon = kpi.trend === 'up' ? ArrowUpRight : kpi.trend === 'down' ? ArrowDownRight : ArrowRight
   const word = kpi.trend === 'flat' ? 'Ổn định' : kpi.trend === 'up' ? 'Tăng' : 'Giảm'
   const verdict = kpi.tone === 'good' ? ' (tốt)' : kpi.tone === 'bad' ? ' (xấu)' : ''
@@ -27,12 +27,12 @@ export function TrendChip({ kpi }: { kpi: Kpi }) {
 
 export function KpiCard({ kpi }: { kpi: Kpi }) {
   return (
-    <div className="rounded-xl border border-ink-100 bg-white p-3.5 shadow-sm" title={kpi.hint}>
+    <div className="rounded-xl border border-ink-100 bg-white p-5 shadow-sm">
       <div className="flex items-start justify-between gap-2">
-        <div className="text-xs font-medium text-ink-500">{kpi.label}</div>
+        <div className="flex min-w-0 items-center gap-1 text-[13px] font-medium text-ink-500"><span>{kpi.label}</span>{kpi.hint && <InfoTip label={kpi.label}>{kpi.hint}</InfoTip>}</div>
         <span className="shrink-0 rounded bg-ink-50 px-1.5 py-0.5 text-[10px] text-ink-500">{moduleName(kpi.module)}</span>
       </div>
-      <div className={clsx('num mt-1 text-xl font-bold', kpi.value == null && 'text-base font-medium text-ink-300')}>{fmtKpi(kpi.value, kpi.unit)}</div>
+      <div className={clsx('num mt-2 text-[28px] font-bold leading-9 tracking-tight [overflow-wrap:anywhere]', kpi.value == null ? '!text-base !font-medium text-ink-500' : 'text-ink-900')}>{fmtKpi(kpi.value, kpi.unit)}</div>
       <div className="mt-1"><TrendChip kpi={kpi} /></div>
     </div>
   )

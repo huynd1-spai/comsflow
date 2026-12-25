@@ -47,7 +47,7 @@ export default function Config() {
         title="Giá vốn & cấu hình"
         subtitle="Cấu hình dùng chung cho mọi module. Giá vốn, phí, thuế và chi phí do module Tài chính quản lý; Master Data cung cấp danh mục để chúng khớp với đơn hàng."
       />
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!canFinance && <Notice tone="info">Giá vốn, phí/thuế và chi phí chỉ dành cho Owner/Admin. Bạn vẫn xem được các số liệu Master Data bên dưới.</Notice>}
 
         <section aria-label="Cấu hình thuộc Tài chính" className="grid gap-3 md:grid-cols-3">
@@ -64,7 +64,7 @@ export default function Config() {
           <ErrorBox error={error} onRetry={retry} />
           {!loading && !error && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                 <Stat label="Sản phẩm" value={count(p?.length)} sub={p ? `${fmtNum(p.reduce((n, x) => n + x.skus.length, 0))} SKU` : undefined} />
                 <Stat label="Chưa có giá vốn" value={count(noCost ?? undefined)} tone={noCost ? 'bad' : 'good'}
                   sub={noCost ? (canFinance ? <Link to="/finance/costs" className="text-brand-600 hover:underline">Khai báo giá vốn</Link> : 'Nhờ Owner/Admin khai báo') : 'Tất cả đã có giá vốn'} />
@@ -73,7 +73,7 @@ export default function Config() {
               </div>
               <div>
                 <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-500">Đối tác theo loại</h3>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                   {PARTNER_TYPES.map((t) => <Stat key={t.value} label={t.short} value={count(partners.data ? partners.data.filter((x) => x.type === t.value).length : undefined)} />)}
                 </div>
               </div>

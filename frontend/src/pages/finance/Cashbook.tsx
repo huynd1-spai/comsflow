@@ -3,10 +3,11 @@ import clsx from 'clsx'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Stat, Table, Td } from '../../components/ui'
+import { Badge, Button, Card, ChannelBadge, Empty, ErrorBox, Field, Modal, Notice, PageHeader, Spinner, Stat, Table, Td, problemOf } from '../../components/ui'
 import { usePeriod } from '../../context/PeriodContext'
 import { del, get, post } from '../../lib/api'
 import { fmtDate, fmtNum, fmtPct, fmtVnd, profitClass, todayIso } from '../../lib/format'
+import { useKept } from '../../lib/kept'
 
 type Tab = 'cash' | 'budget' | 'goal'
 const TABS: { id: Tab; label: string }[] = [{ id: 'cash', label: 'Sổ thu chi' }, { id: 'budget', label: 'Ngân sách' }, { id: 'goal', label: 'Mục tiêu' }]
@@ -44,11 +45,11 @@ function CashTab() {
   if (!f.date) errs.push('Chọn ngày.')
   if (!numOk(f.amount) || Number(f.amount) <= 0 || !Number.isInteger(Number(f.amount))) errs.push('Số tiền phải là số nguyên dương (₫).')
 
-  const add = useMutation({
+  const add = useMutation({ meta: { success: 'Đã thêm giao dịch.' },
     mutationFn: () => post('/cashbook', { ...f, amount: Number(f.amount), category: f.category.trim(), description: f.description.trim() }),
     onSuccess: () => { setF((p) => ({ ...p, amount: '', category: '', description: '' })); setTouched(false); void qc.invalidateQueries({ queryKey: ['cashbook'] }) },
   })
-  const remove = useMutation({
+  const remove = useMutation({ meta: { success: 'Đã xóa giao dịch.' },
     mutationFn: (c: CashEntry) => del(`/cashbook/${c.id}`),
     onSuccess: () => { setToDelete(null); void qc.invalidateQueries({ queryKey: ['cashbook'] }) },
   })
@@ -60,11 +61,11 @@ function CashTab() {
         Sổ thu chi là sổ nhập tay: đơn bán lẻ, chi phí và P&amp;L <b>không tự tạo phiếu thu/chi</b>. Số “đã thanh toán” (paid_amount) trên đơn bán lẻ chỉ là thông tin tham khảo, không phải bút toán sổ quỹ. Muốn ghi nhận tiền thực thu/chi, hãy thêm phiếu ở đây.
       </Notice>
       <Card title="Thêm phiếu thu / chi">
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!errs.length) add.mutate() }}>
+        <form className="space-y-3" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!errs.length) add.mutate() }}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="Ngày"><input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} required /></Field>
+            <Field error={touched ? problemOf(errs, 'Chọn ngày') : undefined} label="Ngày"><input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} required /></Field>
             <Field label="Loại phiếu"><select value={f.direction} onChange={(e) => set('direction', e.target.value)}><option value="in">Thu (tiền vào)</option><option value="out">Chi (tiền ra)</option></select></Field>
-            <Field label="Số tiền (₫)"><input type="number" min={1} step={1} inputMode="numeric" value={f.amount} onChange={(e) => set('amount', e.target.value)} required /></Field>
+            <Field error={touched ? problemOf(errs, 'Số tiền') : undefined} label="Số tiền (₫)"><input type="number" min={1} step={1} inputMode="numeric" value={f.amount} onChange={(e) => set('amount', e.target.value)} required /></Field>
             <Field label="Danh mục"><input value={f.category} onChange={(e) => set('category', e.target.value)} placeholder="Ví dụ: Rút tiền sàn, Nhập vải…" /></Field>
             <Field label="Kênh"><ChannelSelect value={f.channel} onChange={(v) => set('channel', v)} /></Field>
             <Field label="Diễn giải"><input value={f.description} onChange={(e) => set('description', e.target.value)} /></Field>
@@ -79,14 +80,14 @@ function CashTab() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {d && (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-3">
             <Stat label="Tổng thu" value={fmtVnd(d.total_in)} />
             <Stat label="Tổng chi" value={fmtVnd(d.total_out)} />
             <Stat label="Chênh lệch thu − chi" value={fmtVnd(d.net)} tone={d.net >= 0 ? 'good' : 'bad'} />
           </div>
           <Card title={`Phiếu trong kỳ ${fmtDate(from)} → ${fmtDate(to)}`} padded={false}>
             {d.entries.length === 0 ? <div className="p-4"><Empty>Chưa có phiếu thu/chi trong kỳ này.</Empty></div> : (
-              <Table head={[{ label: 'Ngày' }, { label: 'Loại' }, { label: 'Kênh' }, { label: 'Danh mục' }, { label: 'Diễn giải' }, { label: 'Số tiền', right: true }, { label: '' }]}>
+              <Table paginate unit="giao dịch" head={[{ label: 'Ngày' }, { label: 'Loại' }, { label: 'Kênh' }, { label: 'Danh mục' }, { label: 'Diễn giải' }, { label: 'Số tiền', right: true }, { label: '' }]}>
                 {d.entries.map((c) => (
                   <tr key={c.id}>
                     <Td className="whitespace-nowrap">{fmtDate(c.date)}</Td>
@@ -124,22 +125,22 @@ function BudgetTab() {
   if (!f.category.trim()) errs.push('Nhập danh mục ngân sách.')
   if (!numOk(f.amount) || Number(f.amount) < 0 || !Number.isInteger(Number(f.amount))) errs.push('Số tiền phải là số nguyên không âm (₫).')
   const done = () => { void qc.invalidateQueries({ queryKey: ['cashbook'] }); void qc.invalidateQueries({ queryKey: ['alerts'] }) }
-  const add = useMutation({
+  const add = useMutation({ meta: { success: 'Đã thêm dòng ngân sách.' },
     mutationFn: () => post('/budgets', { month: f.month, category: f.category.trim(), channel: f.channel, amount: Number(f.amount) }),
     onSuccess: () => { setF((p) => ({ ...p, category: '', amount: '' })); setTouched(false); done() },
   })
-  const remove = useMutation({ mutationFn: (b: Budget) => del(`/budgets/${b.id}`), onSuccess: () => { setToDelete(null); done() } })
+  const remove = useMutation({ meta: { success: 'Đã xóa dòng ngân sách.' }, mutationFn: (b: Budget) => del(`/budgets/${b.id}`), onSuccess: () => { setToDelete(null); done() } })
 
   return (
     <div className="space-y-5">
       <Notice tone="info">Ngân sách được đối chiếu với các khoản chi đã duyệt cùng danh mục trong tháng; vượt ngân sách sẽ hiện ở trang <Link className="font-medium underline" to="/finance/alerts">Cảnh báo</Link>.</Notice>
       <Card title="Thêm ngân sách tháng">
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!errs.length) add.mutate() }}>
+        <form className="space-y-3" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!errs.length) add.mutate() }}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="Tháng"><input type="month" value={f.month} onChange={(e) => set('month', e.target.value)} required /></Field>
-            <Field label="Danh mục"><input value={f.category} onChange={(e) => set('category', e.target.value)} maxLength={100} required /></Field>
+            <Field error={touched ? problemOf(errs, 'Chọn tháng') : undefined} label="Tháng"><input type="month" value={f.month} onChange={(e) => set('month', e.target.value)} required /></Field>
+            <Field error={touched ? problemOf(errs, 'danh mục ngân sách') : undefined} label="Danh mục"><input value={f.category} onChange={(e) => set('category', e.target.value)} maxLength={100} required /></Field>
             <Field label="Kênh"><ChannelSelect value={f.channel} onChange={(v) => set('channel', v)} /></Field>
-            <Field label="Ngân sách (₫)"><input type="number" min={0} step={1} inputMode="numeric" value={f.amount} onChange={(e) => set('amount', e.target.value)} required /></Field>
+            <Field error={touched ? problemOf(errs, 'Số tiền') : undefined} label="Ngân sách (₫)"><input type="number" min={0} step={1} inputMode="numeric" value={f.amount} onChange={(e) => set('amount', e.target.value)} required /></Field>
           </div>
           {touched && errs.length > 0 && <Notice tone="danger"><ul className="list-disc pl-4">{errs.map((x) => <li key={x}>{x}</li>)}</ul></Notice>}
           <ErrorBox error={add.error} />
@@ -150,7 +151,7 @@ function BudgetTab() {
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {q.data && (q.data.length === 0 ? <Empty>Chưa có ngân sách nào.</Empty> : (
         <Card padded={false}>
-          <Table head={[{ label: 'Tháng' }, { label: 'Danh mục' }, { label: 'Kênh' }, { label: 'Ngân sách', right: true }, { label: '' }]}>
+          <Table paginate unit="dòng" pageParam="bpage" head={[{ label: 'Tháng' }, { label: 'Danh mục' }, { label: 'Kênh' }, { label: 'Ngân sách', right: true }, { label: '' }]}>
             {q.data.map((b) => (
               <tr key={b.id}><Td>{b.month.slice(5)}/{b.month.slice(0, 4)}</Td><Td>{b.category}</Td><Td><ChannelBadge channel={b.channel} /></Td><Td right>{fmtNum(b.amount)}</Td>
                 <Td><Button size="sm" variant="ghost" aria-label={`Xóa ngân sách ${b.category}`} onClick={() => { setToDelete(b); remove.reset() }}><Trash2 className="h-4 w-4 text-rose-600" /></Button></Td></tr>
@@ -180,24 +181,24 @@ function GoalTab() {
   if (!numOk(f.target) || Number(f.target) <= 0) errs.push('Mục tiêu phải lớn hơn 0.')
   if (f.source === 'manual' && !numOk(f.manual_value)) errs.push('Nhập giá trị thực tế khi chọn nguồn nhập tay.')
   const done = () => { void qc.invalidateQueries({ queryKey: ['cashbook'] }); void qc.invalidateQueries({ queryKey: ['alerts'] }) }
-  const add = useMutation({
+  const add = useMutation({ meta: { success: 'Đã thêm mục tiêu.' },
     mutationFn: () => post('/goals', { month: f.month, metric: f.metric, channel: f.channel, target: Number(f.target), source: f.source, manual_value: f.source === 'manual' ? Number(f.manual_value) : null }),
     onSuccess: () => { setF((p) => ({ ...p, target: '', manual_value: '' })); setTouched(false); done() },
   })
-  const remove = useMutation({ mutationFn: (g: Goal) => del(`/goals/${g.id}`), onSuccess: () => { setToDelete(null); done() } })
+  const remove = useMutation({ meta: { success: 'Đã xóa mục tiêu.' }, mutationFn: (g: Goal) => del(`/goals/${g.id}`), onSuccess: () => { setToDelete(null); done() } })
 
   return (
     <div className="space-y-5">
       <Notice tone="info">Nguồn “Tính trực tiếp” lấy doanh thu/lợi nhuận từ P&amp;L trong tháng (là số tạm tính nếu dữ liệu chưa đủ). Nguồn “Nhập tay” dùng giá trị bạn tự nhập.</Notice>
       <Card title="Thêm mục tiêu tháng">
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!errs.length) add.mutate() }}>
+        <form className="space-y-3" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!errs.length) add.mutate() }}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="Tháng"><input type="month" value={f.month} onChange={(e) => set('month', e.target.value)} required /></Field>
+            <Field error={touched ? problemOf(errs, 'Chọn tháng') : undefined} label="Tháng"><input type="month" value={f.month} onChange={(e) => set('month', e.target.value)} required /></Field>
             <Field label="Chỉ tiêu"><select value={f.metric} onChange={(e) => set('metric', e.target.value)}><option value="revenue">Doanh thu</option><option value="profit">Lợi nhuận</option></select></Field>
             <Field label="Kênh"><ChannelSelect value={f.channel} onChange={(v) => set('channel', v)} /></Field>
-            <Field label="Mục tiêu (₫)"><input type="number" min={1} step="any" inputMode="decimal" value={f.target} onChange={(e) => set('target', e.target.value)} required /></Field>
+            <Field error={touched ? problemOf(errs, 'Mục tiêu phải') : undefined} label="Mục tiêu (₫)"><input type="number" min={1} step="any" inputMode="decimal" value={f.target} onChange={(e) => set('target', e.target.value)} required /></Field>
             <Field label="Nguồn số thực tế"><select value={f.source} onChange={(e) => set('source', e.target.value)}><option value="live">Tính trực tiếp từ P&amp;L</option><option value="manual">Nhập tay</option></select></Field>
-            {f.source === 'manual' && <Field label="Giá trị thực tế (₫)"><input type="number" step="any" inputMode="decimal" value={f.manual_value} onChange={(e) => set('manual_value', e.target.value)} required /></Field>}
+            {f.source === 'manual' && <Field error={touched ? problemOf(errs, 'giá trị thực tế') : undefined} label="Giá trị thực tế (₫)"><input type="number" step="any" inputMode="decimal" value={f.manual_value} onChange={(e) => set('manual_value', e.target.value)} required /></Field>}
           </div>
           {touched && errs.length > 0 && <Notice tone="danger"><ul className="list-disc pl-4">{errs.map((x) => <li key={x}>{x}</li>)}</ul></Notice>}
           <ErrorBox error={add.error} />
@@ -207,7 +208,7 @@ function GoalTab() {
       {q.isLoading && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       {q.data && (q.data.length === 0 ? <Empty>Chưa có mục tiêu nào.</Empty> : (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2">
           {q.data.map((g) => {
             const pct = Math.max(0, Math.min(1, g.progress))
             return (
@@ -233,7 +234,7 @@ function GoalTab() {
 }
 
 export default function Cashbook() {
-  const [tab, setTab] = useState<Tab>('cash')
+  const [tab, setTab] = useKept<Tab>('Cashbook.tab', 'cash')
   return (
     <>
       <PageHeader title="Dòng tiền & kế hoạch" subtitle="Sổ thu chi nhập tay, ngân sách và mục tiêu theo tháng." />

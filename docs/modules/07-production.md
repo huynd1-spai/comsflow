@@ -1,364 +1,270 @@
 # Báo cáo phân hệ: Quản lý sản xuất (Production)
 
-Phạm vi tài liệu: backend (`backend/app/...production*`), frontend (`frontend/src/pages/production/*`), test (`backend/tests/test_production*.py`), seed (`backend/scripts/seed_production.py`).
-Ký hiệu: **[Đã test]** = có test tự động; **[Đã xem trên trình duyệt]** = agent đã chạy thử giao diện; **[Chưa kiểm chứng]** = chưa có test hay chạy thử.
+Phạm vi tài liệu: backend (`backend/app/models_production*.py`, `engines|services|routers/production*`), frontend (`frontend/src/pages/production/*`, `components/production-*`), test (`backend/tests/test_production*.py`), seed (`backend/scripts/seed_production.py`).
+Ký hiệu: **[Đã test]** = có test tự động ở backend; **[Đã xem trên trình duyệt]** = agent đã chạy thử giao diện trên máy; **[Chưa kiểm chứng]** = chưa có test hay chạy thử.
 
 ---
 
 ## 1. Mục tiêu & phạm vi
 
-Luồng nghiệp vụ (đáy sơ đồ): *Bán hàng + Tồn kho + Dự báo → Quản lý sản xuất → Nhập hàng về kho → Cập nhật tồn kho & giá vốn*.
-Nhà cung cấp/xưởng là **Đối tác loại NCC** ở Dữ liệu gốc; sản phẩm là **Sản phẩm** ở Dữ liệu gốc. Sổ kho là bảng dùng chung `stock_movements` (tồn = tổng các dòng).
+Đặc tả sản phẩm là bộ slide **COMSFLOW — Build module Quản lý sản xuất** (48 slide, 28/11/2026), người dùng yêu cầu "update module sản xuất theo slide". Nơi slide khác với bản trước (làm theo ứng dụng đội đang dùng) thì **làm theo slide**. Chỗ slide để ngỏ dùng mặc định ở slide 47 hoặc phương án an toàn nhất (mục 9), **chưa được chủ sản phẩm duyệt**.
 
-| Mục sơ đồ | Đã làm | Màn hình (menu) |
-|---|---|---|
-| Dự kiến sản xuất | Tính tồn, hàng đang về, tốc độ bán, số ngày tồn, điểm đặt hàng, số lượng gợi ý, trạng thái; giải thích từng số; "Tạo lệnh từ gợi ý" | Dự kiến sản xuất |
-| Gói lệnh sản xuất | Lệnh Nháp → Phát hành → Đang SX → Nhận hàng → Đóng/Hủy; sửa, điều chỉnh hạn giao, lịch sử lệnh | Lệnh sản xuất |
-| Nhập hàng về | Phiếu nhập theo lệnh (hoặc không theo lệnh), dung sai, hủy phiếu bằng bút toán đảo, ghi sổ kho; gợi ý giá vốn | Nhập hàng về |
-| Nhập hàng tự động | Danh sách dưới điểm đặt hàng, "chạy kiểm tra" tạo lệnh Nháp, nhật ký lần chạy | Nhập hàng tự động |
-| Lịch sử & giao nhận | Tỷ lệ đúng hạn, trễ trung bình, tỷ lệ đáp ứng, bảng điểm NCC, lệnh quá hạn, dòng thời gian | Lịch sử & giao nhận |
-| Phân tích bán hàng | Số bán theo ngày/tuần, kênh, ABC, tốc độ 7/14/30 ngày, xu hướng, sell-through | Phân tích bán hàng |
-| Thiết lập sản phẩm | Thông số theo sản phẩm, tham số chung, xuất/nhập CSV | Thiết lập sản phẩm & dữ liệu |
-| Cấu hình & dữ liệu | (gộp chung màn hình trên) | như trên |
-| (bổ sung) Tồn kho | Giao diện trên sổ kho dùng chung: tồn, sổ kho, điều chỉnh, đồng bộ xuất bán | Tồn kho |
+Luồng: *Mẫu ý tưởng → làm mẫu → nghiệm thu & chốt phiên bản → lệnh sản xuất (duyệt xác nhận) → nhận hàng & cộng dồn → QC theo mẫu chốt → hàng đạt / xử lý hàng lỗi → Tổng quan.*
 
-**KHÔNG làm** (xem thêm mục 10): tiến trình chạy nền tự động; kết nối API TikTok/Shopee; ghi giá vốn vào Tài chính; công thức/BOM nguyên vật liệu; kế hoạch năng lực xưởng; thanh toán công nợ NCC; in/xuất PDF lệnh; gửi lệnh cho NCC qua email/Zalo; chuyển kho.
+Bốn số lượng luôn tách nhau: **đặt** (cam kết) · **thực nhận mới** (`received`, giữ nghĩa cũ) · **đạt QC** (sổ mới) · hàng đang xử lý lỗi. Không có OCR/AI (đã thay đổi: xem mục "Bổ sung 12/2026" cuối tài liệu), không crawler, không AQL, không ghi sổ kho, không ghi sang Tài chính, không tự tạo lệnh, không gửi gì cho xưởng.
 
 ---
 
 ## 2. Màn hình & chức năng
 
-Tất cả màn hình dùng kỳ (từ–đến) ở thanh trên cùng khi cần (Phân tích, Lịch sử, Đồng bộ xuất bán). Người không có quyền ghi chỉ thấy thông báo "Bạn chỉ có quyền xem…" và không thấy nút ghi.
+Trang mở đầu phân hệ là **Tổng quan** (`/production`). Người không có quyền sẽ không thấy nút; máy chủ vẫn kiểm tra ở mỗi yêu cầu.
 
-### 2.1 Dự kiến sản xuất (`/production`) [Đã xem trên trình duyệt]
-- 4 ô tổng hợp: Nguy cơ hết hàng / Sắp hết / Tồn dư / Cần sản xuất.
-- Bộ lọc: **Tốc độ bán tính theo** (Pha trộn 7/14/30, 7, 14, 30 ngày), **Trạng thái**, ô tìm mã/tên.
-- Bảng: Tồn kho, Đang về, Nháp, Bán/ngày, Xu hướng (7 ngày so với 7 ngày trước; "mới" nếu kỳ trước = 0), Ngày tồn, Điểm đặt hàng, Gợi ý SX (kèm giá trị dự kiến nếu có giá vốn dự kiến), Trạng thái.
-- Bấm mã sản phẩm → mở **cách tính** (từng bước với số thật) và thông số đầu vào.
-- Nút **"Chọn các mục cần sản xuất"** (chọn sản phẩm có gợi ý sau khi trừ lệnh Nháp > 0 và không phải Tồn dư), **"Tạo lệnh từ gợi ý (n)"** → hộp xác nhận liệt kê sản phẩm; kết quả: mỗi NCC mặc định một lệnh **Nháp** (sản phẩm chưa có NCC vào một lệnh riêng). Sản phẩm đã có Nháp bao phủ nhu cầu hiện nhãn "không cần" và bị bỏ qua.
-- Ghi chú cuối trang nêu rõ: tồn kho chỉ giảm sau khi "Đồng bộ xuất bán"; lệnh Nháp chưa tính là hàng đang về; nguồn số liệu bán.
+| Nhóm menu | Màn hình | Đường dẫn | Chức năng chính |
+|---|---|---|---|
+| — | Tổng quan | `/production` | KPI theo 3 trục ngày, lọc xưởng/mã/màu/size/giai đoạn; mỗi chỉ số mở danh sách nguồn và xuất Excel/CSV cùng bộ lọc; cảnh báo; xếp hạng xưởng; lỗi theo mã; trạng thái mẫu hiển thị riêng |
+| 01 · Sản xuất mẫu | Hồ sơ mẫu | `/production/samples` | Danh sách có tìm kiếm, phân trang; hồ sơ: định danh, thông số, ảnh & tài liệu, nghiệm thu & chốt, thị trường, lịch sử |
+| 02 · Sản xuất | Lên đơn sản xuất | `/production/orders/new` | Form hiển thị ngay trên trang (không popup; nút “Tạo lệnh sản xuất” và “Lên lệnh nhanh” cũng dẫn vào trang này); trình soạn ma trận; chuẩn mẫu từng dòng + **Xác nhận sản xuất**; nút **Thêm sản phẩm mới** mở hộp thoại tạo mã/màu/size ngay trong form đơn (không chuyển trang), tạo xong tự điền mã và màu vào ô thêm sản phẩm |
+| | Quản lý đơn sản xuất | `/production/orders` (+ `/history`, `/deleted`) | 3 cách xem: **Danh sách** (lọc, lịch giao, nhận theo lệnh, chốt hoàn tất có duyệt) · **Tỷ trọng** (danh sách hoặc biểu đồ tương tác: bấm/rê để xem chi tiết) · **Tiến độ**; Lịch sử & giao nhận và Lệnh đã xóa là hai nhãn của mục này |
+| | Đề xuất lên đơn sản xuất | `/production/forecast` | Công thức theo SKU, hàng chờ có ETA, cảnh báo hết tồn trước ngày về, lên lệnh nhanh (chỉ điền sẵn), thêm SKU mới |
+| 03 · Nhập hàng về | Nhận đơn hàng sản xuất | `/production/receiving` | Nhập đúng mẫu **Phiếu kiểm kê hàng hóa về kho**: nhà cung cấp, phiếu số, ngày nhập, thời gian kiểm, người kiểm; bảng mã × màu × S/M/L/XL; xem trước FIFO → kiểm tra → xác nhận; bảng **đối chiếu thiếu / đủ** (sao chép, CSV, in A4). Đơn vị tính cố định "cái". Đọc ảnh phiếu: xem "Bổ sung 12/2026" |
+| | Kiểm soát chất lượng | `/production/qc` | Nguồn chờ QC / treo vì chưa có chuẩn / hàng cũ; tạo lô, đo, checklist, phân loại, bằng chứng, gửi duyệt, duyệt; duyệt chuẩn cho hàng chưa có chuẩn. Duyệt kèm xác nhận số đạt sẽ nhập kho khi thiết lập đang bật |
+| 04 · Hàng lỗi/hỏng | Danh sách hàng lỗi | `/production/defects` | Lọc theo xưởng, lệnh, mẫu chốt, SKU, lỗi, mức độ, người xử lý, tuổi nợ, quá hạn; xuất file; hồ sơ case và thao tác (gửi sửa / hoàn trả / loại bỏ chọn **đơn vị thực hiện** là nhà cung cấp trong Master Data); **Biên bản bàn giao hàng lỗi** in A4 |
+| Thiết lập chung | SKU & ảnh · Công thức gối · Tiêu chí QC · Phân quyền · Xưởng · Nguồn dữ liệu · Dữ liệu bán hàng · Chứng từ & ảnh · **Tra cứu hàng về cũ** · Sổ kho ERP | `/products`, `/formula`, `/qc-criteria`, `/permissions`, `/workshops`, `/config`, `/analysis`, `/archive`, `/legacy`, `/stock` | |
 
-### 2.2 Lệnh sản xuất (`/production/orders`) [Đã xem trên trình duyệt: danh sách, mở form tạo]
-- Ô tổng hợp: lệnh đang mở, giá trị còn phải nhận, quá hạn, nháp (tính trên danh sách đang lọc).
-- Lọc: trạng thái, tìm số lệnh/NCC/mã sản phẩm, "Chỉ lệnh quá hạn".
-- Mỗi dòng: Xem (chi tiết + phiếu nhập + lịch sử lệnh), Sửa/Xóa (chỉ Nháp), Điều chỉnh hạn giao & ghi chú (lệnh đang mở), **Nhập hàng** (chuyển sang trang Nhập hàng về với lệnh đã chọn), nút đổi trạng thái (Phát hành / Bắt đầu sản xuất / Đóng lệnh / Hủy) — mỗi nút có hộp xác nhận giải thích hậu quả; Hủy yêu cầu nhập lý do (không bắt buộc ở server).
-- Form tạo/sửa: NCC, kho, ngày bắt đầu, hạn giao, ghi chú, các dòng (mã SP, phân loại, số lượng, đơn giá thỏa thuận, ghi chú), tổng giá trị. Lỗi hiện ngay trong form.
+Công cụ hàng về cũ (**ma trận bao, nhập JSON**) đã đưa khỏi giao diện mới. Phiếu, JSON nguồn, biên nhận và ảnh cũ vẫn giữ và mở được ở **Tra cứu hàng về cũ** (chỉ xem). `/production/receipts`, `/auto`, `/overview` chuyển hướng sang trang mới.
 
-### 2.3 Nhập hàng về (`/production/receipts`) [Đã xem trên trình duyệt: quét mã và ghi nhận]
-- Chọn lệnh đang chờ hàng (Đã phát hành / Đang SX / Nhận một phần). Bảng dòng: Đặt, Đã nhận, Còn lại, **Nhận lần này**, **Lỗi (không nhập)**, Ghi chú.
-- Kiểu bàn phím: ô "Quét/nhập mã sản phẩm" tự focus; gõ mã + Enter = +1 cho dòng đó (bíp thành công/thất bại), ô được xóa và focus lại; **Enter trống = ghi nhận phiếu**. Vẫn có thể gõ số vào từng ô.
-- Dòng vượt số đặt (trong dung sai) tô vàng và bắt buộc ghi chú; vượt dung sai tô đỏ. Phản hồi to màu xanh/đỏ + danh sách "Vừa ghi nhận".
-- Mỗi lần mở form có một `client_key` ngẫu nhiên: bấm đúp không tạo hai phiếu.
-- "Lịch sử phiếu nhập" (100 phiếu gần nhất) với nút **Hủy phiếu** (cần lý do ≥ 3 ký tự).
-- **"Cập nhật giá vốn: gợi ý từ giá nhập"**: bảng giá nhập bình quân, giá nhập gần nhất, giá vốn Tài chính, chênh lệch; link tới Tài chính > Giá vốn. Chỉ là gợi ý.
-
-### 2.4 Nhập hàng tự động (`/production/auto`) [Đã xem trên trình duyệt]
-- Giải thích: không có tiến trình nền; chỉ chạy khi bấm; chỉ tạo Nháp; chạy lại không tạo trùng.
-- Bảng sản phẩm ở trạng thái Sắp hết / Nguy cơ hết hàng có gợi ý > 0, kèm nhãn "Tự động" (cờ), "Đã có lệnh bao phủ".
-- Nút **"Chạy kiểm tra cho mục đã chọn"** và **"Chạy theo cờ tự động"** → hộp xác nhận → kết quả (lệnh tạo, sản phẩm bỏ qua + lý do).
-- **Nhật ký các lần chạy**: thời điểm, số ứng viên, lệnh đã tạo, lý do bỏ qua.
-
-### 2.5 Lịch sử & giao nhận (`/production/history`) [Đã xem trên trình duyệt]
-Theo kỳ trên thanh trên cùng: 4 ô (Giao đúng hạn, Trễ trung bình, Tỷ lệ đáp ứng, Lệnh quá hạn), danh sách lệnh quá hạn (tính theo hôm nay), bảng điểm từng NCC, dòng thời gian (tạo lệnh, đổi trạng thái, điều chỉnh, phiếu nhập, hủy phiếu).
-
-### 2.6 Phân tích bán hàng (`/production/analysis`) [Đã xem trên trình duyệt]
-Ô tổng hợp (tổng đã bán, số SP có bán, nhóm A, B/C), biểu đồ đường theo ngày/tuần, biểu đồ tròn cơ cấu kênh, biểu đồ cột top 10 sản phẩm, bảng chi tiết (ABC, đã bán, tỷ trọng, tốc độ 7/14/30 ngày, xu hướng, kênh, tồn, sell-through). Có chú thích nguồn số liệu và cách tính.
-
-### 2.7 Tồn kho (`/production/stock`) [Đã xem trên trình duyệt: bố cục]
-- Tồn hiện tại (lọc kho, tìm kiếm, "chỉ tồn ≤ 0 hoặc chưa có trong Dữ liệu gốc"), số âm tô đỏ.
-- Sổ kho 200 dòng gần nhất, lọc theo mã, lý do, từ/đến ngày.
-- **Điều chỉnh tồn** (mã, số lượng +/−, loại, kho, **lý do bắt buộc**).
-- **Đồng bộ xuất bán từ đơn hàng**: hộp giải thích rồi ghi dòng xuất kho cho kỳ đang chọn (cắt đến hôm nay). Chạy lại không trừ đôi (mỗi ngày trong kỳ được thay bằng số liệu mới nhất).
-
-### 2.8 Thiết lập sản phẩm & dữ liệu (`/production/config`) [Đã xem trên trình duyệt: bố cục]
-- **Tham số chung**: dung sai nhận hàng vượt (%), cách tính tốc độ bán mặc định (lưu được; xem mục 9 về việc tham số "mặc định" chưa được trang Dự kiến dùng làm giá trị khởi tạo).
-- Bảng thông số từng sản phẩm; Sửa (hộp thoại có kiểm tra khoảng giá trị), Đặt lại mặc định.
-- **Xuất CSV**, **Nhập CSV/XLSX**: chọn file → Xem trước (số dòng hợp lệ/lỗi, tạo mới/cập nhật) → Lưu (từ chối toàn bộ nếu còn dòng lỗi).
+**[Đã xem trên trình duyệt]** (vai trò owner, dữ liệu demo, máy chủ riêng): 19 trang mở không báo lỗi ở 1280px và 375px, không tràn ngang; các hộp thoại chính (drill-down, hồ sơ mẫu các tab, chi tiết lệnh, lịch giao, chốt lệnh, lô QC, case, duyệt chuẩn) vừa 375px. Đã thao tác thật: tạo lô QC → gửi duyệt bị từ chối vì số đo không đạt → sửa → gửi → duyệt; nhận lại hàng sửa (9 bị từ chối, 4 thành công); xem trước và xác nhận hàng về; lệnh nháp thiếu mẫu chốt bị khóa nút xác nhận.
 
 ---
 
 ## 3. Logic nghiệp vụ
 
-### 3.1 Giá trị mặc định & khoảng hợp lệ của thiết lập sản phẩm [Đã test]
-| Trường | Mặc định | Khoảng |
-|---|---|---|
-| Thời gian sản xuất (ngày) | 14 | 0–365 |
-| Tồn an toàn | 0 | 0–1.000.000 |
-| Số ngày tồn mục tiêu | 30 | 0–365 |
-| MOQ | 1 | 1–1.000.000 |
-| Bội số lô | 1 | 1–1.000.000 |
-| Giá vốn dự kiến | (trống) | 0–100.000.000 |
-Nhà cung cấp mặc định phải là đối tác loại NCC của workspace. Lỗi: *"Thiết lập không hợp lệ."* + từng dòng, ví dụ *"Thời gian sản xuất (ngày) phải là số nguyên từ 0 đến 365."*; NCC sai: *"Đối tác được chọn không phải nhà cung cấp (NCC) trong Dữ liệu gốc."*
+Ngày nghiệp vụ theo giờ Việt Nam (UTC+7).
 
-### 3.2 Tốc độ bán, ngày tồn, điểm đặt hàng, gợi ý [Đã test, tính tay]
-- Tốc độ cửa sổ N = số đơn vị bán trong N ngày kết thúc **hôm nay** (hoặc `as_of`) ÷ N. Pha trộn = 0,5·v7 + 0,3·v14 + 0,2·v30.
-- Ngày tồn = (tồn + đang về) ÷ tốc độ; bằng 0 tốc độ → để trống.
-- Điểm đặt hàng = làm tròn lên (tốc độ × thời gian SX + tồn an toàn).
-- Nhu cầu = tốc độ × (thời gian SX + ngày tồn mục tiêu) − tồn − đang về. Gợi ý = 0 nếu nhu cầu ≤ 0 hoặc tốc độ = 0; ngược lại làm tròn **lên** theo bội số lô, rồi không thấp hơn MOQ (MOQ cũng làm tròn lên theo lô).
-- **Ví dụ 1:** tốc độ 2,0; SX 14 ngày; tồn mục tiêu 30; tồn 40; đang về 10; tồn an toàn 20; MOQ 50; lô 10. Ngày tồn = 50 ÷ 2 = 25. Điểm đặt = 2×14+20 = 48. Nhu cầu = 2×44 − 50 = 38 → lô 10 → 40 → nâng lên MOQ → **50**. (Vị thế 50 > 48 nên trạng thái "Ổn định" dù vẫn có gợi ý.)
-- **Ví dụ 2 (pha trộn):** v7=30, v14=15, v30=7 → 0,5×30+0,3×15+0,2×7 = **20,9**. Với cửa sổ 7 ngày, SX 10, an toàn 50, mục tiêu 20, tồn 200, MOQ 100, lô 50: điểm đặt = 30×10+50 = 350; nhu cầu = 30×30−200 = 700 → gợi ý **700**; vị thế 200 < 30×10=300 → "Nguy cơ hết hàng". Với cửa sổ 30 ngày: nhu cầu 7×30−200 = 10 → lô 50 → MOQ 100 → **100**.
-- **Trạng thái:** *Nguy cơ hết hàng* nếu có bán và (tồn+đang về ≤ 0 hoặc < tốc độ × thời gian SX); *Sắp hết* nếu ≤ tốc độ×SX + tồn an toàn; *Tồn dư* nếu số ngày tồn > 2 × (thời gian SX + ngày tồn mục tiêu); còn lại *Ổn định*. Tốc độ 0 → luôn *Ổn định*.
-- **Hàng đang về** = phần chưa nhận của lệnh Đã phát hành / Đang SX / Nhận một phần. Lệnh Nháp không tính, hiện riêng ở cột "Nháp"; "Gợi ý sau khi trừ lệnh Nháp" coi Nháp như đang về.
-- Tốc độ tính theo ngày dữ liệu đã nhập; ngày chưa nhập file coi như 0 bán → tốc độ có thể bị thấp.
+### 3.1 Sản xuất mẫu (slide 12–18) [Đã test]
+- Trạng thái: **Ý tưởng → Đang làm mẫu → (Chỉnh sửa mẫu) → Nghiệm thu mẫu → Chốt sản xuất**. Đang làm mẫu đi thẳng Nghiệm thu được. Quay lại chỉnh sửa cần lý do.
+- Ý tưởng chỉ cần tên (chưa cần SKU).
+- **Gửi nghiệm thu** cần: ảnh thực tế, bảng thông số, checklist và kết quả kiểm bản mẫu cho mọi tiêu chí bắt buộc. Đang nghiệm thu thì nội dung bị khóa.
+- **Không đạt** (quyền duyệt): bắt buộc điểm không đạt, người yêu cầu, lý do, ảnh. Mỗi vòng được giữ, không ghi đè.
+- **Chốt** (không đổi được bằng ô trạng thái): cần tên, mã SP, In/Trơn, phạm vi màu–size, chất liệu; mỗi điểm đo có mã, tên, phương pháp, đơn vị cm/mm, ảnh minh họa, giá trị và dung sai −/+ cho từng size; mỗi màu có ảnh chuẩn; mọi tiêu chí bắt buộc "đạt" trên bản mẫu. Lỗi trả về **từng trường thiếu**; bản nháp vẫn lưu được.
+- Chốt tạo **snapshot + SHA-256** (thông số, min/max, checklist, ảnh chuẩn theo mã băm), tạo SKU còn thiếu trong phạm vi duyệt, lưu snapshot số bán nội bộ của vòng duyệt. Trigger CSDL chặn sửa/xóa bản đã chốt và tệp gốc.
+- Sửa sau chốt = **phiên bản mới** (cần lý do); bản cũ vẫn hiệu lực tới khi bản mới được chốt.
+- **Ghi chú thị trường** (nguồn, ngày, độ tin cậy, đối thủ, giá, lượt bán quan sát) không bao giờ vào nhịp bán hay đề xuất gối. Ảnh nhận diện ở "SKU & ảnh" không dùng cho QC.
 
-### 3.3 Phân tích bán hàng [Đã test]
-- **ABC:** xếp theo số bán giảm dần; sản phẩm là A nếu tỷ trọng tích lũy *trước nó* < 80%, B nếu < 95%, còn lại C; bán 0 → C. Ví dụ 70/20/6/4/0 (tổng 100) → A, A, B, C, C.
-- **Sell-through** = đã bán ÷ (đã bán + tồn sổ kho, tồn âm tính 0). Ví dụ 30 bán, 70 tồn → 30%.
-- Xu hướng = (7 ngày gần nhất − 7 ngày liền trước) ÷ 7 ngày liền trước.
-- Tốc độ trong kỳ = số bán ÷ số ngày đã qua của kỳ; mốc 7/14/30 ngày tính đến `min(đến-ngày, hôm nay)`.
-- Số lượng là **đơn vị bán** (một set = 1), lấy từ hàm dùng chung `units_sold_by_day_code` (TikTok/Shopee từ file đã nhập; bán lẻ hoàn thành; sỉ/nội bộ đã xác nhận hoặc hoàn thành).
+### 3.2 Lệnh, cổng xác nhận và lịch giao (slide 19–21) [Đã test]
+- Lệnh mới **luôn là Nháp**. Chỉ **Xác nhận sản xuất** (quyền duyệt lệnh) đưa lệnh ra khỏi Nháp, khi mọi dòng gắn được một phiên bản đã chốt đúng mã–màu–size. Dòng chưa chọn tay lấy bản **đang hiệu lực lúc duyệt**; nếu hai mẫu cùng phù hợp thì bắt chọn. Sửa, đổi hàng loạt hay tạo thẳng không vượt được cổng.
+- Chuẩn gắn trên **từng dòng**, không tự đổi theo bản mới. Đổi chuẩn lệnh đã xác nhận: quyền duyệt + lý do, chỉ áp cho lần nhận sau.
+- Sau xác nhận: đổi SKU/số đặt, hủy/khôi phục phần chờ, lịch giao, chốt, xóa cần quyền duyệt lệnh; không quay về Nháp. Quy tắc cũ vẫn giữ (dòng đã nhận khóa SKU, không giảm dưới số đã nhận; mã lệnh giữ chỗ vĩnh viễn; version; nhật ký trước/sau).
+- **Trạng thái nội bộ cũ giữ nguyên tên**; giai đoạn hiển thị (`stage`) được suy ra theo LOGIC §5: Nháp → *Nháp*; Đã gửi xưởng / Đã xác nhận / Đang sản xuất **mà chưa nhận gì** → *Chờ giao* (cách gọi cũ *Đã xác nhận* / *Đang sản xuất* vẫn nằm ở trường `stage_detail` và bộ lọc giai đoạn của Tổng quan vẫn nhận); đã nhận và còn chờ → *Chờ giao / giao dở* (giữ nhãn cũ); hết chờ giao chưa chốt → *Đã giao đủ, chờ chốt*; có bản chốt → *Hoàn tất có duyệt*; Tạm dừng, Đã hủy phần còn lại, Đã xóa.
+- **Lịch giao theo đợt:** tổng các đợt ≤ số đặt; ngày không giờ = hết ngày VN; thời điểm có giờ bắt buộc có múi giờ. Mỗi lần đổi tạo bản lịch mới (giữ bản cũ; bản đầu tiên là **baseline**), sau xác nhận cần lý do; mỗi đợt có `owner` (chủ việc). Chi tiết lệnh trả `schedule` (lời hẹn hiện hành), `schedule_baseline` (lịch gốc kèm số đúng hạn) và `schedule_history` (từng dòng: các phiên bản hẹn, ai đổi, lúc nào, lý do, số ngày trượt so với gốc). Mỗi lượng nhận được gán cho **một** đợt (đợt hẹn sớm trước). Đợt giao bù gắn với case.
+- **Chốt hoàn tất:** chặn khi còn hàng lỗi chưa quyết định (kể cả giao bù chưa giao), hàng có chuẩn chưa kiểm, hoặc lô QC chưa duyệt. Thiếu, dư, hàng chưa đánh giá phải được đánh dấu duyệt từng loại + lý do. Biên bản chốt lưu số dư; phần chưa giao là cam kết đã đóng (không còn trong đề xuất gối, đối soát). Mở lại cần lý do, giữ cả hai bản ghi.
 
-### 3.4 Trạng thái lệnh sản xuất [Đã test]
-Nháp → Đã phát hành → Đang sản xuất → (hệ thống) Nhận một phần → Đã nhận đủ → Đã đóng; nhánh Hủy.
+### 3.3 Công thức đề xuất gối (slide 22) [Đã test]
+- `SL cần = max(0, nhịp bán × ngày phủ − tồn khai báo − hàng chờ hợp lệ)`; nếu > 0 thì `ceil(max(cần, MOQ) / lô) × lô`.
+- Mặc định mục tiêu 5, lead 3, an toàn 0, không cộng lead, lô 1, **MOQ 1, nhịp bán 2 ngày**. Mỗi lần lưu là một **phiên bản công thức**; lệnh tạo từ đề xuất lưu phiên bản và số đề xuất.
+- **Nhịp 5 ngày** chỉ dùng khi đã bật **và** đủ 5 ngày hoàn chỉnh (nằm trong kỳ của file xuất sau 23:55 ngày đó; ngày không bán = 0). Thiếu thì vẫn tính 2 ngày kèm cảnh báo. "Ngày tồn mục tiêu 5" không phải "nhịp bán 5 ngày".
+- **Hàng chờ hợp lệ:** phần chưa giao của lệnh đã xác nhận (hoặc lệnh cũ đang chạy), có ETA từ hôm nay đến hết ngày phủ; ETA lấy từ đợt giao, dòng chưa có lịch dùng ngày hẹn của lệnh. Quá hẹn / chưa hẹn / Nháp / Tạm dừng / hủy / chốt / xóa: không trừ. Ô "đang về" gõ tay không còn dùng trong công thức. Hàng đang gửi sửa không tính là hàng chờ.
+- Chưa nhập tồn ≠ 0. Vòng đời, SL test và cách đọc file bán hàng, file tồn, file kế hoạch giữ như trước.
 
-| Từ | Được phép chuyển tay sang |
-|---|---|
-| Nháp | Đã phát hành, Đã hủy |
-| Đã phát hành | Đang sản xuất, Đã hủy |
-| Đang sản xuất | Đã hủy |
-| Nhận một phần | Đã đóng |
-| Đã nhận đủ | Đã đóng |
-| Đã đóng / Đã hủy | (không) |
-"Nhận một phần" và "Đã nhận đủ" chỉ do phiếu nhập tạo ra. Lệnh Đã phát hành cũng nhận hàng được (không bắt buộc qua "Đang SX"). Thông báo khi sai (409):
-- *"Không thể chuyển từ 'Nháp' sang 'Đã nhận đủ'."* (dạng chung, tên trạng thái theo tiếng Việt)
-- *"Trạng thái này do hệ thống tự cập nhật khi ghi nhận phiếu nhập hàng, không đổi tay được."*
-- *"Lệnh đã có hàng nhập về, không hủy được; hãy Đóng lệnh."*
-- Phát hành thiếu điều kiện (422): *"Chưa đủ điều kiện phát hành lệnh."* + *"Cần chọn nhà cung cấp / xưởng trước khi phát hành."* / *"Cần nhập hạn giao trước khi phát hành."*
-- Sửa lệnh không phải Nháp: *"Chỉ lệnh Nháp mới sửa được nội dung. Lệnh đã phát hành chỉ sửa hạn giao và ghi chú (mục 'Điều chỉnh')."*
-- Xóa lệnh không phải Nháp: *"Chỉ lệnh Nháp mới được xóa; lệnh khác hãy Hủy hoặc Đóng để giữ lịch sử."*
-- Điều chỉnh lệnh đã đóng/hủy/nháp: *"Chỉ điều chỉnh được lệnh đang mở (đã phát hành, đang sản xuất, nhận một phần)."*; không đổi gì: *"Không có thay đổi nào để lưu."*
-- Xung đột phiên bản: *"Lệnh đã được thay đổi ở nơi khác. Hãy tải lại trước khi lưu."* (409, kèm bản hiện tại).
-- Lỗi form lệnh (422 *"Lệnh sản xuất không hợp lệ."*): thiếu dòng; thiếu mã; số lượng không phải số nguyên 1–1.000.000; đơn giá không hợp lệ; trùng sản phẩm+phân loại; *"Hạn giao phải sau hoặc bằng ngày bắt đầu dự kiến."*
-- Số lệnh: `PO-YYYYMMDD-###` (ngày tạo, tăng dần trong ngày). Giá trị: đặt = Σ SL×đơn giá; đã nhận; còn phải nhận = Σ max(0, đặt−nhận)×đơn giá. Ví dụ 100×30.000 + 50×20.000 = **4.000.000 ₫**.
-- Mọi thay đổi (tạo, sửa, đổi trạng thái, điều chỉnh, nhập hàng, hủy phiếu) ghi vào **lịch sử lệnh**.
+### 3.4 Hàng về và cộng dồn FIFO (slide 23–27) [Đã test]
+- Dùng lại bộ tính FIFO cũ (ngày lập lệnh → ngày tạo → mã → ID; thủ công giữ chỗ trước; không dùng lại sức chứa; xem trước 15 phút; một giao dịch; gửi lại không ghi đôi).
+- **Chặn theo chuẩn:** nếu SKU đang chờ ở các lệnh dùng **chuẩn khác nhau** (kể cả lệnh chưa có chuẩn), tự động bị dừng dù FIFO chưa chắc chạm tới lệnh thứ hai. Người nhập chọn lệnh, xác nhận "chia FIFO và tách lô theo chuẩn", hoặc ghi chưa đối chiếu. Đổi chuẩn sau khi xem trước → 409. Nhiều xưởng chưa chọn xưởng: dừng như cũ.
+- Trong một phiếu, biên nhận được tạo theo đúng thứ tự FIFO (thứ tự dùng để chia kết quả QC).
+- Mỗi dòng biên nhận mới và mỗi dòng chưa đối chiếu mới tạo **một nguồn QC**. Chuẩn của nguồn = chuẩn đã duyệt của dòng lệnh **tại lúc nhận**; không có thì QC **treo**.
+- Nhận hàng không đổi tồn, không đổi "đang về", không là "đạt".
+- **Ghi lùi ngày** (mọi ngày trước hôm nay) cần quyền duyệt ngoại lệ nhận hàng; không nhập giờ thì tính là cuối ngày đó. `received_at` phải có múi giờ và khớp ngày VN.
 
-### 3.5 Phiếu nhập hàng [Đã test]
-- Số phiếu `GR-YYYYMMDD-###` (theo ngày nhận, múi giờ máy chủ).
-- Lệnh phải ở trạng thái Đã phát hành / Đang SX / Nhận một phần, nếu không (409): *"Lệnh PO-… đang ở trạng thái '…', không nhận hàng được (chỉ nhận cho lệnh đã phát hành / đang sản xuất / nhận một phần)."*
-- **Nhận (qr)** vào kho; **Lỗi (qj)** chỉ ghi nhận, không vào kho. Mỗi dòng phải có qr hoặc qj > 0: *"Dòng i: nhập số lượng nhận hoặc số lượng lỗi…"*. Ngày nhận không ở tương lai: *"Ngày nhận hàng không được ở tương lai."*
-- **Dung sai** (mặc định 5%, chỉnh 0–50% ở Thiết lập): giới hạn tổng = đặt + làm tròn xuống(đặt × dung sai). **Ví dụ:** đặt 100, đã nhận 60: nhận thêm 45 → 105 (chạm giới hạn, vượt đặt → cần ghi chú); nhận thêm 46 → 106 bị từ chối.
-  - Vượt dung sai (422 *"Phiếu nhập vượt dung sai hoặc thiếu ghi chú."*): *"MIU88: nhận thêm 46 sẽ thành 106, vượt đặt 100 + dung sai 5% (tối đa 105)."*
-  - Vượt đặt, trong dung sai, thiếu ghi chú: *"MIU88: nhận vượt số lượng đặt (105 > 100), cần ghi chú lý do ở dòng này."*
-- Ghi sổ kho: mỗi dòng một dòng `production_in` (+qr) với khóa `gr:{id phiếu}:{id dòng}`, đơn giá = đơn giá lệnh (có thể ghi đè), kho = kho phiếu/kho lệnh. Gửi lại cùng `client_key` → trả lại phiếu cũ (HTTP 200), không ghi thêm.
-- Sau khi ghi: số đã nhận của dòng lệnh tăng; lệnh thành *Nhận một phần* hoặc *Đã nhận đủ* (mọi dòng nhận ≥ đặt) và ghi ngày hoàn tất.
-- **Phiếu đã ghi không sửa được.** Hủy phiếu (bắt buộc lý do ≥ 3 ký tự): phiếu chuyển "Đã hủy", sổ kho ghi **dòng đảo** `adjust` (−qr, khóa `gr-void:…`), số nhận của lệnh giảm lại và trạng thái lệnh tính lại (về Đang SX/Đã phát hành nếu về 0). Dòng sổ kho gốc vẫn giữ. Lỗi: *"Phiếu nhập này đã được hủy trước đó."*; *"Cần nhập lý do hủy phiếu."*; lệnh đã đóng/hủy: *"Lệnh PO-… đã đóng/hủy, không hủy được phiếu nhập; hãy điều chỉnh tồn kho thủ công ở trang Tồn kho."*
+### 3.5 Duyệt chuẩn cho hàng chưa có chuẩn (slide 18, 26) [Đã test]
+Quyền duyệt QC. Chọn **phiên bản đã chốt cho đúng lô**, hoặc **chuẩn ngoại lệ** (tiêu chí + tệp bằng chứng bắt buộc). Bắt buộc lý do, phạm vi (một mã–màu–size mỗi lần); có thể ánh xạ màu/mã ghi chưa rõ (giữ nguyên mô tả nguồn). Không tự lấy bản mới nhất, không sửa biên nhận, không sinh kết quả đạt; nguồn đã có kết quả thì không đổi chuẩn.
 
-### 3.6 Gợi ý giá vốn [Đã test]
-Bình quân gia quyền = Σ(SL×đơn giá) ÷ ΣSL trên các dòng có SL>0 và đơn giá>0 của phiếu chưa hủy, làm tròn nửa lên. **Ví dụ:** 100×30.000 + 50×36.000 = 4.800.000 ÷ 150 = **32.000**; giá vốn Tài chính 32.400 → chênh −400 (−1,2%). Không bao giờ ghi vào bảng giá vốn Tài chính (đã test: bảng `unit_costs` không đổi). Với sản phẩm dùng "cấu trúc giá vốn", chỉ liệt kê biến thể, không so sánh số.
+### 3.6 QC theo nguồn (slide 28–31) [Đã test]
+- Một lô = cùng mã–màu–size, cùng xưởng, **cùng chuẩn** (khác chuẩn bị từ chối). Gửi chuẩn khác → 409.
+- Mỗi nguồn: số **thực kiểm** và các dòng phân loại Đạt / Cần sửa / Loại. Có thể nhập tổng cả lô rồi xem trước cách chia theo thứ tự nhận (đạt trước). Ví dụ slide 27: A150 đạt 150; B150 đạt 90, sửa 60.
+- Số đo theo từng sản phẩm đo, đơn vị phải trùng chuẩn; đạt/không đạt tính từ min/max đã khóa (64 ± 0,5 → 63,5–64,5).
+- Không gửi duyệt được khi: thiếu số đo/tiêu chí bắt buộc; phân loại ≠ số thực kiểm; vượt số còn chờ; số sản phẩm đo không đạt > số cần sửa + loại; có tiêu chí không đạt mà không có hàng lỗi; dòng lỗi thiếu mã lỗi; có hàng lỗi mà thiếu ảnh lỗi.
+- **Override** "không đạt": quyền duyệt QC + lý do + bằng chứng của chính lô; kết quả gốc vẫn lưu.
+- Duyệt (quyền duyệt QC) trong một giao dịch có khóa nguồn: kết quả, số đo, lượng đạt, case lỗi, lịch sử; có Idempotency-Key. Lô đã duyệt bất biến. Người tự ghi tự duyệt được, đánh dấu `self_approved`.
+- Bảo toàn trên mỗi nguồn: `nhận = đạt + chờ QC/tái QC + chờ sửa + loại/hoàn trả`. Hàng trước nâng cấp là `LEGACY_UNASSESSED`, ngoài mọi tỷ lệ.
 
-### 3.7 Nhập hàng tự động [Đã test]
-Ứng viên: trạng thái Sắp hết/Nguy cơ hết hàng và gợi ý > 0. "Chạy" tạo lệnh Nháp theo NCC với số lượng **sau khi trừ lệnh Nháp/đang về**; nếu bằng 0 → bỏ qua với lý do *"Đã có lệnh nháp/đang chạy bao phủ nhu cầu này."* Không chọn sản phẩm → chỉ xử lý sản phẩm bật cờ "tự động". Sản phẩm không nằm trong danh sách ứng viên → *"Không nằm trong danh sách dưới điểm đặt hàng (đủ tồn hoặc chưa có doanh số)."* Hạn giao lệnh = hôm nay + thời gian SX lớn nhất trong lệnh; đơn giá = giá vốn dự kiến (0 nếu chưa có); kho = kho duy nhất đang hoạt động (nếu chỉ có một).
-"Tạo lệnh từ gợi ý" (Dự kiến sản xuất) dùng cùng cơ chế; máy chủ **tính lại** gợi ý, không tin số từ trình duyệt.
+### 3.7 Hàng lỗi / hỏng (slide 32–36) [Đã test]
+- Mỗi dòng phân loại "cần sửa" hoặc "loại" mở **một case**; nhiều mã lỗi trên cùng dòng vẫn là một lượng sản phẩm. Tách case giữ nguyên tổng.
+- Số lượng chỉ đổi qua **sổ thao tác chỉ ghi thêm**: duyệt phương án (Sửa / Hoàn trả / Loại) → gửi sửa (cần nơi sửa, hạn) → **nhận lại hàng sửa** (≤ số ở xưởng, cần số phiếu, *không* tăng nhận mới) → tái QC (đạt / sửa tiếp / loại); hoàn trả; loại bỏ (bắt buộc biên bản); chấp nhận mất; đóng (khi không còn lượng mở và không còn giao bù chờ); mở lại.
+- **Giao bù** là thao tác khác: duyệt số được bù (≤ số đã loại/hoàn trả), xem trước, xác nhận → **biên nhận mới** (nhận mới tăng, số đặt giữ nguyên, được vượt sức chứa vật lý), nguồn QC mới kiểm theo **chuẩn của lô gốc trong case**. Không tạo lệnh giả.
+- Trạng thái công việc suy ra: OPEN → PLAN_APPROVED → IN_ACTION → AWAIT_REQC → RESOLVED → CLOSED.
 
-### 3.8 Giao nhận [Đã test, tính tay]
-Lệnh hoàn tất = Đã nhận đủ/Đã đóng có ngày hoàn tất và hạn giao. Đúng hạn: ngày hoàn tất ≤ hạn giao. Trễ trung bình = trung bình max(0, ngày trễ) trên mọi lệnh hoàn tất. Đáp ứng = Σ min(nhận, đặt) ÷ Σ đặt. Ví dụ: 3 lệnh hoàn tất (sớm 2 ngày, trễ 4 ngày, đúng ngày) → đúng hạn 2/3; trễ TB (0+4+0)/3 = 1,33; đáp ứng (100+100+60)/300 = 86,7%. Chỉ tính lệnh hoàn tất trong kỳ; lệnh quá hạn = đang mở và hạn < hôm nay.
-
-### 3.9 Nhập/xuất CSV thiết lập [Đã test]
-Tiêu đề: `product_code, lead_time_days, safety_stock_units, target_cover_days, moq, batch_size, supplier_code, planned_unit_cost, auto_enabled, active` (chấp nhận tiêu đề tiếng Việt "Mã sản phẩm"…). Ô trống giữ giá trị hiện có/mặc định. Lỗi trả theo dòng: *"Dòng 3 (MIU88): …"*, *"Mã nhà cung cấp 'X' không có trong Dữ liệu gốc (loại NCC)."*, *"Mã MIU88 xuất hiện nhiều lần trong file."*, *"Không tìm thấy dòng tiêu đề: cần cột 'product_code' (hoặc 'Mã sản phẩm')."*, *"File tối đa 5.000 dòng."*; lưu khi còn lỗi: *"File còn dòng lỗi, chưa lưu gì. Sửa file rồi tải lại."* ⚠ Xem mục 10: số có dấu chấm/phẩy hàng nghìn bị đọc sai.
+### 3.8 KPI Tổng quan (slide 8–11) [Đã test]
+- Ba **trục ngày không trộn**: ngày lập lệnh (cohort lệnh + số dư hiện tại), ngày nhận (hàng về trong kỳ, gồm chưa đối chiếu), ngày duyệt QC (kết quả duyệt trong kỳ). Chỉ số không áp dụng hiện "—" kèm lý do. Chưa có dữ liệu hiện "—", không ghi 0 giả.
+- Cohort lệnh: bỏ lệnh đã xóa và nháp chưa duyệt (có ghi số loại trừ). Chờ giao, thiếu đạt, giao dư, đạt dư tính **theo từng dòng**. "Còn thiếu đạt QC" = Σ max(đặt − đạt QC, 0) theo dòng, **đúng con số trong chi tiết lệnh**; loại phần đã hủy/đóng. Dòng lệnh cũ chưa từng vào QC **được tính đủ** (không có gì được coi là đạt) nhưng mang cờ `legacy_unassessed` / nhãn "chưa đánh giá" và có chỉ số con `shortage_unassessed` (chi tiết lệnh: `quality.shortage_unassessed`, từng dòng `quality.unassessed`) để không bị đọc thành hàng lỗi.
+- **Chờ kiểm / chờ sửa tách theo nơi hàng đang nằm:** `pending_qc` = `pending_first_qc` (chờ kiểm lần đầu) + `awaiting_reqc` (đã về, chờ tái QC); `rework_open` = `at_workshop` (đã gửi sửa, chưa về) + `rework_unsent` (cần sửa, chưa gửi). Mỗi khóa có drill-down và file xuất riêng; chi tiết lệnh có cùng bốn trường trong `quality`.
+- **Bộ lọc `order`** (mã lệnh, không phân biệt hoa thường, hoặc id) áp cho mọi chỉ số, biểu đồ, bảng xếp hạng, cảnh báo, drill-down và file xuất; hàng không thuộc lệnh nào (chưa đối chiếu) rơi ra khi đã chọn lệnh.
+- FPY = đạt lần đầu / thực kiểm lần đầu; tỷ lệ lỗi = sản phẩm lỗi duy nhất / thực kiểm lần đầu; "lượt ghi nhận lỗi" tính riêng.
+- **OTD** dùng cohort riêng: đợt giao có ngày hẹn trong kỳ và đã đến hạn; đo theo **lịch gốc (baseline = bản đầu tiên xưởng cam kết)** nên hẹn lại ngày sau không xóa việc trễ (`otd_qty`, `otd_batch`). Số đo theo lời hẹn mới nhất chỉ là số phụ (`otd_latest_qty`, `otd_latest_batch`); dòng chưa có lịch là "chưa đủ dữ liệu". Ví dụ slide 10: hẹn 100, 60 đúng ngày, 40 trễ → OTD SL 60%, OTD đợt 0%.
+- Mỗi giá trị được tính từ chính danh sách dòng mà drill-down và file xuất trả về, nên tổng khớp nhau trên toàn bộ dữ liệu (test đối chiếu mọi chỉ số với nhiều bộ lọc). Một lần trả lời đọc trong một snapshot `REPEATABLE READ`; mở drill-down là một lần đọc mới.
 
 ---
 
 ## 4. Dữ liệu
 
-Mọi bảng có `workspace_id`. Tiền: số nguyên VND.
+Dự án chưa có migration (`create_all` chỉ tạo bảng còn thiếu). **Đợt này không DROP/ALTER bảng nào; mọi dữ liệu mới nằm trong 25 bảng mới.** Lệnh hay biên nhận không có dòng tương ứng ở bảng mới = **dữ liệu cũ**; không backfill, không tự PASS.
 
-| Bảng | Trường chính | Ràng buộc duy nhất | Bất biến / xóa |
-|---|---|---|---|
-| `production_settings` | product_code, lead_time_days, safety_stock_units, target_cover_days, moq, batch_size, default_supplier_partner_id, planned_unit_cost, auto_enabled, active, version | (workspace, product_code) | Có thể sửa (version CAS) hoặc "đặt lại" = xóa dòng |
-| `production_orders` | number, supplier_partner_id, warehouse_id, planned_start, due_date, status, source (manual/forecast/auto), note, issued_on, completed_on, version | (workspace, number) | Chỉ xóa được khi Nháp; hủy/đóng giữ nguyên lịch sử |
-| `production_order_lines` | product_code, variation, qty_ordered, qty_received, qty_rejected, unit_cost, note | — | Sửa nội dung chỉ khi Nháp; qty_received/qty_rejected do phiếu nhập cập nhật |
-| `production_order_events` | at, user_id, action, data (JSON) | — | Chỉ thêm; bị xóa cùng lệnh Nháp |
-| `goods_receipts` | number, production_order_id (có thể trống), warehouse_id, received_at, received_by, note, status (posted/void), client_key, void_* | (workspace, number); (workspace, client_key) | **Bất biến** sau khi ghi; chỉ chuyển sang void kèm bút toán đảo |
-| `goods_receipt_lines` | order_line_id, product_code, qty_received, qty_rejected, unit_cost, over_receipt, note | — | Bất biến |
-| `production_reorder_runs` | at, run_by, params, created_orders (JSON), skipped (JSON), candidates | — | Chỉ thêm |
-| `settings` (bảng dùng chung) | key `production.params`: receipt_tolerance_pct (mặc định 5), forecast_window | (workspace, key) | — |
-| `stock_movements` (bảng dùng chung) | Phân hệ ghi `production_in` (+) và `adjust` (đảo khi hủy phiếu) | (workspace, ref_key) | Không sửa/xóa dòng cũ |
+| Bảng mới | Nội dung |
+|---|---|
+| `prd_capability_grants`, `prd_events`*, `prd_requests`*, `prd_files`*, `prd_formula_versions`* | quyền theo người, lịch sử, idempotency, tệp, công thức |
+| `prd_samples`, `prd_sample_versions`†, `prd_sample_reviews`*, `prd_sample_market_notes`* | mẫu, phiên bản, vòng nghiệm thu, thị trường |
+| `prd_order_meta`*, `prd_line_bindings`*, `prd_order_confirmations`*, `prd_delivery_batches`*, `prd_order_closures`*, `prd_order_closure_reversals`* | đánh dấu lệnh mới, chuẩn từng dòng, duyệt, lịch giao, chốt |
+| `prd_receipt_meta`*, `prd_qc_sources`*, `prd_source_standards`*, `prd_baselines`* | thời điểm nhận; nguồn vật lý (đúng một trong dòng biên nhận / dòng chưa đối chiếu, ràng buộc CHECK + unique) |
+| `prd_qc_batches`†, `prd_qc_dispositions`*, `prd_qc_measurements`*, `prd_acceptances`* | lô QC, phân loại, số đo, lượng đạt duy nhất |
+| `prd_defect_cases`, `prd_defect_actions`* | case và sổ thao tác |
 
-Ghi chú: xóa đối tác/kho ở Dữ liệu gốc đặt trường tham chiếu về trống (SET NULL), không xóa lệnh. [Chưa kiểm chứng cách Dữ liệu gốc chặn xóa NCC đang có lệnh.]
+\* chỉ ghi thêm (trigger chặn UPDATE/DELETE). † khóa khi `state = 'approved'`. Các bảng `prd_*` trước đó giữ nguyên cấu trúc; ảnh phiếu cũ vẫn ở `prd_images`.
 
 ---
 
 ## 5. API (tiền tố `/api/production`)
 
-Quyền: **Đọc** = owner/admin/manager/accountant/warehouse; **Ghi** = owner/admin/manager (xem mục 6). Thiếu quyền → 403; chưa đăng nhập → 401.
+| Nhóm | Endpoint | Quyền ghi |
+|---|---|---|
+| Tổng quan | `GET /dashboard`, `/dashboard/rows?metric=`, `/dashboard/export?metric=&format=` (bộ lọc: basis, date_from, date_to, supplier, sku, color, size, status, **order**) | đọc: mọi vai trò kể cả viewer |
+| Mẫu | `GET, POST /samples` · `GET, PUT /samples/{id}` · `POST /samples/{id}/status, /versions, /market-notes` · `PUT /sample-versions/{id}` · `POST, DELETE …/files` · `GET …/evidence` · `POST …/reject` · `POST …/approve`⚷ · `GET /files/{id}/data` | sample_edit, sample_approve |
+| Lệnh | `GET /orders/{id}/standards, /closing-check` · `GET /standards` · `PUT /orders/{id}/bindings, /schedule` · `POST /orders/{id}/confirm, /close, /reopen-closure` (cùng các route lệnh cũ) | order_edit, order_approve |
+| Hàng về | `POST /incoming`, `/incoming/{id}/allocate, /confirm` · `POST /orders/{id}/receipts`⚷ | receive (+ receive_exception) |
+| QC | `GET /sources, /qc-batches, /qc-batches/{id}` · `POST /baselines` · `POST /qc-batches, …/allocate-preview, …/files` · `PUT /qc-batches/{id}` · `POST …/submit⚷, …/approve⚷, …/send-back, …/discard` · `GET, PUT /qc-criteria` | qc_record, qc_approve, settings |
+| Hàng lỗi | `GET /defect-cases` (lọc supplier, sku, **color, size**, order, standard, defect_code, severity, assignee, status, overdue, min_age, q; `options` có thêm `color`, `size`) `, /defect-cases/{id}` · `POST …/actions⚷, …/files, …/replacement/preview, …/replacement/confirm⚷` · `GET /export/defects` | defect_handle, defect_approve, receive |
+| Thiết lập | `GET /permissions` · `PUT /permissions/{user}` · `GET, POST /workshops` · `PUT /policy` · `GET /legacy-lookup, /legacy-lookup/slips/{id}` | owner/admin, settings, plan |
 
-| Method | Đường dẫn | Quyền | Ghi chú |
-|---|---|---|---|
-| GET | `/lookups` | Đọc | NCC, kho, sản phẩm, tham số, nhãn trạng thái |
-| GET / PUT | `/params` | Đọc / Ghi | dung sai 0–50 %, cửa sổ mặc định |
-| GET | `/settings` | Đọc | mặc định, khoảng, danh sách |
-| PUT | `/settings/{code}` | Ghi | tạo/sửa; sửa cần `version` |
-| DELETE | `/settings/{code}` | Ghi | đặt lại mặc định (204; 404 nếu chưa có) |
-| GET | `/settings-export` | Đọc | CSV UTF-8 |
-| POST | `/settings-import?commit=` | Ghi | multipart `file`; không `commit` = xem trước |
-| GET | `/forecast` | Đọc | `window, as_of, status, q, include_inactive` |
-| GET | `/analysis` | Đọc | `date_from, date_to` (≤ 400 ngày) |
-| GET | `/orders` | Đọc | `status, q, supplier_id, open_only, overdue_only, limit` |
-| POST | `/orders` | Ghi | tạo Nháp (201) |
-| POST | `/orders/from-forecast` | Ghi | `product_codes, window, qty_overrides, skip_covered` (201) |
-| GET | `/orders/{id}` | Đọc | kèm lịch sử, phiếu nhập |
-| PUT | `/orders/{id}` | Ghi | chỉ Nháp, cần `version` |
-| POST | `/orders/{id}/amend` | Ghi | hạn giao + ghi chú |
-| POST | `/orders/{id}/status` | Ghi | `status, version, reason` |
-| DELETE | `/orders/{id}` | Ghi | chỉ Nháp (204) |
-| GET | `/receipts` | Đọc | `order_id, status, product_code, date_from, date_to` |
-| POST | `/receipts` | Ghi | 201 mới / 200 nếu trùng `client_key` |
-| GET | `/receipts/{id}` | Đọc | |
-| POST | `/receipts/{id}/void` | Ghi | `reason` ≥ 3 ký tự |
-| GET | `/cost-suggestions` | Đọc | giá vốn Tài chính chỉ hiện cho owner/admin |
-| GET | `/auto-reorder` | Đọc | ứng viên |
-| POST | `/auto-reorder/run` | Ghi | `product_codes` (trống = theo cờ tự động), `window` |
-| GET | `/auto-reorder/runs` | Đọc | nhật ký |
-| GET | `/history` | Đọc | `date_from, date_to` |
-
-Sổ kho dùng chung (không thuộc phân hệ này nhưng màn Tồn kho dùng): `GET /api/inventory/levels|movements|units-sold` (đọc, quyền production), `POST /api/inventory/adjust` và `/sync-sales` (ghi, quyền production).
+⚷ = bắt buộc `Idempotency-Key` (cùng khóa + cùng nội dung → trả kết quả cũ; khác → 409). Bản ghi sửa được có `version` (lệch → 409). Lỗi: 401, 403 thiếu quyền, 404 không có (kể cả của workspace khác), 409, 413, 422. API dùng Bearer token nên không có CSRF cookie. Các API cũ của JSON/ma trận bao và đối soát "đang về" vẫn còn nhưng không còn trên giao diện.
 
 ---
 
-## 6. Phân quyền theo vai trò [Đã test: viewer, warehouse, accountant, manager]
+## 6. Phân quyền (slide 37) [Đã test]
 
-| Vai trò | Xem (Dự kiến, Lệnh, Nhập hàng, Tự động, Lịch sử, Phân tích, Tồn kho, Thiết lập) | Ghi (tạo/sửa lệnh, nhập hàng, hủy phiếu, thiết lập, điều chỉnh/đồng bộ kho, chạy tự động) | Thấy giá vốn Tài chính trong gợi ý |
-|---|---|---|---|
-| owner, admin | Có | Có | Có |
-| manager | Có | Có | Không |
-| accountant | Có | Không | Không |
-| warehouse | Có | Không | Không |
-| viewer | **Không** (403, không vào được module) | Không | Không |
-Lưu ý: vai trò `warehouse` hiện chỉ đọc ở module này (theo ma trận chung `MODULE_ACCESS`), nên nhân viên kho không tự ghi phiếu nhập được — xem mục 9.
-Cách ly workspace: mọi truy vấn lọc theo workspace; id lệnh/phiếu/NCC/kho của workspace khác trả 404 hoặc 422 [Đã test].
+Mỗi người có **nhiều quyền**; máy chủ kiểm ở mỗi thao tác. Không đổi mô hình vai trò trong `models.py`; quyền **xem** vẫn theo `MODULE_ACCESS` (viewer không vào được các màn nghiệp vụ). **Ngoại lệ theo BUILD_PLAN §4 ("Xem báo cáo trong phạm vi" mở cho mọi vai trò): viewer đọc được `GET /dashboard`, `/dashboard/rows`, `/dashboard/export` và `/lookups`** (trả `reports_only: true`, không có quyền ghi nào); mọi ghi và mọi API khác vẫn 403. Chỉ Owner/Admin sửa quyền, kèm lý do, lưu trước–sau. Owner luôn đủ quyền; quyền `admin` chỉ đi với vai trò owner/admin.
+
+| Quyền | owner/admin | manager | warehouse | accountant |
+|---|---|---|---|---|
+| plan, order_edit, order_approve | ✓ | ✓ | – | – |
+| sample_edit, sample_approve | ✓ | ✓ | – | – |
+| receive | ✓ | ✓ | ✓ | – |
+| receive_exception | ✓ | ✓ | – | – |
+| **qc_record** | ✓ | **– (phải cấp riêng)** | – | – |
+| qc_approve, defect_approve, settings | ✓ | ✓ | – | – |
+| defect_handle | ✓ | ✓ | ✓ | – |
+| admin (đảo phiếu, nhập toàn file tồn) | ✓ | – | – | – |
 
 ---
 
 ## 7. Liên kết với phân hệ khác
-
-**Đọc:**
-- Dữ liệu gốc: Sản phẩm (tên, trạng thái), Đối tác loại NCC, Kho.
-- Đơn hàng/Tài chính: hàm dùng chung `units_sold_by_day_code` (đơn TikTok/Shopee từ file đã nhập, bán lẻ, sỉ, nội bộ).
-- Tài chính: `UnitCost`, `CostStructure` (chỉ đọc, chỉ cho owner/admin).
-- Sổ kho: `stock_levels` (tồn).
-
-**Ghi:**
-- Sổ kho `stock_movements`: `production_in` khi ghi phiếu; `adjust` khi hủy phiếu; `adjust/scrap/receipt` khi điều chỉnh tay; `sale` khi "Đồng bộ xuất bán" (hàm dùng chung).
-- Nhật ký `audit_logs` (mỗi thao tác ghi).
-- **Không** ghi gì vào bảng Tài chính.
-
-**KPI cho BI** (`services/production_kpis.py`, đơn vị `pct` thang 0–100) [Đã test]:
-| Khóa | Ý nghĩa | Hướng tốt |
-|---|---|---|
-| production.stockout_risk | số SP Nguy cơ hết hàng | giảm |
-| production.overstock | số SP Tồn dư | giảm |
-| production.open_order_value | giá trị còn phải nhận của lệnh đang mở (VND) | giảm |
-| production.overdue_orders | số lệnh quá hạn | giảm |
-| production.units_received | hàng nhận về trong kỳ | tăng |
-| production.on_time_rate | % giao đúng hạn (chỉ xuất hiện khi có lệnh hoàn tất trong kỳ) | tăng |
-| production.fill_rate | % đáp ứng (như trên) | tăng |
-
-**Cảnh báo cho BI:**
-| Mã | Điều kiện | Mức |
-|---|---|---|
-| production.below_reorder_point | SP Sắp hết/Nguy cơ hết hàng có gợi ý > 0 | danger nếu có SP Nguy cơ hết hàng, ngược lại warning |
-| production.selling_without_stock | bán trong 7 ngày gần nhất nhưng tồn sổ kho ≤ 0 | warning |
-| production.overdue_orders | có lệnh mở quá hạn | danger nếu trễ nhất > 7 ngày, ngược lại warning |
-| production.over_receipts | có phiếu nhập vượt số đặt trong kỳ | info |
-Dữ liệu trống không gây lỗi (trả danh sách rỗng) [Đã test]. Đã kiểm tra BI registry đọc được provider [Đã test].
+- **Dữ liệu gốc:** xưởng = Đối tác NCC; chốt mẫu / SKU mới tạo Sản phẩm nếu chưa có (không sửa sản phẩm đã có).
+- **Sổ kho dùng chung:** nhận hàng **không bao giờ** làm tăng tồn. Duyệt QC chỉ nhập kho phần **đạt** khi bật thiết lập *Nhập kho khi duyệt QC* (trang Sổ kho ERP, mặc định **tắt**) và đã chọn kho đang hoạt động: mỗi nguồn một dòng `production_in`, khóa `prd-qc:{lô}:{nguồn}` nên không ghi đôi. Hàng cần sửa hoặc loại không vào kho. Lô đã duyệt là bất biến, nên **không có thao tác hủy** dòng nhập này; sửa tồn qua “Điều chỉnh tồn”. Lô tái QC (hàng sửa xong) cũng nhập phần đạt của nó.
+- **Đơn hàng / Tài chính:** đề xuất gối chỉ dùng file đơn TikTok nhập tại phân hệ; không ghi giá vốn hay bồi thường.
+- **Đường tắt menu** (`lib/apps.ts → RELATED`): Đề xuất gối → Sản phẩm & SKU; Đơn sản xuất, Xưởng → Đối tác; Lịch sử → Giá vốn; Dữ liệu bán → Đơn hàng; SKU & ảnh → Sản phẩm; Phân quyền → Tài khoản; Sổ kho ERP → Kho.
+- **BI** (`services/production_kpis.py`): `production.critical_skus, suggested_units, pending_units, overdue_orders, units_received, unmatched_units, quality_short_units, pending_qc_units, open_defect_units`; `fpy_pct`, `otd_qty_pct` chỉ xuất hiện khi kỳ có dữ liệu. Cảnh báo: `critical_skus, missing_stock, overdue_orders, unmatched_receipts, over_receipts, qc_blocked, late_batches, late_cases`.
 
 ---
 
 ## 8. Kiểm thử
 
-- `tests/test_production_engine.py`: **17 test** hàm thuần (tính tay): tốc độ/pha trộn, xu hướng, ngày tồn & điểm đặt, gợi ý (MOQ/lô/0), trạng thái, `plan_product` (mặc định, tốc độ 0, cửa sổ, Nháp), ABC, sell-through, máy trạng thái (cho phép & cấm), kiểm tra lệnh, đánh số & tổng, dung sai, trạng thái sau nhập, giá vốn bình quân, thống kê giao nhận.
-- `tests/test_production.py`: **23 test** API trên PostgreSQL thật: ma trận vai trò; cách ly workspace (đọc/ghi/ID ngoại); thiết lập (mặc định, khoảng, version 409, NCC sai); CSV xuất/nhập (xem trước, lưu, lỗi toàn phần); dự báo có số tính tay; Nháp vs đang về; vòng đời lệnh; phát hành thiếu điều kiện; điều chỉnh có lịch sử; xóa chỉ Nháp, hủy giữ lịch sử; tạo từ gợi ý theo NCC & không trùng; nhập hàng → trạng thái lệnh + sổ kho; idempotent (`client_key` và `ref_key`); dung sai & ghi chú; kiểm tra phiếu; hủy phiếu (đảo sổ kho, trạng thái lệnh); không hủy lệnh đã nhận; gợi ý giá vốn không đụng Tài chính & ẩn theo vai trò; nhập hàng tự động idempotent + nhật ký; bảng điểm giao nhận; phân tích ABC/kênh; điều chỉnh kho bắt buộc ghi chú & đồng bộ xuất bán idempotent; KPI/cảnh báo.
-- Tổng: **40 test của phân hệ**; toàn bộ backend 384 test đạt trên DB test riêng (sau khi tạo lại schema, vì DB test cũ lệch cột của phân hệ khác).
-- Frontend: `tsc` không lỗi ở file phân hệ; **không có test tự động cho giao diện**.
+149 test của phân hệ trên PostgreSQL thật (DB test riêng):
+
+| File | Số test | Nội dung |
+|---|---|---|
+| `test_production_uat.py` | 12 | **UAT-01 … UAT-12** (slide 44–45) bằng số của slide, có assertion dữ liệu |
+| `test_production_quality.py` | 26 | ví dụ slide 10, 22, 25, 27, 29, 31, 33, 35, 36; ca âm trong ghi chú slide 45; vòng nghiệm thu, chọn chuẩn, lịch giao, baseline, đảo phiếu, đối chiếu mọi KPI ↔ drill-down ↔ file xuất, tra cứu cũ |
+| `test_production_logic.py` | 7 | quyết định theo LOGIC.md: OTD theo lịch gốc + lịch sử đổi hẹn, thiếu đạt QC thống nhất (cờ chưa đánh giá), tách chờ kiểm/chờ sửa, lọc theo lệnh, lọc case theo màu/size, nhãn Chờ giao, U14 số âm / bằng 0 không ghi một phần |
+| `test_production_engine.py`, `test_production.py`, `_data.py`, `_incoming.py`, `_stock_handover.py` | 104 | quy tắc trước đó; đã sửa theo cổng xác nhận (thêm 1 version và 1 dòng nhật ký), công thức mới (hàng chờ cần ETA) và dashboard mới |
+
+- UAT-06 và ca "hai lô QC tranh cùng lượng" chạy **hai luồng thật**: một kết nối riêng giữ khóa dòng cho tới khi cả hai yêu cầu cùng chờ trong PostgreSQL rồi mới nhả.
+- UAT-12 đặt "hôm nay" = 12/12/2026 để dùng đúng ngày 10/12 và 11/12.
+- UAT-11 dùng fixture `tests/prd_legacy.py` (ghi đúng như mã cũ: chỉ bảng cũ). Ngoài ra đã **diễn tập nâng cấp** (mục 10.3).
+- Đã thử làm hỏng 5 chốt chặn (chặn theo chuẩn, FPY tính cả tái QC, bỏ idempotency khi nhận, bỏ kiểm snapshot xem trước, coi hàng trễ là đúng hạn): test tương ứng đều đỏ.
+- Không có test tự động cho giao diện; frontend kiểm bằng `npx tsc -b && npx vite build` và xem tay (mục 2).
 
 ---
 
-## 9. Giả định & quyết định cần chủ sản phẩm duyệt
+## 9. Quyết định mặc định và khác biệt — chờ chủ sản phẩm duyệt
 
-1. Công thức gợi ý/ngưỡng trạng thái (mục 3.2): trọng số 0,5/0,3/0,2; "Tồn dư" khi > 2×(SX + tồn mục tiêu) ngày; "Nguy cơ hết hàng" so với nhu cầu trong thời gian SX. Hệ số 2 và trọng số đang cố định trong mã, chưa chỉnh được trên giao diện.
-2. Lệnh Nháp **không** tính là hàng đang về.
-3. Hàng lỗi (`qty_rejected`) không vào kho và không tính vào số đã nhận của lệnh. Lệnh "Đã nhận đủ" khi mọi dòng nhận ≥ đặt.
-4. Dung sai 5% áp dụng toàn workspace, theo từng dòng lệnh; vượt đặt trong dung sai cần ghi chú.
-5. Phiếu nhập bất biến; hủy bằng dòng đảo. Không hủy phiếu của lệnh đã Đóng/Hủy.
-6. Không hủy được lệnh đã có hàng nhập (phải Đóng). Lệnh đã Đóng không mở lại.
-7. Quyền ghi = owner/admin/manager; **vai trò kho chỉ đọc** ở module này (theo ma trận chung). Nếu muốn thủ kho tự nhập hàng thì cần đổi `MODULE_ACCESS` (file dùng chung).
-8. Giá vốn Tài chính chỉ owner/admin thấy trong gợi ý; manager thấy giá nhập bình quân nhưng không thấy giá Tài chính.
-9. Nhập hàng tự động: chỉ chạy tay; chỉ tạo Nháp, không tự phát hành.
-10. Ngày/giờ theo múi giờ của máy chủ.
-11. Tham số "cách tính tốc độ bán mặc định" (`forecast_window`) được lưu nhưng các trang Dự kiến/Tự động hiện luôn mở với "Pha trộn" (chưa đọc tham số này) — cần quyết định bỏ hay nối vào trang. [Dựa trên đọc mã: Forecast.tsx và AutoReorder.tsx khởi tạo `useState<Window>('blend')`.]
-12. KPI tỷ lệ phần trăm dùng thang 0–100; KPI giao nhận biến mất (không hiện 0%) khi kỳ chưa có lệnh hoàn tất.
+### 9.1 Mặc định slide 47
+Quản lý duyệt, cho kiêm nhiệm có audit · QC ghi số thực kiểm, không AQL · mặc định không ghi sổ kho (bật được bằng thiết lập “Nhập kho khi duyệt QC”, mục 3.6) · hỗ trợ nhịp 5 ngày, mặc định 2 · chốt thiếu/dư cần quyền và lý do · hàng cũ nhận được, QC chờ chuẩn được duyệt, không tự PASS.
+
+### 9.2 Chỗ slide để ngỏ, đã chọn phương án an toàn
+1. Quyền mặc định như bảng mục 6 (manager không mặc định được ghi QC; manager được nhận hàng như trước).
+2. Chốt mẫu đòi ảnh minh họa cho từng điểm đo, ảnh chuẩn cho từng màu, mọi tiêu chí bắt buộc đạt.
+3. Chặn tự động khi SKU chờ ở nhiều chuẩn, kể cả khi FIFO chưa chạm lệnh thứ hai.
+4. Chuẩn của nguồn cố định lúc nhận. Hàng nhận khi lệnh còn Nháp vẫn treo sau khi lệnh được xác nhận (cần duyệt chuẩn).
+5. Mọi ngày nhận trước hôm nay là "ghi lùi" (cần quyền ngoại lệ).
+6. **OTD đo theo lịch gốc** (bản đầu tiên) — chủ sản phẩm đã chốt, LOGIC.md thắng; trước đây là bản mới nhất. Số theo lời hẹn mới nhất giữ làm số phụ `otd_latest_*`. Không gồm lệnh đã xóa/hủy và đợt giao bù; lệnh đã chốt bỏ phần chưa giao của đợt đến hạn sau lúc chốt.
+7. Dòng lệnh chưa có lịch dùng ngày hẹn chung **chỉ** cho công thức gối, không cho OTD.
+8. Giao bù kiểm theo chuẩn của lô gốc trong case.
+9. Phiếu đã có kết quả QC (hoặc đang trong lô chưa duyệt) và phiếu giao bù không đảo được.
+10. Mọi dòng lệnh, kể cả lệnh cũ chưa từng vào QC, được tính đủ trong "còn thiếu đạt QC" (hàng cũ chưa đánh giá không được coi là đạt); phần của dòng chưa từng vào QC được gắn nhãn "chưa đánh giá" và tách thành chỉ số con `shortage_unassessed`, để Tổng quan và chi tiết lệnh luôn cùng một con số.
+11. Lệnh cũ giữ trạng thái nội bộ tự do và được sửa bằng quyền soạn lệnh; không được rời Nháp nếu chưa xác nhận.
+
+### 9.3 Khác với slide
+- **Cập nhật theo file Canva “Logic module dự báo lệnh SX”:** (1) menu 01–04 và tên mục đổi theo slide 4; (2) ĐVT cố định “cái”; (3) mẫu nhập hàng theo phiếu giấy: mỗi ô S/M/L/XL có số là một dòng nhận, mã được chuẩn hóa (Miu 01 → MIU01), màu khớp đúng (không phân biệt hoa thường, dấu) hoặc theo bảng alias, nếu không thì vào “chưa đối chiếu”, bao số bỏ trống kế thừa dòng trên; (4) **biên bản bàn giao chỉ ghi nhận**, không đổi số lượng case; số biên bản dùng làm số chứng từ khi chạy “Hoàn trả xưởng”; (5) chưa có mẫu biên bản của công ty nên dùng mẫu tự thiết kế A4; (6) thêm sản phẩm mới làm ngay trong form đơn bằng hộp thoại (route `?return=order` ở SKU & ảnh vẫn còn nhưng form đơn không còn dùng).
+- **Bảng thông số mẫu:** để gửi nghiệm thu phải có ba điểm đo bắt buộc **Dài áo, Rộng ngực (ngang ngực), Dài tay** (so tên không phân biệt dấu/hoa thường); mỗi điểm vẫn cần chuẩn + dung sai từng size đã chọn và ảnh minh họa. Nút “Thêm bộ điểm đo chuẩn của áo” thêm sẵn 5 điểm (cộng Rộng vai, Rộng gấu). Hộp thoại **Mẫu mới** cũng có sẵn bảng thông số (chọn size, số đo chuẩn từng size, dung sai ±; sẵn Dài áo, Rộng ngực, Dài tay) và lưu vào phiên bản nháp đầu tiên ngay khi tạo. Chỉ áp dụng cho áo; mã không phải áo cần mở rộng danh sách `CORE_POINTS`.
+- **QC bắt đầu từ phiếu nhận hàng:** trang Kiểm soát chất lượng mở ở tab **Phiếu nhận hàng** (mỗi phiếu: lệnh, xưởng, ngày, ghi chú đầu phiếu, số nhận / chờ kiểm / đạt / sửa / loại). Mở phiếu thấy từng dòng mã·màu·size, mẫu chuẩn áp dụng và nút “Kiểm dòng này” tạo lô QC. Số phiếu ở các tab khác cũng bấm mở được phiếu.
+- **Đối chiếu số đo với mẫu:** trong lô QC, mỗi sản phẩm đo được so từng điểm với khoảng chuẩn ± dung sai của mẫu chốt; panel “Đối chiếu với mẫu chuẩn” tính số đo đủ / đạt / lỗi lệch số đo (và điểm nào lệch). Nút “Dùng kết quả này” điền số thực kiểm, đạt và lỗi (Cần sửa, mã “Sai thông số”) vào lô. Chỉ tính sản phẩm đã đo đủ mọi điểm; **không suy ra cả lô từ vài sản phẩm** (giữ đúng nguyên tắc slide). Lỗi ngoại quan vẫn nhập tay.
+- **QC “treo”:** hàng đã về nhưng mã chưa có mẫu nào được chốt nên chưa có số đo/checklist để so; giao diện gọi là “Chưa có mẫu chuẩn (treo)” kèm giải thích. Nút **Tạo dữ liệu mẫu để thử QC** (quyền `settings`, `POST /production/qc-demo`) thêm một mã có mẫu chuẩn (vào Chờ QC) và một mã không có mẫu (vào Chưa có mẫu chuẩn), dán nhãn “(thử)”, gọi lại chính API của module với quyền của người bấm.
+- Bảng mới: `prd_settings`, `prd_action_executors`, `prd_defect_handovers`, `prd_defect_handover_lines` (biên bản và đơn vị thực hiện chỉ ghi thêm, có trigger chặn sửa/xóa). Quyền đổi thiết lập nhập kho: `settings` (Owner, Admin, Manager). Duyệt QC khi kho đã chọn bị ngừng hoạt động bị từ chối (409) thay vì bỏ qua nhập kho. Biên bản không trừ số đã lập trước đó (giao diện có cảnh báo).
+- Kiểm thử bổ sung: `tests/test_production_stock_handover.py` (19 test); nhóm test sản xuất 139 đạt. Cả bộ: 562 đạt, 1 lỗi sẵn có ở `tests/test_returns.py::test_many_claims_and_three_separate_amounts` (hạn claim cố định 01/12/2026 trong test, hôm nay đã qua; không liên quan thay đổi này). Không chạy hai lần pytest cùng lúc trên một CSDL test.
+- Tên bảng/trường khác gợi ý slide 38–39 (giữ các bất biến). Dòng lô QC nháp nằm trong nội dung lô; chỉ thành dòng bất biến khi duyệt.
+- Override do người có quyền duyệt QC tự nhập (không có bước đề nghị riêng).
+- QC chưa có thao tác "góp ý / đề xuất chốt" riêng trên mẫu.
+- Ghi chú thị trường chưa đính kèm tệp bằng chứng (chỉ chữ).
+- Huy hiệu chuẩn mẫu hiện ở chi tiết lệnh, chưa hiện trong trình soạn ma trận.
+- Công thức không tính hàng đang gửi sửa là hàng chờ.
 
 ---
 
-## 10. Giới hạn, chưa làm, chưa kiểm chứng
+## 10. Giới hạn, vận hành, chưa kiểm chứng
 
-**Chưa làm:** chạy nền/lịch tự động; kết nối API sàn; ghi giá vốn sang Tài chính; BOM/nguyên liệu; công suất xưởng; công nợ NCC; xuất PDF/Excel lệnh; email/Zalo gửi NCC; phân quyền riêng cho thủ kho; nhiều kho trong dự báo (dự báo dùng tổng tồn mọi kho); biểu đồ lịch sử dự báo.
+### 10.1 Chưa làm
+AQL/lấy mẫu; OCR đọc ảnh phiếu kiểm kê; xuất HTML; hủy dòng nhập kho sau khi QC đã duyệt; KPI SLA thời gian QC; gắn lại hàng "chưa đối chiếu" vào lệnh sau khi đã ghi (vẫn QC được qua duyệt chuẩn); bồi thường tài chính; crawler; sao lưu/khôi phục diễn tập, cờ bật/tắt tính năng và chạy song song (slide 43); nhập JSON sao lưu V9; API Lark; phiếu nháp hàng về chưa xóa được.
 
-**Giới hạn/lỗi đã biết khi viết tài liệu:**
-- ⚠ **Nhập CSV: số có dấu phân cách hàng nghìn bị đọc sai.** `parse_num` đọc `30.000` và `30,000` đều thành **30**. Nên dùng số thuần (`30000`). Đây là hành vi của hàm dùng chung `engines/common.parse_num` mà phân hệ gọi (đã chạy thử).
-- Màn Lệnh sản xuất: bộ lọc tìm kiếm (`q`) và "chỉ quá hạn" áp **sau** giới hạn 200 lệnh gần nhất; các ô tổng hợp tính trên danh sách đang lọc (đổi theo bộ lọc).
-- Lịch sử phiếu nhập trên trang chỉ hiện 100 phiếu gần nhất; sổ kho 200 dòng.
-- Tồn kho theo từng kho: dòng xuất bán do "Đồng bộ xuất bán" (hàm dùng chung) không gắn kho, nên lọc theo kho sẽ không thấy phần xuất bán.
-- Đồng bộ xuất bán không thể tự biết ngày chưa nhập file → tồn sổ kho có thể cao hơn thực tế.
-- `/api/inventory/movements` và `/units-sold` trả lỗi 500 nếu truyền ngày sai định dạng (hàm dùng chung).
+### 10.2 Giới hạn
+- Danh sách lệnh, nguồn QC, case, kho ảnh và KPI tải toàn bộ dữ liệu workspace rồi tính trong ứng dụng (chỉ danh sách mẫu phân trang ở máy chủ); **chưa đo hiệu năng** với dữ liệu lớn.
+- Số dư (chờ QC, chờ sửa…) là số **tại thời điểm xem**; chưa dựng lại được số dư của ngày quá khứ.
+- Hàng đã nhận nhưng chưa vào số tồn kiểm kho không còn là "hàng chờ": cần cập nhật tồn đều để tránh đề xuất thừa.
 
-**Chưa kiểm chứng:** bíp WebAudio; tải CSV bằng trình duyệt; xem trước/lưu nhập CSV trên giao diện; hộp Điều chỉnh hạn giao, Hủy phiếu, Điều chỉnh tồn, Đồng bộ xuất bán trên giao diện (API đã test); giao diện ở vai trò chỉ xem; đồng thời nhiều người ghi phiếu cùng lúc (dựa vào khóa dòng lệnh + ràng buộc duy nhất, chưa test tải); cách Dữ liệu gốc xử lý xóa NCC đang dùng.
+### 10.3 Nâng cấp và vận hành
+1. **Trước khi triển khai:** sao lưu CSDL và **thử khôi phục** trên bản sao (chưa ai làm bước này cho đợt này).
+2. Khởi động mã mới: `create_all` tạo 25 bảng mới và trigger; không cần script.
+3. **Đã diễn tập trên CSDL nháp:** tạo bằng mã ở commit trước, seed, thêm ảnh phiếu cũ, rồi chạy mã mới: 95 bảng cũ **không đổi dòng hay cột nào**, 25 bảng mới rỗng; mã lệnh, ID/số biên nhận, SHA ảnh, số đã nhận giữ nguyên; đọc qua API mới không ghi gì. [Chưa kiểm chứng trên máy chủ]
+4. Sau nâng cấp: cấp quyền `qc_record` (và quyền làm mẫu nếu cần) ở **Phân quyền**; khai báo tiêu chí QC; tạo và chốt mẫu trước khi xác nhận lệnh mới. Lệnh cũ vẫn nhận hàng; muốn QC thì duyệt chuẩn cho đúng lô.
+5. **Quay lại:** triển khai lại mã cũ; bảng mới bị bỏ qua, dữ liệu đã ghi giữ nguyên (không DROP, không xóa sự kiện). Lưu ý mã cũ không biết cổng xác nhận và QC. [Chưa kiểm chứng]
+
+### 10.4 Chưa kiểm chứng
+File đơn TikTok, file tồn, JSON thật; tải đồng thời lớn (chỉ thử các cặp yêu cầu nêu ở mục 8); trên trình duyệt: giao diện ở vai trò khác owner, soạn/tải ảnh/chốt mẫu, lập lịch, chốt lệnh, duyệt chuẩn, giao bù, tải file xuất, in/PDF.
 
 ---
 
 ## 11. Kịch bản test thủ công với dữ liệu demo
 
-**Chuẩn bị:** chạy `seed_demo.py` rồi `seed_production.py` (backend `http://127.0.0.1:8000`), mở `http://localhost:5173`, đăng nhập `demo@example.com` / `demo-pass-123` (vai trò owner). Kỳ trên thanh trên cùng: **Tháng này**.
-Dữ liệu seed (ngày tương đối so với hôm nay, "h" = hôm nay): NCC `NCC-XUONG1` (Xưởng may Phú Thọ), `NCC-XUONG2` (Xưởng may Bình Dương); kho `HN`.
-Thiết lập: MIU88 (SX 12 ngày, an toàn 30, mục tiêu 30, MOQ 100, lô 50, NCC1, 32.400 ₫, tự động); MIU86 (10/20/25/100/50, NCC1, 28.080, tự động); MIU99 (14/15/30/50/25, NCC2, 30.240); MIU25 (21/10/30/30/10, NCC2, 115.000); MIU68 (14/10/30/50/10, NCC1, 34.000, tự động).
-Tồn đầu kỳ: MIU88 65, MIU86 20, MIU99 50, MIU25 25, MIU68 20; sau đó đồng bộ xuất bán 35 ngày.
-Lệnh: #1 (NCC1: MIU88 60, MIU86 20; hạn h−12) nhận đủ ngày h−10 → **trễ 2 ngày**; #2 (NCC2: MIU99 60; hạn h−5) nhận đủ h−8 → **đúng hạn**; #3 (NCC1: MIU68 150, MIU88 60; hạn h+6) mới nhận MIU68 80, MIU88 20 → **Nhận một phần**; #4 (NCC2: MIU25 40; hạn h−4) **Đã phát hành, chưa nhận, quá hạn 4 ngày**; #5 Nháp (NCC1: MIU86 150; hạn h+12). Seed còn chạy "Nhập hàng tự động" một lần.
-Doanh số demo chỉ có trong **tháng hiện tại** nên các con số dự báo (tốc độ, trạng thái) phụ thuộc ngày trong tháng; ví dụ ngày 25/11/2026 ghi nhận được: MIU86 Nguy cơ hết hàng, MIU88 Sắp hết, MIU99 Ổn định, MIU25 & MIU68 Tồn dư [Đã xem trên trình duyệt]. Các bước dưới đây dùng các giá trị bạn tự nhập nên kết quả xác định.
+**Chuẩn bị:** `seed_demo.py` rồi `seed_production.py` (tài khoản demo: `docs/README.md` mục 4), đăng nhập owner. Seed chạy lại không tạo thêm. Dữ liệu giả lập, ngày tương đối so với hôm nay. Con số dưới đây đúng trên **workspace mới**; workspace có dữ liệu cũ sẽ có thêm lệnh "Dữ liệu cũ".
 
-### A. Xem dữ liệu có sẵn
-1. Menu **Quản lý sản xuất → Dự kiến sản xuất**. *Mong đợi:* bảng 5 sản phẩm; ô tổng hợp có số; mỗi dòng có nhãn trạng thái; ghi chú cuối trang nói tồn chỉ giảm sau "Đồng bộ xuất bán".
-2. Bấm mã **MIU88**. *Mong đợi:* mở danh sách "Cách tính" 4 dòng (tốc độ, ngày tồn, điểm đặt hàng, nhu cầu) và bảng thông số (SX 12 ngày, an toàn 30, mục tiêu 30, MOQ 100/lô 50).
-3. Đổi "Tốc độ bán tính theo" sang **7 ngày gần nhất** rồi **30 ngày**. *Mong đợi:* cột Bán/ngày và Gợi ý đổi theo; dòng giải thích đổi câu mô tả.
-4. Menu **Lệnh sản xuất**. *Mong đợi:* các lệnh PO-… ở các trạng thái trên; lệnh #4 có nhãn đỏ "Trễ N ngày"; ô "Quá hạn giao" = 1.
-5. Menu **Lịch sử & giao nhận**. *Mong đợi:* Giao đúng hạn ≈ 50% (1/2 lệnh hoàn tất), trễ trung bình 1,0 ngày, lệnh quá hạn 1; bảng điểm có 2 NCC; dòng thời gian có phiếu nhập.
+**Seed tạo:** 5 mẫu (SAM-001 đã chốt v1 và đang sửa v2; hai mẫu đã chốt; một đang nghiệm thu; một ý tưởng); lệnh `LSX-MAU-01…05`; 3 lô QC; 2 case; 6 sản phẩm chưa đối chiếu.
 
-### B. Vòng đời lệnh (số tự nhập)
-6. **Lệnh sản xuất → Tạo lệnh.** Chọn NCC *Xưởng may Phú Thọ*, kho *Kho Hà Nội*, giữ ngày; thêm dòng: mã `MIU86`, SL `100`, đơn giá `20000`. Bấm **Lưu lệnh Nháp**. *Mong đợi:* thông báo "Đã tạo lệnh PO-… (Nháp)"; dòng mới hiện giá trị **2.000.000 ₫**, trạng thái Nháp.
-7. *Âm tính:* Tạo lệnh, để trống mã sản phẩm, bấm Lưu. *Mong đợi:* "Dòng 1: chọn hoặc nhập mã sản phẩm." Thử SL `0` → "số lượng phải là số nguyên từ 1".
-8. Sửa lệnh vừa tạo: đổi SL thành `120` → Lưu. *Mong đợi:* giá trị **2.400.000 ₫**.
-9. Bấm **Phát hành** → xác nhận. *Mong đợi:* trạng thái "Đã phát hành"; không còn nút Sửa/Xóa; có nút Điều chỉnh, Nhập hàng, Bắt đầu sản xuất, Hủy.
-10. *Âm tính:* Tạo thêm lệnh Nháp không chọn NCC, bấm Phát hành. *Mong đợi:* lỗi "Chưa đủ điều kiện phát hành lệnh" kèm "Cần chọn nhà cung cấp / xưởng trước khi phát hành."
-11. Lệnh Đã phát hành → biểu tượng **Điều chỉnh** (lịch): đổi hạn giao lùi 7 ngày, lý do "NCC báo dời lịch" → Lưu. *Mong đợi:* thông báo thành công; **Xem** lệnh → mục "Lịch sử lệnh" có "Điều chỉnh hạn giao / ghi chú: hạn giao dd/mm → dd/mm · lý do…".
-12. Xóa lệnh Nháp ở bước 10 (biểu tượng thùng rác → xác nhận). *Mong đợi:* biến mất. Với lệnh Đã phát hành không có nút xóa.
+1. **Tổng quan:** đặt 200 · nhận mới 155 · đạt QC 116 · chờ giao 48 · thiếu đạt QC 85 · OTD SL **60%**, OTD đợt **0%** (LSX-MAU-01 hẹn 100 hôm qua: 60 hôm qua, 40 hôm nay) · FPY 111/123. Bấm một chỉ số: tổng danh sách bằng đúng con số; xuất CSV có dòng TỔNG khớp.
+2. **Hồ sơ mẫu → SAM-001:** v1 khóa (có mã băm), v2 nháp. Sửa v1: không có ô sửa. Mở mẫu MIU37 đang nghiệm thu → "Nghiệm thu & chốt": trả lại cần điểm không đạt + người yêu cầu + ảnh; hoặc chốt.
+3. **Đơn sản xuất → LSX-MAU-04** (nháp): nút "Xác nhận sản xuất" bị khóa vì chưa có mẫu chốt cho MIU37 Đen (phối hồng). Mẫu đang nghiệm thu trong seed là màu Ghi tây nên không dùng được; tạo và chốt mẫu cho đúng màu–size → xác nhận được.
+4. **Lập lịch giao** cho LSX-MAU-02; thử tổng đợt > số đặt → bị từ chối; đổi lịch không nhập lý do → bị từ chối.
+5. **Hàng lỗi → case MIU88:** 10 mở lúc đầu, còn 5 (1 chờ sửa, 4 ở xưởng), 5 đạt lại. Nhận lại 9 → bị từ chối; nhận lại 4 → "Tái QC 4 sản phẩm". Số **nhận mới của lệnh vẫn 100**.
+6. **Case MIU66** (loại 2, đã duyệt giao bù): "Xem trước" rồi xác nhận nhận hàng giao bù 2 → nhận mới của lệnh tăng 2, số đặt không đổi, có nguồn QC mới.
+7. **QC:** tạo lô từ nguồn chờ; nhập số đo ngoài khoảng mà phân loại toàn "đạt" → gửi duyệt bị từ chối.
+8. **Hàng về:** xưởng *Phú Thọ*, MIU88 Đen M 40 → xem trước: phần còn chờ của LSX-MAU-03 (30) vào lệnh, 10 chưa phân bổ → đồng ý ghi chưa đối chiếu → xác nhận. Tồn ở Đề xuất gối không đổi.
+9. **QC → Treo:** hàng chưa đối chiếu (6 của seed, thêm 10 nếu đã làm bước 8) → "Duyệt chuẩn" cần lý do; chuẩn ngoại lệ cần tệp bằng chứng.
+10. **Chốt LSX-MAU-01:** bị chặn khi case còn mở; xử lý hết rồi chốt; thiếu/dư phải đánh dấu duyệt.
+11. **Phân quyền** [Chưa kiểm chứng trên giao diện; API đã test]: cấp `qc_record` cho một thành viên; accountant không ghi được gì; thủ kho không duyệt được lệnh/QC.
 
-### C. Nhập hàng, dung sai, sổ kho (dùng lệnh ở bước 6, MIU86 SL 120)
-13. Menu **Tồn kho**, ghi lại tồn MIU86 (= T0).
-14. Menu **Nhập hàng về**, chọn lệnh vừa phát hành. Ô quét tự focus: gõ `miu86` Enter 3 lần (mỗi lần +1, có tiếng bíp), sau đó ghi vào ô "Nhận lần này" số `60`. Bấm **Ghi nhận phiếu nhập**. *Mong đợi:* khung xanh "Đã ghi nhận phiếu GR-…: nhập 60 cái vào kho"; lệnh → "Nhận một phần"; "Vừa ghi nhận" có dòng mới.
-15. Quay lại **Tồn kho**. *Mong đợi:* MIU86 = T0 + 60; Sổ kho có dòng "Nhập từ sản xuất +60".
-16. *Âm tính – vượt dung sai:* chọn lại lệnh (đặt 120, đã nhận 60; giới hạn = 120 + 5% = 126), "Nhận lần này" = `67` (tổng 127). *Mong đợi:* dòng tô đỏ "Vượt đặt + dung sai 5% (tối đa 126)"; bấm Ghi nhận bị chặn với thông báo đỏ.
-17. *Âm tính – cần ghi chú:* nhập `62` (tổng 122 > 120 nhưng ≤ 126). *Mong đợi:* dòng tô vàng "Vượt số lượng đặt… cần ghi chú"; bấm Ghi nhận không có ghi chú → báo "cần ghi chú lý do". Điền ghi chú "NCC giao dư" → ghi nhận thành công; lệnh → **Đã nhận đủ**; phiếu có nhãn "Vượt SL đặt".
-18. *Âm tính:* chọn lại lệnh trong danh sách. *Mong đợi:* lệnh đã nhận đủ không còn trong danh sách chờ hàng.
-19. **Hủy phiếu**: ở "Lịch sử phiếu nhập" bấm Hủy phiếu ở phiếu 62 cái, lý do rỗng → nút Hủy bị khóa; nhập "nhập nhầm" → Hủy phiếu. *Mong đợi:* phiếu "Đã hủy"; Tồn kho giảm 62; Sổ kho có dòng "Điều chỉnh −62" ghi "Hủy phiếu nhập GR-…"; lệnh trở lại "Nhận một phần". Hủy lại lần nữa không còn nút.
-20. **Gợi ý giá vốn** (cuối trang Nhập hàng về): *Mong đợi:* hàng MIU86 với giá nhập bình quân **20.000 ₫**; nếu Tài chính có giá vốn riêng MIU86, hiện kèm chênh lệch; link "Mở Tài chính > Giá vốn". Kiểm tra Tài chính > Giá vốn: **không** bị đổi.
-21. Lệnh còn "Nhận một phần" → **Đóng lệnh** → xác nhận. *Mong đợi:* "Đã đóng"; không còn nút nhận hàng. *Âm tính:* lệnh có hàng đã nhận không có nút Hủy (chỉ Đóng).
+---
 
-### D. Tạo lệnh từ gợi ý & nhập hàng tự động
-22. **Dự kiến sản xuất**: bấm "Chọn các mục cần sản xuất", rồi **Tạo lệnh từ gợi ý**. *Mong đợi:* hộp xác nhận liệt kê sản phẩm; sau khi xác nhận có thông báo xanh với số lệnh Nháp (mỗi NCC một lệnh), sản phẩm đã có Nháp bao phủ được liệt kê là bỏ qua. Bấm lại ngay → các sản phẩm đó bị bỏ qua (không tạo trùng).
-23. **Nhập hàng tự động**: bảng chỉ có sản phẩm Sắp hết/Nguy cơ hết hàng. Bấm **Chạy theo cờ tự động**. *Mong đợi:* kết quả "Lần chạy #n: tạo X lệnh Nháp, bỏ qua Y" (X có thể bằng 0 nếu các Nháp ở bước 22 đã bao phủ nhu cầu; khi đó mỗi sản phẩm bị bỏ qua với lý do "Đã có lệnh nháp/đang chạy bao phủ nhu cầu này."); chạy lần hai: tạo 0; Nhật ký có thêm 2 dòng.
+## Bổ sung 12/2026 (chưa nhập vào các mục trên)
 
-### E. Thiết lập & CSV
-24. **Thiết lập sản phẩm & dữ liệu**: sửa MIU99 → Thời gian sản xuất `400` → Lưu. *Mong đợi:* lỗi "số nguyên từ 0 đến 365". Đổi `20` → Lưu thành công; chuyển về **Dự kiến sản xuất** thấy điểm đặt hàng MIU99 đổi.
-25. Bấm **Xuất CSV** → mở file có 5 dòng sản phẩm. Sửa một dòng: `lead_time_days` = `abc`, thêm dòng `supplier_code` = `KHONGCO`. **Nhập → Xem trước**. *Mong đợi:* ô cảnh báo vàng, danh sách lỗi theo dòng, nút Lưu bị khóa. Sửa file đúng, xem trước lại → "Hợp lệ" → **Lưu**.
-26. Thử `planned_unit_cost` ghi `30.000` → sau khi lưu giá vốn dự kiến là **30** (lỗi đã biết, mục 10); ghi `30000` thì đúng.
-27. **Đặt lại** một sản phẩm → xác nhận. *Mong đợi:* sản phẩm hiện nhãn "Mặc định" với SX 14 ngày, tồn mục tiêu 30, MOQ 1, lô 1.
-28. Tham số chung: đặt dung sai `0` → Lưu; lặp lại bước 16-17 trên lệnh mới: nhận 101/100 phải bị từ chối. Đặt lại `5`.
+| Chức năng | Quy tắc chính | Code |
+|---|---|---|
+| Ảnh phiếu nhận hàng và đọc phiếu | Ảnh lưu trong database hoặc MinIO/S3. Model đọc ảnh chỉ điền sẵn form, người nhận phải kiểm rồi mới xác nhận. Nhà cung cấp model nào có key mới hiện | `services/production_slip_ocr.py`, `components/production-slip-*.tsx` |
+| TikTok Shop (chỉ đọc, qua TikToday, bên thứ ba) | Mỗi workspace chỉ thấy shop được uỷ quyền bằng link của mình; thêm, bật tắt, xóa ở Kênh bán / Shop / Sàn (Owner/Admin). Mỗi lần gọi tốn hạn mức | `services/tiktoday.py`, `services/tiktok_shops.py`, `routers/tiktok_shop.py` |
+| Ghép sản phẩm TikTok với mã nội bộ | TikTok không biết mã nội bộ; chọn một lần ở "Xem TikTok Shop" → Sản phẩm, ưu tiên hơn mã đọc từ Seller SKU hoặc tên | `services/tiktok_shops.py`, `engines/production_sales.py` |
+| Đồng bộ đơn TikTok vào số bán | Chỉ shop bật "Tính số bán" (mặc định tắt). Xem trước rồi mới ghi; gỡ được. Không cộng trùng với file theo mã đơn + SKU ID; dòng từ file chỉ bị đồng bộ hạ xuống khi đơn hủy | `services/tiktok_sales.py`, `components/production-tiktok-sync.tsx` |
 
-### F. Tồn kho
-29. **Tồn kho → Điều chỉnh tồn**: mã `MIU99`, SL `-5`, lý do để trống → Ghi. *Mong đợi:* "Cần ghi lý do điều chỉnh". Nhập lý do "kiểm kê" → tồn MIU99 giảm 5, Sổ kho có dòng mới.
-30. **Đồng bộ xuất bán từ đơn hàng** → xác nhận → ghi lại tồn các mã; bấm lần hai. *Mong đợi:* thông báo xanh "Đã đồng bộ N đơn vị…" và tồn **không đổi** sau lần hai.
-
-### G. Phân tích
-31. **Phân tích bán hàng**. *Mong đợi:* tổng đã bán > 0; biểu đồ đường/tròn/cột hiển thị; nhóm A có ≥ 1 sản phẩm; chuyển "Theo tuần" đổi biểu đồ. Đổi kỳ trên thanh trên cùng sang tháng không có đơn → ô "Chưa có số liệu bán hàng trong kỳ".
-
-### H. Phân quyền (cần tạo thêm người dùng) [Chưa kiểm chứng trên giao diện; đã test bằng API]
-32. Ở Dữ liệu gốc thêm thành viên vai trò *accountant* (hoặc *warehouse*) rồi đăng nhập: vào được mọi trang Sản xuất, thấy thông báo "Bạn chỉ có quyền xem", không có nút tạo/sửa/ghi nhận. Vai trò *viewer*: không thấy/không vào được module (403 khi gọi API). Vai trò *manager*: ghi được nhưng bảng "Gợi ý giá vốn" ghi "Ẩn theo quyền" ở cột giá vốn Tài chính.
+Chưa kiểm chứng: đối chiếu đơn đồng bộ với file xuất thật của cùng ngày; shop có hàng nghìn đơn mỗi ngày.
