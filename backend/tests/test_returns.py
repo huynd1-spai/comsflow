@@ -523,7 +523,7 @@ def _kpis(client, auth):
     db = next(gen)
     import uuid
     try:
-        return returns_kpis.kpis(db, uuid.UUID(auth["X-Workspace-Id"]), TODAY.replace(day=1).isoformat(), TODAY.isoformat())
+        return returns_kpis.kpis(db, uuid.UUID(auth["X-Workspace-Id"]), "2026-11-01", TODAY.isoformat())  # the sample returns are dated 11/2026
     finally:
         gen.close()
 

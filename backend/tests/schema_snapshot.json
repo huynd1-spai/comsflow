@@ -1,0 +1,3388 @@
+{
+ "audit_logs": {
+  "columns": {
+   "action": "VARCHAR(60) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "data": "JSONB NOT NULL",
+   "entity": "VARCHAR(60) NOT NULL",
+   "entity_id": "VARCHAR(80) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "user_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "bi_alert_acks": {
+  "columns": {
+   "acknowledged_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "acknowledged_by": "UUID",
+   "code": "VARCHAR(120) NOT NULL",
+   "fingerprint": "VARCHAR(64) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "message": "TEXT NOT NULL",
+   "module": "VARCHAR(40) NOT NULL",
+   "note": "VARCHAR(500) NOT NULL",
+   "requires": "VARCHAR(30)",
+   "revoked_at": "TIMESTAMP WITH TIME ZONE",
+   "revoked_by": "UUID",
+   "severity": "VARCHAR(10) NOT NULL",
+   "snooze_until": "DATE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "bi_alert_rules": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "danger_threshold": "NUMERIC(20, 4)",
+   "enabled": "BOOLEAN NOT NULL",
+   "id": "UUID NOT NULL",
+   "kpi_key": "VARCHAR(80) NOT NULL",
+   "mode": "VARCHAR(12) NOT NULL",
+   "name": "VARCHAR(150) NOT NULL",
+   "note": "VARCHAR(300) NOT NULL",
+   "operator": "VARCHAR(2) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warn_threshold": "NUMERIC(20, 4)",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "bi_api_keys": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "expires_at": "TIMESTAMP WITH TIME ZONE",
+   "id": "UUID NOT NULL",
+   "key_hash": "VARCHAR(64) NOT NULL",
+   "last_used_at": "TIMESTAMP WITH TIME ZONE",
+   "name": "VARCHAR(100) NOT NULL",
+   "prefix": "VARCHAR(12) NOT NULL",
+   "revoked_at": "TIMESTAMP WITH TIME ZONE",
+   "revoked_by": "UUID",
+   "scopes": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "prefix"
+   ]
+  ]
+ },
+ "bi_kpi_targets": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "department": "VARCHAR(60) NOT NULL",
+   "direction": "VARCHAR(6) NOT NULL",
+   "id": "UUID NOT NULL",
+   "kpi_key": "VARCHAR(80) NOT NULL",
+   "month": "VARCHAR(7) NOT NULL",
+   "note": "VARCHAR(300) NOT NULL",
+   "owner_user_id": "UUID",
+   "target": "NUMERIC(20, 4) NOT NULL",
+   "target_max": "NUMERIC(20, 4)",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "weight": "NUMERIC(8, 2) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "department",
+    "kpi_key",
+    "month",
+    "workspace_id"
+   ]
+  ]
+ },
+ "bi_settings": {
+  "columns": {
+   "id": "INTEGER NOT NULL",
+   "key": "VARCHAR(60) NOT NULL",
+   "value": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "budgets": {
+  "columns": {
+   "amount": "BIGINT NOT NULL",
+   "category": "VARCHAR(100) NOT NULL",
+   "channel": "VARCHAR(10) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "month": "VARCHAR(7) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "cash_entries": {
+  "columns": {
+   "amount": "BIGINT NOT NULL",
+   "category": "VARCHAR(100) NOT NULL",
+   "channel": "VARCHAR(10) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "date": "DATE NOT NULL",
+   "description": "VARCHAR(500) NOT NULL",
+   "direction": "VARCHAR(3) NOT NULL",
+   "id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "cost_structures": {
+  "columns": {
+   "id": "INTEGER NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "parent_code": "VARCHAR(40) NOT NULL",
+   "structure": "JSONB NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "parent_code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "expenses": {
+  "columns": {
+   "allocation_basis": "VARCHAR(10) NOT NULL",
+   "allocation_shares": "JSONB",
+   "amount": "NUMERIC(18, 2) NOT NULL",
+   "budget_purpose": "VARCHAR(100) NOT NULL",
+   "category": "VARCHAR(100) NOT NULL",
+   "channel": "VARCHAR(10) NOT NULL",
+   "channels": "JSONB",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "deduct_vat": "BOOLEAN NOT NULL",
+   "driver": "VARCHAR(10)",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(10) NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "period_end": "DATE",
+   "period_start": "DATE",
+   "rate_percent": "NUMERIC(8, 4)",
+   "status": "VARCHAR(10) NOT NULL",
+   "unit_amount": "NUMERIC(18, 2)",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "vat_included": "BOOLEAN NOT NULL",
+   "vat_rate": "NUMERIC(6, 2) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "fact_rows": {
+  "columns": {
+   "channel": "VARCHAR(20) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "key": "VARCHAR(500) NOT NULL",
+   "kind": "VARCHAR(40) NOT NULL",
+   "payload": "JSONB NOT NULL",
+   "row_date": "DATE",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "upload_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "channel",
+    "key",
+    "kind",
+    "workspace_id"
+   ]
+  ]
+ },
+ "goal_plans": {
+  "columns": {
+   "channel": "VARCHAR(10) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "manual_value": "NUMERIC(18, 2)",
+   "metric": "VARCHAR(30) NOT NULL",
+   "month": "VARCHAR(7) NOT NULL",
+   "source": "VARCHAR(10) NOT NULL",
+   "target": "NUMERIC(18, 2) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "import_deletions": {
+  "columns": {
+   "deleted_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "deleted_by": "UUID",
+   "storage_deleted_at": "TIMESTAMP WITH TIME ZONE",
+   "storage_path": "VARCHAR(500)",
+   "upload_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "upload_id"
+  ],
+  "unique": []
+ },
+ "imports": {
+  "columns": {
+   "channel": "VARCHAR(20) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "file_sha256": "VARCHAR(64) NOT NULL",
+   "filename": "VARCHAR(300) NOT NULL",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(40) NOT NULL",
+   "meta": "JSONB NOT NULL",
+   "period_end": "DATE",
+   "period_start": "DATE",
+   "rows_new": "INTEGER NOT NULL",
+   "rows_total": "INTEGER NOT NULL",
+   "rows_updated": "INTEGER NOT NULL",
+   "sheet": "VARCHAR(200) NOT NULL",
+   "storage_path": "VARCHAR(500)",
+   "warnings": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "manual_pnl_days": {
+  "columns": {
+   "ads": "NUMERIC(18, 2) NOT NULL",
+   "ads_in_file_total": "NUMERIC(18, 2) NOT NULL",
+   "assumptions": "JSONB NOT NULL",
+   "channel": "VARCHAR(20) NOT NULL",
+   "cogs": "NUMERIC(18, 2) NOT NULL",
+   "date": "DATE NOT NULL",
+   "enabled": "BOOLEAN NOT NULL",
+   "fee_base": "NUMERIC(18, 2) NOT NULL",
+   "gmv": "NUMERIC(18, 2) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "orders": "INTEGER NOT NULL",
+   "settle": "NUMERIC(18, 2) NOT NULL",
+   "shirts": "INTEGER NOT NULL",
+   "source_note": "TEXT NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "channel",
+    "date",
+    "workspace_id"
+   ]
+  ]
+ },
+ "members": {
+  "columns": {
+   "joined_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "role": "VARCHAR(20) NOT NULL",
+   "user_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "user_id"
+  ],
+  "unique": []
+ },
+ "mkt_aff_batches": {
+  "columns": {
+   "completed_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "end_date": "DATE NOT NULL",
+   "file_hash": "VARCHAR(64) NOT NULL",
+   "filename": "VARCHAR(300) NOT NULL",
+   "headers": "JSONB NOT NULL",
+   "id": "UUID NOT NULL",
+   "mapping": "JSONB NOT NULL",
+   "replaced_by_id": "UUID",
+   "report_type": "VARCHAR(30) NOT NULL",
+   "rolled_back_at": "TIMESTAMP WITH TIME ZONE",
+   "row_count": "INTEGER NOT NULL",
+   "shop_id": "INTEGER",
+   "shop_key": "VARCHAR(200) NOT NULL",
+   "shop_name": "VARCHAR(200) NOT NULL",
+   "start_date": "DATE NOT NULL",
+   "status": "VARCHAR(12) NOT NULL",
+   "totals": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "end_date",
+    "report_type",
+    "shop_key",
+    "start_date",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_aff_snapshots": {
+  "columns": {
+   "aov": "BIGINT NOT NULL",
+   "batch_id": "UUID NOT NULL",
+   "card_gmv": "BIGINT NOT NULL",
+   "commission": "BIGINT NOT NULL",
+   "ctor": "NUMERIC(18, 8) NOT NULL",
+   "ctr": "NUMERIC(18, 8) NOT NULL",
+   "customers": "BIGINT NOT NULL",
+   "distinct_products": "BIGINT NOT NULL",
+   "gmv": "BIGINT NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "impressions": "BIGINT NOT NULL",
+   "live_count": "BIGINT NOT NULL",
+   "live_gmv": "BIGINT NOT NULL",
+   "orders": "BIGINT NOT NULL",
+   "platform_samples": "BIGINT NOT NULL",
+   "raw": "JSONB NOT NULL",
+   "refund": "BIGINT NOT NULL",
+   "refunded_units": "BIGINT NOT NULL",
+   "row_no": "INTEGER NOT NULL",
+   "sample_content_count": "BIGINT NOT NULL",
+   "showcase_products": "BIGINT NOT NULL",
+   "units": "BIGINT NOT NULL",
+   "username": "VARCHAR(150) NOT NULL",
+   "username_norm": "VARCHAR(150) NOT NULL",
+   "video_count": "BIGINT NOT NULL",
+   "video_gmv": "BIGINT NOT NULL",
+   "video_views": "BIGINT NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "batch_id",
+    "username_norm"
+   ]
+  ]
+ },
+ "mkt_agency_profiles": {
+  "columns": {
+   "contact_name": "VARCHAR(180) NOT NULL",
+   "contract": "VARCHAR(500) NOT NULL",
+   "coop_status": "VARCHAR(30) NOT NULL",
+   "id": "UUID NOT NULL",
+   "owner_name": "VARCHAR(120) NOT NULL",
+   "partner_id": "UUID NOT NULL",
+   "reference_fee": "BIGINT",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "partner_id"
+   ]
+  ]
+ },
+ "mkt_booking_terms": {
+  "columns": {
+   "agency_fee": "BIGINT NOT NULL",
+   "attribution_approved": "BOOLEAN NOT NULL",
+   "booking_id": "UUID NOT NULL",
+   "booking_type": "VARCHAR(10) NOT NULL",
+   "campaign_label": "VARCHAR(200) NOT NULL",
+   "end_date": "DATE",
+   "owner_name": "VARCHAR(120) NOT NULL",
+   "start_date": "DATE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "booking_id"
+  ],
+  "unique": []
+ },
+ "mkt_bookings": {
+  "columns": {
+   "account_id": "UUID",
+   "agency_partner_id": "UUID",
+   "booked_at": "DATE NOT NULL",
+   "campaign_id": "UUID NOT NULL",
+   "cancel_reason": "VARCHAR(300) NOT NULL",
+   "commission_percent": "NUMERIC(5, 2) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "deliverables": "JSONB NOT NULL",
+   "delivered_at": "DATE",
+   "due_date": "DATE",
+   "fixed_fee": "BIGINT NOT NULL",
+   "id": "UUID NOT NULL",
+   "koc_partner_id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "settled_at": "DATE",
+   "status": "VARCHAR(12) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "mkt_campaigns": {
+  "columns": {
+   "budget": "BIGINT NOT NULL",
+   "code": "VARCHAR(40) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "end_date": "DATE NOT NULL",
+   "goal": "TEXT NOT NULL",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "product_codes": "JSONB NOT NULL",
+   "start_date": "DATE NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_content": {
+  "columns": {
+   "booking_id": "UUID NOT NULL",
+   "comments": "BIGINT NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "external_id": "VARCHAR(100)",
+   "gmv": "BIGINT NOT NULL",
+   "id": "UUID NOT NULL",
+   "likes": "BIGINT NOT NULL",
+   "note": "TEXT NOT NULL",
+   "orders": "BIGINT NOT NULL",
+   "post_date": "DATE",
+   "shares": "BIGINT NOT NULL",
+   "source": "VARCHAR(10) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "title": "VARCHAR(300) NOT NULL",
+   "type": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "url": "VARCHAR(500) NOT NULL",
+   "verified_at": "TIMESTAMP WITH TIME ZONE",
+   "verified_by": "UUID",
+   "version": "INTEGER NOT NULL",
+   "views": "BIGINT NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "external_id",
+    "type",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_content_tasks": {
+  "columns": {
+   "archived_at": "TIMESTAMP WITH TIME ZONE",
+   "booking_id": "UUID",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "deadline": "DATE",
+   "id": "UUID NOT NULL",
+   "koc_partner_id": "UUID",
+   "notes": "TEXT NOT NULL",
+   "owner_name": "VARCHAR(120) NOT NULL",
+   "posted_date": "DATE",
+   "status": "VARCHAR(30) NOT NULL",
+   "title": "VARCHAR(300) NOT NULL",
+   "type": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "url": "VARCHAR(700) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "views": "BIGINT",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "mkt_import_runs": {
+  "columns": {
+   "created": "INTEGER NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "filename": "VARCHAR(300) NOT NULL",
+   "id": "UUID NOT NULL",
+   "result": "JSONB NOT NULL",
+   "rows_total": "INTEGER NOT NULL",
+   "skipped": "INTEGER NOT NULL",
+   "updated": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "mkt_koc_accounts": {
+  "columns": {
+   "category": "VARCHAR(100) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "followers": "BIGINT NOT NULL",
+   "handle": "VARCHAR(100) NOT NULL",
+   "id": "UUID NOT NULL",
+   "last_synced_at": "TIMESTAMP WITH TIME ZONE",
+   "note": "TEXT NOT NULL",
+   "partner_id": "UUID NOT NULL",
+   "platform": "VARCHAR(20) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "handle",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_koc_profiles": {
+  "columns": {
+   "agency_partner_id": "UUID",
+   "channel_card_gmv_30d": "BIGINT",
+   "channel_gmv_30d": "BIGINT",
+   "channel_live_gmv_30d": "BIGINT",
+   "channel_metrics_as_of": "DATE",
+   "channel_metrics_source_url": "VARCHAR(2048) NOT NULL",
+   "channel_orders_30d": "BIGINT",
+   "channel_video_gmv_30d": "BIGINT",
+   "city": "VARCHAR(100) NOT NULL",
+   "contact_name": "VARCHAR(180) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "crm_status": "VARCHAR(30) NOT NULL",
+   "followers": "BIGINT",
+   "id": "UUID NOT NULL",
+   "owner_name": "VARCHAR(120) NOT NULL",
+   "partner_id": "UUID NOT NULL",
+   "primary_account_id": "UUID",
+   "source_type": "VARCHAR(10) NOT NULL",
+   "tiktok_url": "VARCHAR(700) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "partner_id"
+   ]
+  ]
+ },
+ "mkt_match_decisions": {
+  "columns": {
+   "created_by": "UUID",
+   "id": "UUID NOT NULL",
+   "koc_partner_id": "UUID",
+   "note": "TEXT NOT NULL",
+   "shop_key": "VARCHAR(200) NOT NULL",
+   "username_norm": "VARCHAR(150) NOT NULL",
+   "verified_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "shop_key",
+    "username_norm",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_payments": {
+  "columns": {
+   "amount": "BIGINT NOT NULL",
+   "booking_id": "UUID NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "due_date": "DATE",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(12) NOT NULL",
+   "method": "VARCHAR(40) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "paid_date": "DATE",
+   "reference": "VARCHAR(200) NOT NULL",
+   "reverses_id": "UUID",
+   "status": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "mkt_sample_items": {
+  "columns": {
+   "color": "VARCHAR(80) NOT NULL",
+   "cost_origin": "VARCHAR(20) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "position": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(60) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "sample_id": "UUID NOT NULL",
+   "size": "VARCHAR(30) NOT NULL",
+   "sku_code": "VARCHAR(100) NOT NULL",
+   "unit_cost": "BIGINT"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "mkt_sample_links": {
+  "columns": {
+   "booking_id": "UUID NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "id": "UUID NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "order_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_samples": {
+  "columns": {
+   "address": "VARCHAR(400) NOT NULL",
+   "agency_partner_id": "UUID",
+   "archived_at": "TIMESTAMP WITH TIME ZONE",
+   "booking_id": "UUID",
+   "carrier": "VARCHAR(120) NOT NULL",
+   "code": "VARCHAR(60) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "created_date": "DATE NOT NULL",
+   "delivered_date": "DATE",
+   "id": "UUID NOT NULL",
+   "koc_partner_id": "UUID NOT NULL",
+   "notes": "TEXT NOT NULL",
+   "order_id": "UUID",
+   "origin": "VARCHAR(10) NOT NULL",
+   "other_cost": "BIGINT NOT NULL",
+   "packing_cost": "BIGINT NOT NULL",
+   "phone": "VARCHAR(40) NOT NULL",
+   "ship_cost": "BIGINT NOT NULL",
+   "ship_date": "DATE",
+   "source_type": "VARCHAR(10) NOT NULL",
+   "status": "VARCHAR(30) NOT NULL",
+   "tracking": "VARCHAR(80) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ],
+   [
+    "order_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "mkt_sku_attributes": {
+  "columns": {
+   "color": "VARCHAR(80) NOT NULL",
+   "id": "UUID NOT NULL",
+   "lifecycle": "VARCHAR(30) NOT NULL",
+   "size": "VARCHAR(30) NOT NULL",
+   "sku_code": "VARCHAR(100) NOT NULL",
+   "unit_cost": "BIGINT",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "sku_code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "partners": {
+  "columns": {
+   "address": "VARCHAR(400) NOT NULL",
+   "code": "VARCHAR(60) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "email": "VARCHAR(255) NOT NULL",
+   "extra": "JSONB NOT NULL",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "phone": "VARCHAR(40) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "tax_code": "VARCHAR(40) NOT NULL",
+   "type": "VARCHAR(15) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_acceptances": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "batch_id": "UUID NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "line_id": "INTEGER",
+   "order_id": "UUID",
+   "qty": "INTEGER NOT NULL",
+   "round": "VARCHAR(8) NOT NULL",
+   "source_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "batch_id",
+    "source_id"
+   ]
+  ]
+ },
+ "prd_action_executors": {
+  "columns": {
+   "action_id": "BIGINT NOT NULL",
+   "partner_id": "UUID NOT NULL",
+   "partner_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "action_id"
+  ],
+  "unique": []
+ },
+ "prd_baselines": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(16) NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "sample_version_id": "UUID",
+   "scope": "JSONB NOT NULL",
+   "snapshot": "JSONB NOT NULL",
+   "snapshot_hash": "VARCHAR(64) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_capability_grants": {
+  "columns": {
+   "capabilities": "JSONB NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "user_id": "UUID NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "user_id"
+  ],
+  "unique": []
+ },
+ "prd_color_aliases": {
+  "columns": {
+   "color": "VARCHAR(200) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "raw_color": "VARCHAR(200) NOT NULL",
+   "user_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "product_code",
+    "raw_color",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_defect_actions": {
+  "columns": {
+   "action": "VARCHAR(24) NOT NULL",
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "business_date": "DATE NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "data": "JSONB NOT NULL",
+   "document_ref": "VARCHAR(200) NOT NULL",
+   "due_date": "DATE",
+   "file_ids": "JSONB NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "moves": "JSONB NOT NULL",
+   "qc_batch_id": "UUID",
+   "qty": "INTEGER NOT NULL",
+   "reason": "VARCHAR(1000) NOT NULL",
+   "receipt_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_defect_cases": {
+  "columns": {
+   "assignee": "VARCHAR(200) NOT NULL",
+   "closed_at": "TIMESTAMP WITH TIME ZONE",
+   "code": "VARCHAR(40) NOT NULL",
+   "defect_codes": "JSONB NOT NULL",
+   "disposition_id": "UUID NOT NULL",
+   "due_date": "DATE",
+   "id": "UUID NOT NULL",
+   "location": "VARCHAR(200) NOT NULL",
+   "opened_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "origin": "VARCHAR(8) NOT NULL",
+   "parent_case_id": "UUID",
+   "plan": "VARCHAR(10) NOT NULL",
+   "qc_batch_id": "UUID NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "resolved_at": "TIMESTAMP WITH TIME ZONE",
+   "severity": "VARCHAR(40) NOT NULL",
+   "source_id": "UUID NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_defect_handover_lines": {
+  "columns": {
+   "case_code": "VARCHAR(40) NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "color": "VARCHAR(200) NOT NULL",
+   "handover_id": "UUID NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "order_code": "VARCHAR(90) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "reasons": "TEXT NOT NULL",
+   "receipt_number": "VARCHAR(40) NOT NULL",
+   "severity": "VARCHAR(40) NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "sku": "VARCHAR(90) NOT NULL",
+   "sort": "INTEGER NOT NULL",
+   "standard": "VARCHAR(300) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "case_id",
+    "handover_id"
+   ]
+  ]
+ },
+ "prd_defect_handovers": {
+  "columns": {
+   "code": "VARCHAR(40) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "created_name": "VARCHAR(255) NOT NULL",
+   "handed_by": "VARCHAR(200) NOT NULL",
+   "handed_date": "DATE NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "VARCHAR(1000) NOT NULL",
+   "received_by": "VARCHAR(200) NOT NULL",
+   "supplier": "VARCHAR(200) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_delivery_batches": {
+  "columns": {
+   "approved_by": "UUID",
+   "approved_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "baseline": "INTEGER NOT NULL",
+   "batch_no": "INTEGER NOT NULL",
+   "case_id": "UUID",
+   "date_only": "BOOLEAN NOT NULL",
+   "due_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(12) NOT NULL",
+   "line_id": "INTEGER NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "owner": "VARCHAR(200) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "baseline",
+    "batch_no",
+    "line_id",
+    "order_id"
+   ]
+  ]
+ },
+ "prd_events": {
+  "columns": {
+   "action": "VARCHAR(60) NOT NULL",
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "data": "JSONB NOT NULL",
+   "entity_id": "VARCHAR(80) NOT NULL",
+   "entity_type": "VARCHAR(30) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "reason": "TEXT NOT NULL",
+   "ref_key": "VARCHAR(200) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_files": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "baseline_id": "UUID",
+   "business_date": "DATE NOT NULL",
+   "case_id": "UUID",
+   "color": "VARCHAR(200) NOT NULL",
+   "data": "BYTEA NOT NULL",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(20) NOT NULL",
+   "mime": "VARCHAR(40) NOT NULL",
+   "name": "VARCHAR(250) NOT NULL",
+   "note": "VARCHAR(500) NOT NULL",
+   "qc_batch_id": "UUID",
+   "sample_version_id": "UUID",
+   "sha256": "VARCHAR(64) NOT NULL",
+   "size_bytes": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_formula_versions": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "body": "JSONB NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "version",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_image_meta": {
+  "columns": {
+   "category": "VARCHAR(40) NOT NULL",
+   "image_id": "UUID NOT NULL",
+   "inspection_date": "DATE",
+   "note": "VARCHAR(1000) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "image_id"
+  ],
+  "unique": []
+ },
+ "prd_images": {
+  "columns": {
+   "data": "BYTEA NOT NULL",
+   "draft_id": "UUID",
+   "id": "UUID NOT NULL",
+   "mime": "VARCHAR(20) NOT NULL",
+   "name": "VARCHAR(250) NOT NULL",
+   "receipt_id": "UUID",
+   "sha256": "VARCHAR(64) NOT NULL",
+   "size_bytes": "INTEGER NOT NULL",
+   "uploaded_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "draft_id",
+    "sha256"
+   ],
+   [
+    "receipt_id",
+    "sha256"
+   ]
+  ]
+ },
+ "prd_incoming_drafts": {
+  "columns": {
+   "confirm_hash": "VARCHAR(64) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "form": "JSONB NOT NULL",
+   "id": "UUID NOT NULL",
+   "result": "JSONB",
+   "state": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "user_id": "UUID NOT NULL",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_json_sources": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "decisions": "JSONB NOT NULL",
+   "document_id": "VARCHAR(150) NOT NULL",
+   "document_key": "VARCHAR(300) NOT NULL",
+   "draft_id": "UUID NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "original_total": "BIGINT NOT NULL",
+   "source": "JSONB NOT NULL",
+   "source_hash": "VARCHAR(64) NOT NULL",
+   "user_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "document_key",
+    "workspace_id"
+   ],
+   [
+    "draft_id"
+   ]
+  ]
+ },
+ "prd_line_bindings": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "approval_ref": "VARCHAR(80) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "line_id": "INTEGER NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "sample_version_id": "UUID",
+   "snapshot_hash": "VARCHAR(64) NOT NULL",
+   "variant_id": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_order_closure_reversals": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "closure_id": "UUID NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "closure_id"
+  ],
+  "unique": []
+ },
+ "prd_order_closures": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "order_version": "INTEGER NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "summary": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_order_codes": {
+  "columns": {
+   "code_key": "VARCHAR(90) NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "code_key"
+  ],
+  "unique": []
+ },
+ "prd_order_confirmations": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "lines": "JSONB NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "order_version": "INTEGER NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_order_lines": {
+  "columns": {
+   "color": "VARCHAR(200) NOT NULL",
+   "goods_type": "VARCHAR(10)",
+   "id": "INTEGER NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "priority": "VARCHAR(12) NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "received": "INTEGER NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "unit_cost": "BIGINT NOT NULL",
+   "variant_id": "INTEGER NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "order_id",
+    "variant_id"
+   ]
+  ]
+ },
+ "prd_order_meta": {
+  "columns": {
+   "actor_id": "UUID",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "basis": "JSONB NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "origin": "VARCHAR(20) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "order_id"
+  ],
+  "unique": []
+ },
+ "prd_order_revisions": {
+  "columns": {
+   "action": "VARCHAR(20) NOT NULL",
+   "after": "JSONB",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "batch_id": "VARCHAR(40) NOT NULL",
+   "before": "JSONB",
+   "id": "BIGINT NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "reason": "VARCHAR(1000) NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_orders": {
+  "columns": {
+   "cancelled": "BOOLEAN NOT NULL",
+   "code": "VARCHAR(90) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "deleted_at": "TIMESTAMP WITH TIME ZONE",
+   "deleted_by_name": "VARCHAR(200) NOT NULL",
+   "deleted_reason": "VARCHAR(450) NOT NULL",
+   "delivery": "DATE",
+   "id": "UUID NOT NULL",
+   "notes": "TEXT NOT NULL",
+   "ordered_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "pending_at_deletion": "INTEGER",
+   "requested_by": "VARCHAR(200) NOT NULL",
+   "status": "VARCHAR(20) NOT NULL",
+   "supplier_name": "VARCHAR(200) NOT NULL",
+   "supplier_partner_id": "UUID",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_policies": {
+  "columns": {
+   "body": "JSONB NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id"
+  ],
+  "unique": []
+ },
+ "prd_previews": {
+  "columns": {
+   "body": "JSONB NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(30) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "user_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_product_photos": {
+  "columns": {
+   "color_key": "VARCHAR(200) NOT NULL",
+   "color_label": "VARCHAR(200) NOT NULL",
+   "goods_type": "VARCHAR(10)",
+   "id": "INTEGER NOT NULL",
+   "image": "BYTEA",
+   "image_hash": "VARCHAR(64) NOT NULL",
+   "image_mime": "VARCHAR(20) NOT NULL",
+   "image_name": "VARCHAR(250) NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "color_key",
+    "product_code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_qc_batches": {
+  "columns": {
+   "approved_at": "TIMESTAMP WITH TIME ZONE",
+   "approved_by": "UUID",
+   "approved_name": "VARCHAR(255) NOT NULL",
+   "case_id": "UUID",
+   "code": "VARCHAR(40) NOT NULL",
+   "color": "VARCHAR(200) NOT NULL",
+   "content": "JSONB NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "created_name": "VARCHAR(255) NOT NULL",
+   "id": "UUID NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "result": "JSONB",
+   "round": "VARCHAR(8) NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "standard_hash": "VARCHAR(64) NOT NULL",
+   "standard_id": "UUID NOT NULL",
+   "standard_type": "VARCHAR(16) NOT NULL",
+   "state": "VARCHAR(10) NOT NULL",
+   "submitted_at": "TIMESTAMP WITH TIME ZONE",
+   "submitted_by": "UUID",
+   "submitted_name": "VARCHAR(255) NOT NULL",
+   "supplier_name": "VARCHAR(200) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_qc_dispositions": {
+  "columns": {
+   "batch_id": "UUID NOT NULL",
+   "defect_codes": "JSONB NOT NULL",
+   "disposition": "VARCHAR(8) NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "VARCHAR(1000) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "severity": "VARCHAR(40) NOT NULL",
+   "source_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_qc_measurements": {
+  "columns": {
+   "batch_id": "UUID NOT NULL",
+   "code": "VARCHAR(40) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "lower": "NUMERIC(10, 3) NOT NULL",
+   "override": "JSONB",
+   "passed": "BOOLEAN NOT NULL",
+   "sample_no": "INTEGER NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "unit": "VARCHAR(4) NOT NULL",
+   "upper": "NUMERIC(10, 3) NOT NULL",
+   "value": "NUMERIC(10, 3) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_qc_sources": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "case_id": "UUID",
+   "color": "VARCHAR(200) NOT NULL",
+   "id": "UUID NOT NULL",
+   "line_id": "INTEGER",
+   "order_id": "UUID",
+   "origin": "VARCHAR(16) NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "receipt_id": "UUID",
+   "receipt_line_id": "BIGINT",
+   "received_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "received_date": "DATE NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "supplier_name": "VARCHAR(200) NOT NULL",
+   "unmatched_id": "UUID",
+   "variant_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "receipt_line_id"
+   ],
+   [
+    "unmatched_id"
+   ]
+  ]
+ },
+ "prd_receipt_lines": {
+  "columns": {
+   "color": "VARCHAR(200) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "order_line_id": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "receipt_id": "UUID NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "unit_cost": "BIGINT NOT NULL",
+   "variant_id": "INTEGER NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_receipt_meta": {
+  "columns": {
+   "backdated": "BOOLEAN NOT NULL",
+   "case_id": "UUID",
+   "kind": "VARCHAR(12) NOT NULL",
+   "receipt_id": "UUID NOT NULL",
+   "received_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "recorded_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "receipt_id"
+  ],
+  "unique": []
+ },
+ "prd_receipt_voids": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "receipt_id": "UUID NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "receipt_id"
+  ],
+  "unique": []
+ },
+ "prd_receipts": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "draft_id": "UUID",
+   "id": "UUID NOT NULL",
+   "idempotency_key": "VARCHAR(130) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "number": "VARCHAR(40) NOT NULL",
+   "order_code": "VARCHAR(90) NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "received_date": "DATE NOT NULL",
+   "request_hash": "VARCHAR(64) NOT NULL",
+   "response": "JSONB NOT NULL",
+   "supplier_name": "VARCHAR(200) NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "idempotency_key",
+    "order_id"
+   ],
+   [
+    "number",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_requests": {
+  "columns": {
+   "actor_id": "UUID",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "key": "VARCHAR(130) NOT NULL",
+   "request_hash": "VARCHAR(64) NOT NULL",
+   "response": "JSONB NOT NULL",
+   "scope": "VARCHAR(100) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "scope",
+   "key"
+  ],
+  "unique": []
+ },
+ "prd_sales_imports": {
+  "columns": {
+   "exported_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "file_hash": "VARCHAR(64) NOT NULL",
+   "filename": "VARCHAR(300) NOT NULL",
+   "id": "UUID NOT NULL",
+   "imported_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "mode": "VARCHAR(10) NOT NULL",
+   "period_end": "DATE NOT NULL",
+   "period_start": "DATE NOT NULL",
+   "rows_count": "INTEGER NOT NULL",
+   "skipped": "INTEGER NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_sales_lines": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "color": "VARCHAR(300) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "import_id": "UUID NOT NULL",
+   "kind": "VARCHAR(10) NOT NULL",
+   "line_key": "VARCHAR(64) NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "product_name": "VARCHAR(300) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "reason": "VARCHAR(300) NOT NULL",
+   "sale_date": "DATE NOT NULL",
+   "size": "VARCHAR(20) NOT NULL",
+   "variation": "VARCHAR(500) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "line_key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_sample_market_notes": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "body": "JSONB NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "observed_on": "DATE NOT NULL",
+   "sample_id": "UUID NOT NULL",
+   "source": "VARCHAR(500) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_sample_reviews": {
+  "columns": {
+   "actor_id": "UUID",
+   "actor_name": "VARCHAR(255) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "checklist": "JSONB NOT NULL",
+   "decision": "VARCHAR(12) NOT NULL",
+   "evidence_ids": "JSONB NOT NULL",
+   "failed_points": "JSONB NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "note": "TEXT NOT NULL",
+   "requested_by": "VARCHAR(200) NOT NULL",
+   "round_no": "INTEGER NOT NULL",
+   "sales_snapshot": "JSONB",
+   "sample_id": "UUID NOT NULL",
+   "version_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_sample_versions": {
+  "columns": {
+   "approved_at": "TIMESTAMP WITH TIME ZONE",
+   "approved_by": "UUID",
+   "approved_name": "VARCHAR(255) NOT NULL",
+   "change_reason": "VARCHAR(450) NOT NULL",
+   "content": "JSONB NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "id": "UUID NOT NULL",
+   "sample_id": "UUID NOT NULL",
+   "seq": "INTEGER NOT NULL",
+   "snapshot": "JSONB",
+   "snapshot_hash": "VARCHAR(64) NOT NULL",
+   "state": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "sample_id",
+    "seq"
+   ]
+  ]
+ },
+ "prd_samples": {
+  "columns": {
+   "category": "VARCHAR(120) NOT NULL",
+   "code": "VARCHAR(40) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "due_date": "DATE",
+   "effective_version_id": "UUID",
+   "goods_type": "VARCHAR(10)",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(300) NOT NULL",
+   "owner_name": "VARCHAR(200) NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "revision_rounds": "INTEGER NOT NULL",
+   "season": "VARCHAR(120) NOT NULL",
+   "status": "VARCHAR(20) NOT NULL",
+   "status_changed_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "temp_code": "VARCHAR(90) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workshop": "VARCHAR(200) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_settings": {
+  "columns": {
+   "key": "VARCHAR(60) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "value": "JSONB NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "key"
+  ],
+  "unique": []
+ },
+ "prd_source_standards": {
+  "columns": {
+   "actor_id": "UUID",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "baseline_id": "UUID",
+   "id": "BIGINT NOT NULL",
+   "origin": "VARCHAR(16) NOT NULL",
+   "sample_version_id": "UUID",
+   "snapshot_hash": "VARCHAR(64) NOT NULL",
+   "source_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_unmatched_receipts": {
+  "columns": {
+   "bag": "VARCHAR(80) NOT NULL",
+   "color": "VARCHAR(200) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "draft_id": "UUID NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "reason": "VARCHAR(450) NOT NULL",
+   "received_date": "DATE NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "source_row_id": "VARCHAR(60) NOT NULL",
+   "supplier_name": "VARCHAR(200) NOT NULL",
+   "user_id": "UUID",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "variant_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "draft_id",
+    "source_row_id"
+   ]
+  ]
+ },
+ "prd_variant_snapshots": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "inbound": "BIGINT NOT NULL",
+   "source": "VARCHAR(300) NOT NULL",
+   "stock": "BIGINT",
+   "user_id": "UUID",
+   "variant_id": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_variants": {
+  "columns": {
+   "abnormal": "BOOLEAN NOT NULL",
+   "abnormal_by_sync": "BOOLEAN NOT NULL",
+   "color": "VARCHAR(200) NOT NULL",
+   "color_key": "VARCHAR(200) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "day1": "FLOAT NOT NULL",
+   "day2": "FLOAT NOT NULL",
+   "health": "VARCHAR(20) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "inbound": "BIGINT NOT NULL",
+   "inventory_date": "DATE",
+   "inventory_source": "VARCHAR(300) NOT NULL",
+   "manual_rate": "FLOAT NOT NULL",
+   "name": "VARCHAR(300) NOT NULL",
+   "pilot_qty": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "sales_source": "VARCHAR(300) NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "stock": "BIGINT",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "color_key",
+    "product_code",
+    "size",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_workshop_color_map": {
+  "columns": {
+   "color_key": "VARCHAR(200) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "sheet_color_key": "VARCHAR(200) NOT NULL",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "product_code",
+    "sheet_color_key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "prd_workshop_lines": {
+  "columns": {
+   "color_key": "VARCHAR(200) NOT NULL",
+   "garment": "VARCHAR(10) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "kind": "VARCHAR(10) NOT NULL",
+   "product_code": "VARCHAR(90) NOT NULL",
+   "qty": "BIGINT NOT NULL",
+   "raw_code": "VARCHAR(120) NOT NULL",
+   "raw_color": "VARCHAR(200) NOT NULL",
+   "sheet_row": "INTEGER NOT NULL",
+   "size": "VARCHAR(4) NOT NULL",
+   "sync_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "prd_workshop_syncs": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "content_hash": "VARCHAR(64) NOT NULL",
+   "error": "TEXT NOT NULL",
+   "finished_total": "BIGINT NOT NULL",
+   "id": "UUID NOT NULL",
+   "issues": "JSONB NOT NULL",
+   "rows_count": "INTEGER NOT NULL",
+   "semi_total": "BIGINT NOT NULL",
+   "source": "VARCHAR(300) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "trigger": "VARCHAR(10) NOT NULL",
+   "user_name": "VARCHAR(255) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "product_skus": {
+  "columns": {
+   "barcode": "VARCHAR(60) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "list_price": "BIGINT",
+   "product_id": "UUID NOT NULL",
+   "sku_code": "VARCHAR(100) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "variation": "VARCHAR(300) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "sku_code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "products": {
+  "columns": {
+   "category": "VARCHAR(100) NOT NULL",
+   "code": "VARCHAR(60) NOT NULL",
+   "cost_parent_code": "VARCHAR(60) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(300) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "unit": "VARCHAR(30) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_aftersales_config": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "config_id": "VARCHAR(64) NOT NULL",
+   "id": "UUID NOT NULL",
+   "kind": "VARCHAR(20) NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "revision": "INTEGER NOT NULL",
+   "sort_order": "INTEGER NOT NULL",
+   "updated_by_name": "VARCHAR(200) NOT NULL",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "v25_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "config_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_aftersales_history": {
+  "columns": {
+   "action": "VARCHAR(60) NOT NULL",
+   "after": "JSONB NOT NULL",
+   "before": "JSONB NOT NULL",
+   "event_id": "VARCHAR(80) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "performed_at": "TIMESTAMP WITH TIME ZONE",
+   "performed_by_name": "VARCHAR(200) NOT NULL",
+   "state": "VARCHAR(30) NOT NULL",
+   "ticket_id": "VARCHAR(80) NOT NULL",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "event_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_aftersales_tickets": {
+  "columns": {
+   "account_holder": "VARCHAR(250) NOT NULL",
+   "assigned_to_name": "VARCHAR(200) NOT NULL",
+   "bank_account": "VARCHAR(80) NOT NULL",
+   "bank_name": "VARCHAR(200) NOT NULL",
+   "case_id": "UUID",
+   "category_id": "VARCHAR(64) NOT NULL",
+   "category_name": "VARCHAR(200) NOT NULL",
+   "completed_at": "TIMESTAMP WITH TIME ZONE",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by_name": "VARCHAR(200) NOT NULL",
+   "customer_name": "VARCHAR(250) NOT NULL",
+   "customer_phone": "VARCHAR(60) NOT NULL",
+   "id": "UUID NOT NULL",
+   "notes": "TEXT NOT NULL",
+   "order_id": "VARCHAR(100) NOT NULL",
+   "payment_reference": "VARCHAR(200) NOT NULL",
+   "product_code": "VARCHAR(100) NOT NULL",
+   "product_name": "VARCHAR(500) NOT NULL",
+   "quantity": "INTEGER",
+   "reason_id": "VARCHAR(64) NOT NULL",
+   "reason_name": "VARCHAR(200) NOT NULL",
+   "refund_amount": "BIGINT",
+   "request_key": "VARCHAR(80) NOT NULL",
+   "revision": "INTEGER NOT NULL",
+   "status": "VARCHAR(60) NOT NULL",
+   "ticket_id": "VARCHAR(80) NOT NULL",
+   "updated_by_name": "VARCHAR(200) NOT NULL",
+   "v25_created_at": "TIMESTAMP WITH TIME ZONE",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "v25_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "ticket_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_case_extras": {
+  "columns": {
+   "buyer_username": "VARCHAR(150) NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "condition_class": "VARCHAR(12) NOT NULL",
+   "customer_name": "VARCHAR(250) NOT NULL",
+   "delivery_branch_name": "VARCHAR(200) NOT NULL",
+   "delivery_branch_phone": "VARCHAR(60) NOT NULL",
+   "delivery_carrier": "VARCHAR(150) NOT NULL",
+   "delivery_claim_no": "VARCHAR(120) NOT NULL",
+   "delivery_contact_id": "VARCHAR(64) NOT NULL",
+   "delivery_courier_name": "VARCHAR(200) NOT NULL",
+   "delivery_courier_phone": "VARCHAR(60) NOT NULL",
+   "delivery_evidence_url": "TEXT NOT NULL",
+   "delivery_followup_at": "TIMESTAMP WITH TIME ZONE",
+   "delivery_note": "TEXT NOT NULL",
+   "delivery_revision": "INTEGER NOT NULL",
+   "delivery_status": "VARCHAR(60) NOT NULL",
+   "delivery_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "delivery_updated_by_name": "VARCHAR(200) NOT NULL",
+   "extra_units": "INTEGER NOT NULL",
+   "import_origin_batch": "VARCHAR(64) NOT NULL",
+   "imported_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "inspected_by_name": "VARCHAR(200) NOT NULL",
+   "inspection_photos_count": "INTEGER NOT NULL",
+   "inspection_result": "VARCHAR(40) NOT NULL",
+   "inspection_revision": "INTEGER NOT NULL",
+   "last_batch_id": "VARCHAR(64) NOT NULL",
+   "linked_existing": "BOOLEAN NOT NULL",
+   "logistics_import_group": "VARCHAR(150) NOT NULL",
+   "missing_units": "INTEGER NOT NULL",
+   "package_id": "VARCHAR(120) NOT NULL",
+   "platform_return_reported": "BOOLEAN",
+   "platform_return_reported_at": "TIMESTAMP WITH TIME ZONE",
+   "platform_return_status": "VARCHAR(150) NOT NULL",
+   "processed_by_name": "VARCHAR(200) NOT NULL",
+   "product_code_source": "VARCHAR(60) NOT NULL",
+   "quality_status": "VARCHAR(80) NOT NULL",
+   "receipt_batch_id": "VARCHAR(64) NOT NULL",
+   "receipt_confirmed": "BOOLEAN",
+   "redelivery_confirmed": "BOOLEAN NOT NULL",
+   "redelivery_confirmed_at": "TIMESTAMP WITH TIME ZONE",
+   "redelivery_confirmed_by_name": "VARCHAR(200) NOT NULL",
+   "redelivery_delivered_at": "TIMESTAMP WITH TIME ZONE",
+   "redelivery_source": "VARCHAR(120) NOT NULL",
+   "refund_check_status": "VARCHAR(40) NOT NULL",
+   "refund_manual_group": "VARCHAR(60) NOT NULL",
+   "refund_manual_reason": "TEXT NOT NULL",
+   "refund_operation_id": "VARCHAR(80) NOT NULL",
+   "refund_reason_code": "VARCHAR(60) NOT NULL",
+   "refund_revision": "INTEGER NOT NULL",
+   "refund_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "refund_updated_by_name": "VARCHAR(200) NOT NULL",
+   "reporting_date_fallback": "BOOLEAN NOT NULL",
+   "reporting_date_source": "VARCHAR(40) NOT NULL",
+   "source_return_logistics_status": "VARCHAR(200) NOT NULL",
+   "tracking_source": "VARCHAR(200) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "v25_category": "VARCHAR(40) NOT NULL",
+   "v25_event_at": "TIMESTAMP WITH TIME ZONE",
+   "v25_extra": "JSONB NOT NULL",
+   "v25_hash": "VARCHAR(64) NOT NULL",
+   "v25_import_keys": "JSONB NOT NULL",
+   "v25_import_source": "VARCHAR(120) NOT NULL",
+   "v25_lines": "JSONB NOT NULL",
+   "v25_processing_stage": "VARCHAR(40) NOT NULL",
+   "v25_return_sub_type": "VARCHAR(120) NOT NULL",
+   "v25_return_tracking_id": "VARCHAR(80) NOT NULL",
+   "v25_source": "JSONB NOT NULL",
+   "v25_tracking_id": "VARCHAR(80) NOT NULL",
+   "v25_warehouse_status": "VARCHAR(80) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warehouse_note": "TEXT NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "case_id"
+  ],
+  "unique": []
+ },
+ "ret2_cases": {
+  "columns": {
+   "approved_at": "TIMESTAMP WITH TIME ZONE",
+   "assigned_to": "UUID",
+   "cancelled_at": "TIMESTAMP WITH TIME ZONE",
+   "carrier": "VARCHAR(150) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "data_conflict": "BOOLEAN NOT NULL",
+   "expected_at": "DATE",
+   "expected_qty": "INTEGER NOT NULL",
+   "external_id": "VARCHAR(120) NOT NULL",
+   "financial_conflict": "BOOLEAN NOT NULL",
+   "goods_problem": "BOOLEAN NOT NULL",
+   "goods_value": "BIGINT",
+   "has_receipt": "BOOLEAN NOT NULL",
+   "id": "UUID NOT NULL",
+   "inspected_at": "TIMESTAMP WITH TIME ZONE",
+   "inspected_by": "UUID",
+   "inspection_partial": "BOOLEAN NOT NULL",
+   "inspection_stale": "BOOLEAN NOT NULL",
+   "inspection_status": "VARCHAR(20) NOT NULL",
+   "last_import_id": "UUID",
+   "location": "VARCHAR(200) NOT NULL",
+   "no_physical_return": "BOOLEAN NOT NULL",
+   "note": "TEXT NOT NULL",
+   "number": "VARCHAR(30) NOT NULL",
+   "obligation": "VARCHAR(15) NOT NULL",
+   "obligation_conflict": "BOOLEAN NOT NULL",
+   "obligation_verified": "BOOLEAN NOT NULL",
+   "order_amount": "BIGINT",
+   "order_channel": "VARCHAR(20) NOT NULL",
+   "order_number": "VARCHAR(100) NOT NULL",
+   "ordered_at": "TIMESTAMP WITH TIME ZONE",
+   "parcel_count": "INTEGER NOT NULL",
+   "platform_status": "VARCHAR(150) NOT NULL",
+   "platform_substatus": "VARCHAR(150) NOT NULL",
+   "platform_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "primary_state": "VARCHAR(20) NOT NULL",
+   "processing_status": "VARCHAR(25) NOT NULL",
+   "quantity_known": "BOOLEAN NOT NULL",
+   "reason_group": "VARCHAR(20) NOT NULL",
+   "reason_id": "INTEGER",
+   "reason_text": "VARCHAR(500) NOT NULL",
+   "received_at": "TIMESTAMP WITH TIME ZONE",
+   "received_full": "BOOLEAN NOT NULL",
+   "received_parcels": "INTEGER NOT NULL",
+   "received_qty": "INTEGER NOT NULL",
+   "refund_amount": "BIGINT",
+   "refund_only": "BOOLEAN NOT NULL",
+   "refund_paid": "BOOLEAN NOT NULL",
+   "requested_at": "TIMESTAMP WITH TIME ZONE",
+   "return_date": "DATE NOT NULL",
+   "return_type": "VARCHAR(150) NOT NULL",
+   "shipping_state": "VARCHAR(30) NOT NULL",
+   "shop": "VARCHAR(120) NOT NULL",
+   "source": "VARCHAR(10) NOT NULL",
+   "source_cancelled": "BOOLEAN NOT NULL",
+   "source_hash": "VARCHAR(64) NOT NULL",
+   "source_inactive": "BOOLEAN NOT NULL",
+   "source_rows": "JSONB NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "verification_result": "TEXT NOT NULL",
+   "verification_status": "VARCHAR(20) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workflow": "VARCHAR(20) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "external_id",
+    "order_channel",
+    "shop",
+    "workspace_id"
+   ],
+   [
+    "number",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_claims": {
+  "columns": {
+   "approved": "BIGINT",
+   "assigned_to": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "claim_type": "VARCHAR(50) NOT NULL",
+   "closed_at": "TIMESTAMP WITH TIME ZONE",
+   "created_by": "UUID",
+   "deadline": "DATE",
+   "id": "UUID NOT NULL",
+   "opened_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "parcel_id": "UUID",
+   "reason": "TEXT NOT NULL",
+   "received": "BIGINT",
+   "received_on": "DATE",
+   "requested": "BIGINT",
+   "responsible_party": "VARCHAR(20) NOT NULL",
+   "status": "VARCHAR(12) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "ret2_conditions": {
+  "columns": {
+   "code": "VARCHAR(30) NOT NULL",
+   "default_disposition": "VARCHAR(12) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "label": "VARCHAR(120) NOT NULL",
+   "restockable": "BOOLEAN NOT NULL",
+   "sort_order": "INTEGER NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_delivery_contacts": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "branch_name": "VARCHAR(200) NOT NULL",
+   "branch_phone": "VARCHAR(60) NOT NULL",
+   "carrier": "VARCHAR(150) NOT NULL",
+   "contact_id": "VARCHAR(64) NOT NULL",
+   "contact_note": "TEXT NOT NULL",
+   "courier_name": "VARCHAR(200) NOT NULL",
+   "courier_phone": "VARCHAR(60) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "revision": "INTEGER NOT NULL",
+   "updated_by_name": "VARCHAR(200) NOT NULL",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "v25_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "contact_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_denominators": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "customer_key": "VARCHAR(200) NOT NULL",
+   "end_date": "VARCHAR(10) NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "revision": "INTEGER NOT NULL",
+   "sales_channel": "VARCHAR(40) NOT NULL",
+   "scope_key": "VARCHAR(300) NOT NULL",
+   "scope_type": "VARCHAR(60) NOT NULL",
+   "start_date": "VARCHAR(10) NOT NULL",
+   "total_orders": "INTEGER NOT NULL",
+   "updated_by_name": "VARCHAR(200) NOT NULL",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "v25_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "scope_key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_events": {
+  "columns": {
+   "action": "VARCHAR(40) NOT NULL",
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "case_id": "UUID",
+   "code": "VARCHAR(120) NOT NULL",
+   "data": "JSONB NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "message": "TEXT NOT NULL",
+   "parcel_id": "UUID",
+   "receipt_id": "UUID",
+   "request_id": "VARCHAR(64) NOT NULL",
+   "user_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "request_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_imports": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "file_hash": "VARCHAR(64) NOT NULL",
+   "filename": "VARCHAR(255) NOT NULL",
+   "id": "UUID NOT NULL",
+   "identity_hash": "VARCHAR(64) NOT NULL",
+   "kind": "VARCHAR(20) NOT NULL",
+   "order_channel": "VARCHAR(20) NOT NULL",
+   "rows": "INTEGER NOT NULL",
+   "shop": "VARCHAR(120) NOT NULL",
+   "summary": "JSONB NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "ret2_inspections": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "condition": "VARCHAR(30) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "item_signature": "VARCHAR(64) NOT NULL",
+   "items": "JSONB NOT NULL",
+   "location": "VARCHAR(200) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "parcel_id": "UUID",
+   "user_id": "UUID",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "ret2_items": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "color": "VARCHAR(100) NOT NULL",
+   "condition_code": "VARCHAR(30) NOT NULL",
+   "disposition": "VARCHAR(12) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "item_key": "VARCHAR(80) NOT NULL",
+   "name": "VARCHAR(500) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "position": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(100) NOT NULL",
+   "qty_damaged": "INTEGER NOT NULL",
+   "qty_expected": "INTEGER NOT NULL",
+   "qty_good": "INTEGER NOT NULL",
+   "qty_missing": "INTEGER NOT NULL",
+   "qty_received": "INTEGER",
+   "restocked_qty": "INTEGER NOT NULL",
+   "seller_sku": "VARCHAR(100) NOT NULL",
+   "size": "VARCHAR(100) NOT NULL",
+   "sku_id": "VARCHAR(100) NOT NULL",
+   "unit_amount": "BIGINT",
+   "variation": "VARCHAR(300) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "case_id",
+    "item_key"
+   ]
+  ]
+ },
+ "ret2_media": {
+  "columns": {
+   "case_id": "UUID",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "filename": "VARCHAR(240) NOT NULL",
+   "id": "UUID NOT NULL",
+   "mime": "VARCHAR(40) NOT NULL",
+   "path": "VARCHAR(300) NOT NULL",
+   "session_id": "UUID",
+   "sha256": "VARCHAR(64) NOT NULL",
+   "size": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "ret2_parcels": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "carrier_conflict": "BOOLEAN NOT NULL",
+   "carrier_id": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "carrier_origin": "VARCHAR(10) NOT NULL",
+   "case_id": "UUID NOT NULL",
+   "excluded_manually": "BOOLEAN NOT NULL",
+   "id": "UUID NOT NULL",
+   "received_at": "TIMESTAMP WITH TIME ZONE",
+   "received_by": "UUID",
+   "source_carrier": "VARCHAR(150) NOT NULL",
+   "tracking_code": "VARCHAR(80) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "case_id",
+    "tracking_code"
+   ]
+  ]
+ },
+ "ret2_receipts": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "carrier_id": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "carrier_origin": "VARCHAR(10) NOT NULL",
+   "case_id": "UUID",
+   "courier_name": "VARCHAR(200) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "employee_source": "VARCHAR(150) NOT NULL",
+   "id": "UUID NOT NULL",
+   "match_state": "VARCHAR(10) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "order_code": "VARCHAR(100) NOT NULL",
+   "parcel_id": "UUID",
+   "received_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "recorded_by": "UUID",
+   "session_id": "UUID",
+   "shift_name": "VARCHAR(120) NOT NULL",
+   "shop": "VARCHAR(120) NOT NULL",
+   "sku_evidence": "JSONB NOT NULL",
+   "source": "VARCHAR(16) NOT NULL",
+   "tracking_code": "VARCHAR(80) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "parcel_id"
+   ],
+   [
+    "tracking_code",
+    "warehouse_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_sessions": {
+  "columns": {
+   "carrier_id": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "closed_at": "TIMESTAMP WITH TIME ZONE",
+   "closed_by": "UUID",
+   "courier_name": "VARCHAR(200) NOT NULL",
+   "created_by": "UUID",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "started_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "ret2_source_versions": {
+  "columns": {
+   "case_id": "UUID NOT NULL",
+   "changes": "JSONB NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "import_id": "UUID NOT NULL",
+   "rows": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "case_id",
+    "import_id"
+   ]
+  ]
+ },
+ "ret2_v25_audit": {
+  "columns": {
+   "after": "JSONB NOT NULL",
+   "before": "JSONB NOT NULL",
+   "case_id": "UUID",
+   "case_key": "TEXT NOT NULL",
+   "event_id": "VARCHAR(120) NOT NULL",
+   "event_type": "VARCHAR(60) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "order_id": "VARCHAR(100) NOT NULL",
+   "performed_at": "TIMESTAMP WITH TIME ZONE",
+   "performed_by_name": "VARCHAR(250) NOT NULL",
+   "return_order_id": "VARCHAR(100) NOT NULL",
+   "sales_channel": "VARCHAR(40) NOT NULL",
+   "source_table": "VARCHAR(60) NOT NULL",
+   "state": "VARCHAR(30) NOT NULL",
+   "subject_key": "VARCHAR(120) NOT NULL",
+   "tracking_id": "VARCHAR(80) NOT NULL",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "event_id",
+    "source_table",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_v25_batches": {
+  "columns": {
+   "batch_id": "VARCHAR(100) NOT NULL",
+   "checksum": "VARCHAR(100) NOT NULL",
+   "closed_at": "TIMESTAMP WITH TIME ZONE",
+   "data_date_basis": "VARCHAR(40) NOT NULL",
+   "data_date_from": "VARCHAR(10) NOT NULL",
+   "data_date_to": "VARCHAR(10) NOT NULL",
+   "date_coverage": "JSONB NOT NULL",
+   "date_coverage_origin": "VARCHAR(40) NOT NULL",
+   "detected_type": "VARCHAR(30) NOT NULL",
+   "file_name": "VARCHAR(300) NOT NULL",
+   "id": "UUID NOT NULL",
+   "new_inserted": "INTEGER NOT NULL",
+   "sales_channel": "VARCHAR(40) NOT NULL",
+   "state": "VARCHAR(30) NOT NULL",
+   "total_rows": "INTEGER NOT NULL",
+   "updated_rows": "INTEGER NOT NULL",
+   "upload_by_name": "VARCHAR(250) NOT NULL",
+   "uploaded_at": "TIMESTAMP WITH TIME ZONE",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "batch_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_v25_config": {
+  "columns": {
+   "badge_color": "VARCHAR(20) NOT NULL",
+   "id": "UUID NOT NULL",
+   "is_received_counted": "BOOLEAN NOT NULL",
+   "kind": "VARCHAR(20) NOT NULL",
+   "name": "VARCHAR(120) NOT NULL",
+   "quality_class": "VARCHAR(12) NOT NULL",
+   "sort_order": "INTEGER NOT NULL",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "kind",
+    "name",
+    "workspace_id"
+   ]
+  ]
+ },
+ "ret2_v25_staff": {
+  "columns": {
+   "department_ids": "JSONB NOT NULL",
+   "department_names": "TEXT NOT NULL",
+   "display_name": "VARCHAR(250) NOT NULL",
+   "id": "UUID NOT NULL",
+   "join_source": "VARCHAR(60) NOT NULL",
+   "last_login_at": "TIMESTAMP WITH TIME ZONE",
+   "member_key": "VARCHAR(200) NOT NULL",
+   "notes": "TEXT NOT NULL",
+   "open_id": "VARCHAR(100) NOT NULL",
+   "revision": "INTEGER NOT NULL",
+   "role": "VARCHAR(30) NOT NULL",
+   "state": "VARCHAR(30) NOT NULL",
+   "tenant_key": "VARCHAR(64) NOT NULL",
+   "v25_created_at": "TIMESTAMP WITH TIME ZONE",
+   "v25_record_id": "VARCHAR(40) NOT NULL",
+   "v25_updated_at": "TIMESTAMP WITH TIME ZONE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "member_key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "retail_order_lines": {
+  "columns": {
+   "cost_key": "VARCHAR(100) NOT NULL",
+   "cost_mode": "VARCHAR(10) NOT NULL",
+   "cost_note": "VARCHAR(300) NOT NULL",
+   "cost_origin": "VARCHAR(40) NOT NULL",
+   "discount_type": "VARCHAR(10)",
+   "discount_value": "NUMERIC(14, 2) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "other_per_unit": "INTEGER NOT NULL",
+   "pants_per_unit": "INTEGER NOT NULL",
+   "position": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(60) NOT NULL",
+   "product_name": "VARCHAR(300) NOT NULL",
+   "quantity": "INTEGER NOT NULL",
+   "shirts_per_unit": "INTEGER NOT NULL",
+   "unit_cost": "BIGINT",
+   "unit_price": "BIGINT NOT NULL",
+   "variation": "VARCHAR(300) NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "retail_orders": {
+  "columns": {
+   "address": "VARCHAR(400) NOT NULL",
+   "calculation_version": "VARCHAR(20) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "customer_name": "VARCHAR(150) NOT NULL",
+   "date": "DATE NOT NULL",
+   "discount_type": "VARCHAR(10)",
+   "discount_value": "NUMERIC(14, 2) NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "number": "VARCHAR(40) NOT NULL",
+   "other_cost": "BIGINT NOT NULL",
+   "paid_amount": "BIGINT NOT NULL",
+   "payment_method": "VARCHAR(60) NOT NULL",
+   "phone": "VARCHAR(40) NOT NULL",
+   "shipping_charged": "BIGINT NOT NULL",
+   "shipping_cost": "BIGINT NOT NULL",
+   "source": "VARCHAR(100) NOT NULL",
+   "status": "VARCHAR(20) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "number",
+    "workspace_id"
+   ]
+  ]
+ },
+ "return_reasons": {
+  "columns": {
+   "active": "BOOLEAN NOT NULL",
+   "code": "VARCHAR(40) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "label": "VARCHAR(160) NOT NULL",
+   "side": "VARCHAR(10) NOT NULL",
+   "sort_order": "INTEGER NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "sales_order_lines": {
+  "columns": {
+   "cost_key": "VARCHAR(100) NOT NULL",
+   "cost_mode": "VARCHAR(10) NOT NULL",
+   "cost_note": "VARCHAR(300) NOT NULL",
+   "cost_origin": "VARCHAR(40) NOT NULL",
+   "discount_type": "VARCHAR(10)",
+   "discount_value": "NUMERIC(14, 2) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "order_id": "UUID NOT NULL",
+   "other_per_unit": "INTEGER NOT NULL",
+   "pants_per_unit": "INTEGER NOT NULL",
+   "position": "INTEGER NOT NULL",
+   "product_code": "VARCHAR(60) NOT NULL",
+   "product_name": "VARCHAR(300) NOT NULL",
+   "quantity": "INTEGER NOT NULL",
+   "shirts_per_unit": "INTEGER NOT NULL",
+   "unit_cost": "BIGINT",
+   "unit_price": "BIGINT NOT NULL",
+   "variation": "VARCHAR(300) NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "sales_orders": {
+  "columns": {
+   "address": "VARCHAR(400) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "customer_name": "VARCHAR(150) NOT NULL",
+   "date": "DATE NOT NULL",
+   "discount_type": "VARCHAR(10)",
+   "discount_value": "NUMERIC(14, 2) NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "number": "VARCHAR(40) NOT NULL",
+   "order_type": "VARCHAR(12) NOT NULL",
+   "other_cost": "BIGINT NOT NULL",
+   "paid_amount": "BIGINT NOT NULL",
+   "partner_id": "UUID",
+   "phone": "VARCHAR(40) NOT NULL",
+   "purpose": "VARCHAR(100) NOT NULL",
+   "shipping_charged": "BIGINT NOT NULL",
+   "shipping_cost": "BIGINT NOT NULL",
+   "status": "VARCHAR(12) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "updated_by": "UUID",
+   "version": "INTEGER NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "number",
+    "workspace_id"
+   ]
+  ]
+ },
+ "settings": {
+  "columns": {
+   "id": "INTEGER NOT NULL",
+   "key": "VARCHAR(60) NOT NULL",
+   "value": "JSONB NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "shops": {
+  "columns": {
+   "channel": "VARCHAR(20) NOT NULL",
+   "code": "VARCHAR(60) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "snapshots": {
+  "columns": {
+   "channel": "VARCHAR(20) NOT NULL",
+   "closed_at": "TIMESTAMP WITH TIME ZONE",
+   "closed_by": "UUID",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "data": "JSONB NOT NULL",
+   "id": "UUID NOT NULL",
+   "period_end": "DATE NOT NULL",
+   "period_start": "DATE NOT NULL",
+   "revision": "INTEGER NOT NULL",
+   "status": "VARCHAR(15) NOT NULL",
+   "title": "VARCHAR(200) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "stock_movements": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "id": "BIGINT NOT NULL",
+   "note": "TEXT NOT NULL",
+   "product_code": "VARCHAR(60) NOT NULL",
+   "qty": "INTEGER NOT NULL",
+   "reason": "VARCHAR(20) NOT NULL",
+   "ref_id": "VARCHAR(80) NOT NULL",
+   "ref_key": "VARCHAR(200)",
+   "ref_type": "VARCHAR(30) NOT NULL",
+   "unit_cost": "BIGINT",
+   "variation": "VARCHAR(300) NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "ref_key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "tiktok_links": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "expires_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "tiktok_product_codes": {
+  "columns": {
+   "code": "VARCHAR(90) NOT NULL",
+   "product_id": "VARCHAR(32) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "workspace_id",
+   "product_id"
+  ],
+  "unique": []
+ },
+ "tiktok_sales_shops": {
+  "columns": {
+   "shop_id": "VARCHAR(32) NOT NULL",
+   "synced_at": "TIMESTAMP WITH TIME ZONE",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "shop_id"
+  ],
+  "unique": []
+ },
+ "tiktok_shops": {
+  "columns": {
+   "enabled": "BOOLEAN NOT NULL",
+   "linked": "BOOLEAN NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "region": "VARCHAR(10) NOT NULL",
+   "removed_at": "TIMESTAMP WITH TIME ZONE",
+   "shop_id": "VARCHAR(32) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "shop_id"
+  ],
+  "unique": []
+ },
+ "unit_costs": {
+  "columns": {
+   "cost": "BIGINT NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "key": "VARCHAR(100) NOT NULL",
+   "note": "VARCHAR(300) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "key",
+    "workspace_id"
+   ]
+  ]
+ },
+ "users": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "email": "VARCHAR(255) NOT NULL",
+   "full_name": "VARCHAR(150) NOT NULL",
+   "id": "UUID NOT NULL",
+   "is_active": "BOOLEAN NOT NULL",
+   "password_hash": "VARCHAR(255) NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "email"
+   ]
+  ]
+ },
+ "warehouse_locations": {
+  "columns": {
+   "code": "VARCHAR(60) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "note": "VARCHAR(300) NOT NULL",
+   "warehouse_id": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "warehouse_id"
+   ]
+  ]
+ },
+ "warehouses": {
+  "columns": {
+   "address": "VARCHAR(400) NOT NULL",
+   "code": "VARCHAR(60) NOT NULL",
+   "id": "INTEGER NOT NULL",
+   "name": "VARCHAR(200) NOT NULL",
+   "note": "TEXT NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms2_exceptions": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "kind": "VARCHAR(20) NOT NULL",
+   "reason": "TEXT NOT NULL",
+   "resolved_at": "TIMESTAMP WITH TIME ZONE",
+   "resolved_by": "UUID",
+   "scan_id": "BIGINT NOT NULL",
+   "shipment_id": "UUID",
+   "status": "VARCHAR(10) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "wms2_handover_items": {
+  "columns": {
+   "added_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "handover_id": "UUID NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "released_at": "TIMESTAMP WITH TIME ZONE",
+   "shipment_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "shipment_id"
+   ]
+  ]
+ },
+ "wms2_handovers": {
+  "columns": {
+   "cancel_reason": "TEXT NOT NULL",
+   "carrier_count": "INTEGER",
+   "carrier_id": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "confirm_note": "TEXT NOT NULL",
+   "confirmed_at": "TIMESTAMP WITH TIME ZONE",
+   "confirmed_by": "UUID",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "discrepancy": "INTEGER",
+   "expected_count": "INTEGER NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "number": "VARCHAR(30) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "number",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms2_import_templates": {
+  "columns": {
+   "id": "INTEGER NOT NULL",
+   "mapping": "JSONB NOT NULL",
+   "name": "VARCHAR(100) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "name",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms2_manifest_items": {
+  "columns": {
+   "handed_before_import": "BOOLEAN NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "manifest_id": "UUID NOT NULL",
+   "order_id": "VARCHAR(120) NOT NULL",
+   "pages": "JSONB NOT NULL",
+   "scanned_before_import": "BOOLEAN NOT NULL",
+   "shipment_id": "UUID NOT NULL",
+   "tracking_code": "VARCHAR(80) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "manifest_id",
+    "tracking_code"
+   ]
+  ]
+ },
+ "wms2_manifests": {
+  "columns": {
+   "archive_reason": "TEXT NOT NULL",
+   "archived_at": "TIMESTAMP WITH TIME ZONE",
+   "archived_by": "UUID",
+   "carrier_id": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "continuation_pages": "INTEGER NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "due_date": "DATE NOT NULL",
+   "duplicate_pages": "INTEGER NOT NULL",
+   "file_hash": "VARCHAR(64) NOT NULL",
+   "filename": "VARCHAR(255) NOT NULL",
+   "id": "UUID NOT NULL",
+   "order_channel": "VARCHAR(20) NOT NULL",
+   "page_count": "INTEGER NOT NULL",
+   "shop": "VARCHAR(120) NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "file_hash",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms2_order_items": {
+  "columns": {
+   "color": "VARCHAR(100) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "name": "VARCHAR(300) NOT NULL",
+   "order_channel": "VARCHAR(20) NOT NULL",
+   "order_ref": "VARCHAR(120) NOT NULL",
+   "quantity": "INTEGER NOT NULL",
+   "shop": "VARCHAR(120) NOT NULL",
+   "size": "VARCHAR(100) NOT NULL",
+   "sku": "VARCHAR(100) NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ },
+ "wms2_scan_logs": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "code": "VARCHAR(120) NOT NULL",
+   "id": "BIGINT NOT NULL",
+   "message": "VARCHAR(300) NOT NULL",
+   "method": "VARCHAR(8) NOT NULL",
+   "request_id": "VARCHAR(64) NOT NULL",
+   "request_payload": "JSONB NOT NULL",
+   "response": "JSONB NOT NULL",
+   "result": "VARCHAR(20) NOT NULL",
+   "shift_id": "UUID",
+   "shipment_id": "UUID",
+   "staff_id": "UUID",
+   "user_id": "UUID",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "request_id",
+    "workspace_id"
+   ],
+   [
+    "shipment_id"
+   ]
+  ]
+ },
+ "wms2_scan_reconciliations": {
+  "columns": {
+   "at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "reconciled_by": "UUID",
+   "result": "VARCHAR(10) NOT NULL",
+   "scan_id": "BIGINT NOT NULL",
+   "shipment_id": "UUID NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "scan_id"
+  ],
+  "unique": [
+   [
+    "shipment_id"
+   ]
+  ]
+ },
+ "wms2_shipments": {
+  "columns": {
+   "carrier_id": "UUID",
+   "carrier_name": "VARCHAR(150) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "created_by": "UUID",
+   "handed_over_at": "TIMESTAMP WITH TIME ZONE",
+   "handed_over_by": "UUID",
+   "handover_id": "UUID",
+   "hold": "VARCHAR(10) NOT NULL",
+   "hold_reason": "TEXT NOT NULL",
+   "id": "UUID NOT NULL",
+   "note": "TEXT NOT NULL",
+   "order_channel": "VARCHAR(20) NOT NULL",
+   "order_number": "VARCHAR(120) NOT NULL",
+   "order_ref": "VARCHAR(120) NOT NULL",
+   "scanned_at": "TIMESTAMP WITH TIME ZONE",
+   "scanned_by": "UUID",
+   "scanned_shift_id": "UUID",
+   "scanned_staff_id": "UUID",
+   "ship_date": "DATE",
+   "shop": "VARCHAR(120) NOT NULL",
+   "source": "VARCHAR(10) NOT NULL",
+   "status": "VARCHAR(12) NOT NULL",
+   "tracking_code": "VARCHAR(80) NOT NULL",
+   "updated_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "tracking_code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms_shift_assignments": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "date": "DATE NOT NULL",
+   "id": "UUID NOT NULL",
+   "shift_id": "UUID NOT NULL",
+   "staff_id": "UUID NOT NULL",
+   "warehouse_id": "INTEGER",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "date",
+    "shift_id",
+    "staff_id",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms_shifts": {
+  "columns": {
+   "end_time": "TIME WITHOUT TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(80) NOT NULL",
+   "start_time": "TIME WITHOUT TIME ZONE NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "name",
+    "workspace_id"
+   ]
+  ]
+ },
+ "wms_staff": {
+  "columns": {
+   "code": "VARCHAR(40) NOT NULL",
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(150) NOT NULL",
+   "phone": "VARCHAR(40) NOT NULL",
+   "status": "VARCHAR(10) NOT NULL",
+   "user_id": "UUID",
+   "version": "INTEGER NOT NULL",
+   "workspace_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": [
+   [
+    "code",
+    "workspace_id"
+   ]
+  ]
+ },
+ "workspaces": {
+  "columns": {
+   "created_at": "TIMESTAMP WITH TIME ZONE NOT NULL",
+   "id": "UUID NOT NULL",
+   "name": "VARCHAR(150) NOT NULL",
+   "owner_id": "UUID NOT NULL"
+  },
+  "primary_key": [
+   "id"
+  ],
+  "unique": []
+ }
+}

@@ -5,6 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import get_settings
@@ -16,6 +17,8 @@ def _test_url() -> str:
     url = get_settings().test_database_url or os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is not configured")
+    if "test" not in (make_url(url).database or ""):  # every test empties all tables
+        pytest.exit("TEST_DATABASE_URL phải trỏ tới database có chữ 'test' trong tên: test sẽ XÓA SẠCH mọi bảng.", returncode=2)
     return url
 
 

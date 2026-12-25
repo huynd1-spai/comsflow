@@ -11,7 +11,7 @@ Ký hiệu: **[Đã test]** = có test tự động ở backend; **[Đã xem tr�
 
 Luồng: *Mẫu ý tưởng → làm mẫu → nghiệm thu & chốt phiên bản → lệnh sản xuất (duyệt xác nhận) → nhận hàng & cộng dồn → QC theo mẫu chốt → hàng đạt / xử lý hàng lỗi → Tổng quan.*
 
-Bốn số lượng luôn tách nhau: **đặt** (cam kết) · **thực nhận mới** (`received`, giữ nghĩa cũ) · **đạt QC** (sổ mới) · hàng đang xử lý lỗi. Không có OCR/AI, không crawler, không AQL, không ghi sổ kho, không ghi sang Tài chính, không tự tạo lệnh, không gửi gì cho xưởng.
+Bốn số lượng luôn tách nhau: **đặt** (cam kết) · **thực nhận mới** (`received`, giữ nghĩa cũ) · **đạt QC** (sổ mới) · hàng đang xử lý lỗi. Không có OCR/AI (đã thay đổi: xem mục "Bổ sung 12/2026" cuối tài liệu), không crawler, không AQL, không ghi sổ kho, không ghi sang Tài chính, không tự tạo lệnh, không gửi gì cho xưởng.
 
 ---
 
@@ -26,7 +26,7 @@ Trang mở đầu phân hệ là **Tổng quan** (`/production`). Người khôn
 | 02 · Sản xuất | Lên đơn sản xuất | `/production/orders/new` | Form hiển thị ngay trên trang (không popup; nút “Tạo lệnh sản xuất” và “Lên lệnh nhanh” cũng dẫn vào trang này); trình soạn ma trận; chuẩn mẫu từng dòng + **Xác nhận sản xuất**; nút **Thêm sản phẩm mới** mở hộp thoại tạo mã/màu/size ngay trong form đơn (không chuyển trang), tạo xong tự điền mã và màu vào ô thêm sản phẩm |
 | | Quản lý đơn sản xuất | `/production/orders` (+ `/history`, `/deleted`) | 3 cách xem: **Danh sách** (lọc, lịch giao, nhận theo lệnh, chốt hoàn tất có duyệt) · **Tỷ trọng** (danh sách hoặc biểu đồ tương tác: bấm/rê để xem chi tiết) · **Tiến độ**; Lịch sử & giao nhận và Lệnh đã xóa là hai nhãn của mục này |
 | | Đề xuất lên đơn sản xuất | `/production/forecast` | Công thức theo SKU, hàng chờ có ETA, cảnh báo hết tồn trước ngày về, lên lệnh nhanh (chỉ điền sẵn), thêm SKU mới |
-| 03 · Nhập hàng về | Nhận đơn hàng sản xuất | `/production/receiving` | Nhập đúng mẫu **Phiếu kiểm kê hàng hóa về kho**: nhà cung cấp, phiếu số, ngày nhập, thời gian kiểm, người kiểm; bảng mã × màu × S/M/L/XL; xem trước FIFO → kiểm tra → xác nhận; bảng **đối chiếu thiếu / đủ** (sao chép, CSV, in A4). Đơn vị tính cố định "cái". Chưa đọc ảnh phiếu tự động (OCR chưa làm) |
+| 03 · Nhập hàng về | Nhận đơn hàng sản xuất | `/production/receiving` | Nhập đúng mẫu **Phiếu kiểm kê hàng hóa về kho**: nhà cung cấp, phiếu số, ngày nhập, thời gian kiểm, người kiểm; bảng mã × màu × S/M/L/XL; xem trước FIFO → kiểm tra → xác nhận; bảng **đối chiếu thiếu / đủ** (sao chép, CSV, in A4). Đơn vị tính cố định "cái". Đọc ảnh phiếu: xem "Bổ sung 12/2026" |
 | | Kiểm soát chất lượng | `/production/qc` | Nguồn chờ QC / treo vì chưa có chuẩn / hàng cũ; tạo lô, đo, checklist, phân loại, bằng chứng, gửi duyệt, duyệt; duyệt chuẩn cho hàng chưa có chuẩn. Duyệt kèm xác nhận số đạt sẽ nhập kho khi thiết lập đang bật |
 | 04 · Hàng lỗi/hỏng | Danh sách hàng lỗi | `/production/defects` | Lọc theo xưởng, lệnh, mẫu chốt, SKU, lỗi, mức độ, người xử lý, tuổi nợ, quá hạn; xuất file; hồ sơ case và thao tác (gửi sửa / hoàn trả / loại bỏ chọn **đơn vị thực hiện** là nhà cung cấp trong Master Data); **Biên bản bàn giao hàng lỗi** in A4 |
 | Thiết lập chung | SKU & ảnh · Công thức gối · Tiêu chí QC · Phân quyền · Xưởng · Nguồn dữ liệu · Dữ liệu bán hàng · Chứng từ & ảnh · **Tra cứu hàng về cũ** · Sổ kho ERP | `/products`, `/formula`, `/qc-criteria`, `/permissions`, `/workshops`, `/config`, `/analysis`, `/archive`, `/legacy`, `/stock` | |
@@ -255,3 +255,16 @@ File đơn TikTok, file tồn, JSON thật; tải đồng thời lớn (chỉ th
 9. **QC → Treo:** hàng chưa đối chiếu (6 của seed, thêm 10 nếu đã làm bước 8) → "Duyệt chuẩn" cần lý do; chuẩn ngoại lệ cần tệp bằng chứng.
 10. **Chốt LSX-MAU-01:** bị chặn khi case còn mở; xử lý hết rồi chốt; thiếu/dư phải đánh dấu duyệt.
 11. **Phân quyền** [Chưa kiểm chứng trên giao diện; API đã test]: cấp `qc_record` cho một thành viên; accountant không ghi được gì; thủ kho không duyệt được lệnh/QC.
+
+---
+
+## Bổ sung 12/2026 (chưa nhập vào các mục trên)
+
+| Chức năng | Quy tắc chính | Code |
+|---|---|---|
+| Ảnh phiếu nhận hàng và đọc phiếu | Ảnh lưu trong database hoặc MinIO/S3. Model đọc ảnh chỉ điền sẵn form, người nhận phải kiểm rồi mới xác nhận. Nhà cung cấp model nào có key mới hiện | `services/production_slip_ocr.py`, `components/production-slip-*.tsx` |
+| TikTok Shop (chỉ đọc, qua TikToday, bên thứ ba) | Mỗi workspace chỉ thấy shop được uỷ quyền bằng link của mình; thêm, bật tắt, xóa ở Kênh bán / Shop / Sàn (Owner/Admin). Mỗi lần gọi tốn hạn mức | `services/tiktoday.py`, `services/tiktok_shops.py`, `routers/tiktok_shop.py` |
+| Ghép sản phẩm TikTok với mã nội bộ | TikTok không biết mã nội bộ; chọn một lần ở "Xem TikTok Shop" → Sản phẩm, ưu tiên hơn mã đọc từ Seller SKU hoặc tên | `services/tiktok_shops.py`, `engines/production_sales.py` |
+| Đồng bộ đơn TikTok vào số bán | Chỉ shop bật "Tính số bán" (mặc định tắt). Xem trước rồi mới ghi; gỡ được. Không cộng trùng với file theo mã đơn + SKU ID; dòng từ file chỉ bị đồng bộ hạ xuống khi đơn hủy | `services/tiktok_sales.py`, `components/production-tiktok-sync.tsx` |
+
+Chưa kiểm chứng: đối chiếu đơn đồng bộ với file xuất thật của cùng ngày; shop có hàng nghìn đơn mỗi ngày.
